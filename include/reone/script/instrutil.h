@@ -27,7 +27,12 @@ struct Instruction;
 
 class IRoutines;
 
-std::string describeInstruction(const Instruction &ins, IRoutines &routines);
+/**
+ * Returns \p ins as one line of text: offset, type and operands. An action
+ * names its routine when \p routines has it. Otherwise, or when \p routines
+ * is null, it gives the routine's number alone.
+ */
+std::string describeInstruction(const Instruction &ins, IRoutines *routines);
 
 const std::string &describeInstructionType(InstructionType type);
 

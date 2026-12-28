@@ -36,6 +36,10 @@ class IGUIs {
 public:
     virtual ~IGUIs() = default;
 
+    /**
+     * Forgets the shared GUIs: get loads each afresh. Those still in use take
+     * font changes as before.
+     */
     virtual void clear() = 0;
     /** Sets how the controls of every GUI loaded afterwards draw their border fills (IGUI::fillRules); set before any GUI loads. */
     virtual void setFillRules(FillRules rules) = 0;
@@ -75,7 +79,11 @@ public:
     }
 
     void clear() override {
+        for (const auto &entry : _guis) {
+            _loaded.push_back(entry.second);
+        }
         _guis.clear();
+        forgetGoneGUIs();
     }
 
     void setFillRules(FillRules rules) override {

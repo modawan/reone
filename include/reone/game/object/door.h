@@ -160,6 +160,10 @@ public:
     uint32_t lastEnteredId() const { return _lastEnteredId; }
     /** Keep \p objectId as the object that last came at this one. */
     void setLastEnteredId(uint32_t objectId) { _lastEnteredId = objectId; }
+    /** The object that last opened the door; kObjectInvalid before any did. */
+    uint32_t lastOpenedBy() const { return _lastOpenedBy; }
+    /** The object that last closed the door; kObjectInvalid before any did. */
+    uint32_t lastClosedBy() const { return _lastClosedBy; }
 
     // Traps
 
@@ -189,6 +193,8 @@ public:
     void armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                  const std::shared_ptr<Trigger> &linkedMine,
                  const std::shared_ptr<Creature> &setter, int blastBonus, bool blast);
+    /** The trap goes off on the caller, the caller's mine blows at the lock, or the door it blew open swings. */
+    void receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal);
 
     // END Traps
 
@@ -204,6 +210,12 @@ public:
     uint8_t linkedToFlags() const { return _linkedToFlags; }
     /** The door leads to another door or to a waypoint. */
     bool isLinked() const;
+    /**
+     * The door this one is linked to: for a door linked to a door or a
+     * waypoint in its own module, the first object of the linked tag there, if
+     * that is a door. It is looked up once and kept while it exists.
+     */
+    std::shared_ptr<Door> linkedDoor();
     const std::string &transitionDestin() const { return _transitionDestin.str(); }
     const resource::LocString &transitionDestination() const { return _transitionDestin; }
     /** The bounds of the door's closed walkmesh across the ground, as four points in its own frame; none without one. */
@@ -266,10 +278,11 @@ public:
     /**
      * The point a creature at from goes to in order to use the door: of the
      * two use points of the state the door stands in (or, with closed, of its
-     * closed state), the nearer one over walkable ground, the farther one
-     * only when the nearer one is the first; then, for a door not closed, a
+     * closed state), the nearer one over walkable ground, else the farther
+     * one over walkable ground; then, for a door not closed, a
      * point of the closed state that is nearer still and over walkable
-     * ground. The world origin when no point qualifies.
+     * ground. When no point qualifies, the nearer use point of the state, or
+     * the door's position when the state has none.
      */
     glm::vec3 nearestActionPoint(const glm::vec3 &from, bool closed) const;
 
@@ -285,7 +298,6 @@ public:
 
     void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction) override;
 
@@ -322,6 +334,8 @@ private:
     Trap _trap {Trap::Carrier::Door};
     Lock _lock {LockDifficulty::Standard};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastOpenedBy {script::kObjectInvalid};
+    uint32_t _lastClosedBy {script::kObjectInvalid};
     uint8_t _linkedToFlags {0};
     std::string _linkedTo;
     std::string _linkedToModule;
@@ -330,14 +344,16 @@ private:
     bool _static {false};
     bool _notBlastable {false};
     resource::LocString _transitionDestin;
+    /** Whether the door is drawn in its tint colour. */
+    uint8_t _useTweakColor {0};
+    /** The door's tint colour, a 0xBBGGRR value. */
+    uint32_t _tweakColor {0};
     // END Serializable
 
     bool _preciseUse {false};
     bool _blocksSight {true};
     /** Whether the door type shows a model; a door without one stays destroyed whatever state it is asked to take. */
     bool _visibleModel {true};
-    /** Seconds until a door whose lock a mine blew swings open, while it is due. */
-    std::optional<float> _mineOpenDelay;
     std::string _soundArmorType;
     /** The sounds of the door's opening, closing and death swings. */
     std::string _openedSound;
@@ -389,8 +405,6 @@ private:
     RuntimeObjectRef<Door> _linkedDoor;
 
     void runDamagedScript();
-    /** Count down to a set mine's blast at the lock and to the door swinging open after it. */
-    void updateMineBlast(float dt);
 
     void deserializeAll(
         const resource::Gff &gff,
@@ -420,12 +434,6 @@ private:
     void swingOpen(DoorTransition opening);
     /** Swings this door alone shut; a door without a visible model stays destroyed. */
     void swingShut();
-    /**
-     * The door this one is linked to: for a door linked to a door or a
-     * waypoint, the first object of the linked tag in the module, if that is a
-     * door. It is looked up once and kept while it exists.
-     */
-    std::shared_ptr<Door> linkedDoor();
     void beginTransition(DoorTransition transition);
     /** Plays the swing of animations.2da row \p swingRow, if any, for \p transition. */
     void playSwing(DoorTransition transition, std::optional<int> swingRow);
@@ -451,8 +459,7 @@ private:
 
 /**
  * Whether the player may bash the door open: a locked, selectable door that
- * is neither dead, blast-proof nor plot. Standing toward the door plays no
- * part.
+ * is neither dead nor plot. Standing toward the door plays no part.
  *
  * @param door the door to bash
  * @return whether the door can be bashed

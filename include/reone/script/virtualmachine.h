@@ -46,6 +46,8 @@ public:
     int resume();
     /** Whether the run stopped, its context's yield set, and waits to go on. */
     bool isWaiting() const { return _waiting; }
+    /** The program the machine runs. */
+    const ScriptProgram &program() const { return *_program; }
 
     void stackPush(Variable var) {
         _stack.push_back(std::move(var));
@@ -57,9 +59,10 @@ public:
     void dump() const;
 
 private:
+    using Handler = void (VirtualMachine::*)(const Instruction &);
+
     std::shared_ptr<ScriptProgram> _program;
     std::unique_ptr<ExecutionContext> _context;
-    std::unordered_map<InstructionType, std::function<void(const Instruction &)>> _handlers;
     std::vector<Variable> _stack;
     std::vector<uint32_t> _returnOffsets;
     uint32_t _nextInstruction {0};
@@ -67,7 +70,9 @@ private:
     ExecutionState _savedState;
     bool _waiting {false};
     std::stringstream _logStream;
-    bool _logEnabled {false};
+    // Whether the running instruction is traced, decided as it starts so its
+    // operands, results and trace line agree.
+    bool _tracing {false};
 
     /**
      * Runs the program from \p insOff until it ends, halts or stops to wait;
@@ -75,9 +80,8 @@ private:
      */
     int execute(uint32_t insOff);
 
-    void registerHandler(InstructionType type, std::function<void(VirtualMachine *, const Instruction &)> handler) {
-        _handlers.insert(std::make_pair(type, std::bind(handler, this, std::placeholders::_1)));
-    }
+    /** What runs each type of instruction, the same for every machine. */
+    static const std::unordered_map<InstructionType, Handler> &handlers();
 
     int getIntFromStack();
     float getFloatFromStack();
@@ -209,6 +213,7 @@ private:
     R_INSTR_HANDLER(SAVEBP)
     R_INSTR_HANDLER(RESTOREBP)
     R_INSTR_HANDLER(STORE_STATE)
+    R_INSTR_HANDLER(NOP)
 
     // END Handlers
 };

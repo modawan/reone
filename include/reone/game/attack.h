@@ -30,15 +30,14 @@
 #include "reone/game/effect/damage.h"
 #include "reone/game/runtimeref.h"
 #include "reone/game/types.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/script/types.h"
 #include "reone/system/smallvector.h"
 
 namespace reone {
 
 namespace scene {
-class ModelNodeSceneNode;
 class ModelSceneNode;
-class ISceneGraph;
 } // namespace scene
 
 namespace game {
@@ -67,9 +66,6 @@ struct AttackHistory {
     /** The last attack mode scripts read for each combat mode from 1 to 6. */
     static constexpr std::array<int, 6> kScriptAttackModes {1, 2, 3, 0, 4, 5};
 
-    /** The script attack mode of an object not fighting, or not a creature: the invalid object id. */
-    static constexpr int kScriptModeNone = static_cast<int>(kSavedEffectInvalidObjectId);
-
     /** The feat the attack uses, or zero for an ordinary attack. */
     int type {0};
     /** The attacker's combat mode. */
@@ -94,15 +90,11 @@ struct AttackHistory {
     }
 
     /**
-     * The last attack mode as scripts read it. A target out of combat reads
-     * the invalid object id; a mode the table names reads as its entry, and
-     * any other mode as zero.
+     * The last attack mode as scripts read it. A mode the table names reads as
+     * its entry; any other mode, or a target out of combat, reads zero.
      */
     int scriptMode(bool inCombat) const {
-        if (!inCombat) {
-            return kScriptModeNone;
-        }
-        if (mode < 1 || mode > static_cast<int>(kScriptAttackModes.size())) {
+        if (!inCombat || mode < 1 || mode > static_cast<int>(kScriptAttackModes.size())) {
             return 0;
         }
         return kScriptAttackModes[mode - 1];
@@ -242,9 +234,8 @@ struct ItemOnHitProperty {
 
 /**
  * The chance and duration that carry from one on-hit property of an item to
- * the next while its properties are read. A slay property keeps the chance
- * of the property before it, zero for the first. Which table a property's
- * values come from and how its effect applies are decided separately.
+ * the next while its properties are read. Which table a property's values
+ * come from and how its effect applies are decided separately.
  */
 struct ItemOnHitSelectionState {
     /** The activation chance as a percentage. */
@@ -252,10 +243,12 @@ struct ItemOnHitSelectionState {
     /** The duration in rounds. */
     int rounds {0};
 
-    /** Ability drain, poison, instant death and knockdown always activate. */
+    /** Ability drain, poison, the two slays, instant death and knockdown always activate. */
     void select(ItemOnHitSubtype subtype) {
         if (subtype == ItemOnHitSubtype::AbilityDrain ||
             subtype == ItemOnHitSubtype::ItemPoison ||
+            subtype == ItemOnHitSubtype::SlayRG ||
+            subtype == ItemOnHitSubtype::SlayAG ||
             subtype == ItemOnHitSubtype::InstantDeath ||
             subtype == ItemOnHitSubtype::Knockdown) {
             chance = 100;
@@ -447,6 +440,8 @@ struct DamageBreakdown {
     std::array<int, 14> rawDamageSlots;
     int strengthModifier {0};
     int otherSpecialBonus {0};
+    /** What damage increases and decreases add to the base damage. */
+    int effectDamage {0};
     int sneakAttack {0};
     int weaponSpecialization {0};
     int combatFeatDamage {0};
@@ -521,8 +516,8 @@ public:
 
     /**
      * Release the pending melee hits whose impact time precedes \p run, the
-     * time the swing has run, in attack order: one hit an update once due;
-     * with \p flush, the pause's end, all remaining ones.
+     * time the swing has run, in attack order; with \p flush, the swing's end,
+     * all remaining ones.
      *
      * @return the number of hits released
      */
@@ -535,8 +530,8 @@ public:
         Object &target);
     /**
      * Release the ranged discharges of this round whose time precedes \p run,
-     * the time the swing has run: one discharge an update once due; with
-     * \p flush, the pause's end, all remaining ones.
+     * the time the swing has run; with \p flush, the swing's end, all
+     * remaining ones.
      *
      * @return the number of discharges released
      */
@@ -1117,8 +1112,6 @@ struct PhysicalAttackSwing {
  */
 class SpecialAttackVisuals {
 public:
-    ~SpecialAttackVisuals();
-
     /** Shows the visual of \p attackType on the attacker's weapons as its swing starts. */
     void show(Creature &attacker, FeatType attackType, bool ranged);
     /** Takes every weapon's visual away. */
@@ -1127,13 +1120,11 @@ public:
     void update();
 
     /**
-     * A rebuilt body takes back each weapon's visual: it comes off the old
-     * weapon model and goes back to the same node of the new one, carrying on
-     * where it was. A visual whose weapon has left the hand, or whose node the
-     * new weapon model lacks, goes.
+     * \p body, the attacker's rebuilt body, takes back each weapon's visual: it
+     * goes to the same node as before, now of the new weapon model, carrying
+     * on where it was. A visual whose weapon has left the hand, or whose node
+     * the new weapon model lacks, goes.
      */
-    void detachFromBody();
-    /** Puts the visuals taken off by detachFromBody on \p body, the attacker's rebuilt body. */
     void reattachToBody(const Creature &attacker, scene::ModelSceneNode &body);
 
 private:
@@ -1143,22 +1134,19 @@ private:
         std::weak_ptr<Item> weapon;
         /** The visual hangs from the weapon's bullet hook rather than its root. */
         bool ranged {false};
-        /** The node of the weapon model the visual hangs from; none while it is off the body. */
-        scene::ModelNodeSceneNode *hook {nullptr};
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
     };
 
     /** The right hand, then the left. */
     std::array<Attached, 2> _hands;
-
-    static void detach(Attached &attached);
 };
 
 /**
  * Engage the target (unless \p engages is false), roll a physical attack
- * round and choose the attacker's swing. Returns nothing when an effect
- * applied meanwhile retired the buffer, and no animations when a melee round has no attacks or
- * the attack is taken up without a swing, which rolls nothing.
+ * round and choose the attacker's swing. Returns nothing when engaging the
+ * target ended the attacker's round or an effect applied meanwhile retired the
+ * buffer, and no animations when a melee round has no attacks or the attack is
+ * taken up without a swing, which rolls nothing.
  */
 std::optional<PhysicalAttackSwing> beginPhysicalAttack(
     Creature &attacker, Object &target,
@@ -1167,12 +1155,11 @@ std::optional<PhysicalAttackSwing> beginPhysicalAttack(
 
 /**
  * Release the hits and discharges of a swung attack that have come due with
- * \p pauseLeftMilliseconds of its round's pause left, at most one at a time,
- * and, with \p flush, all that remain as the pause ends. Nothing is released
- * once \p target is gone.
+ * \p swingLeftMilliseconds of the swing left, and, with \p flush, all that
+ * remain as it ends. Nothing is released once \p target is gone.
  */
 void releasePhysicalHits(AttackSchedule &schedule, AttackBuffer &attacks, Game &game, ServicesView &services,
-                         Creature &attacker, const std::shared_ptr<Object> &target, int pauseLeftMilliseconds, bool flush);
+                         Creature &attacker, const std::shared_ptr<Object> &target, int swingLeftMilliseconds, bool flush);
 
 /**
  * Settle the target's reaction to a resolved round, then queue the attacker's

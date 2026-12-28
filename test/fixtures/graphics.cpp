@@ -21,7 +21,9 @@ namespace reone {
 
 namespace graphics {
 
-MockContext::MockContext() = default;
+MockContext::MockContext() {
+    ON_CALL(*this, viewport()).WillByDefault(::testing::ReturnRef(_viewport));
+}
 MockContext::~MockContext() = default;
 
 MockMeshRegistry::MockMeshRegistry() = default;
@@ -41,6 +43,49 @@ MockTextureRegistry::~MockTextureRegistry() = default;
 
 MockUniforms::MockUniforms() = default;
 MockUniforms::~MockUniforms() = default;
+
+std::shared_ptr<Texture> makeTexture(int width, int height, PixelFormat format, ByteBuffer pixels) {
+    auto texture = std::make_shared<Texture>("texture", TextureType::TwoDim, Texture::Properties());
+    texture->setPixels(width, height, format, Texture::Layer {.pixels = std::make_shared<ByteBuffer>(std::move(pixels))});
+    return texture;
+}
+
+std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bool animated, ModelNode *parent) {
+    auto node = std::make_shared<ModelNode>(number, name, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), animated, parent);
+    if (parent) {
+        parent->addChild(node);
+    }
+    return node;
+}
+
+static void addNodes(AnimationTree &tree, const ModelNode &node) {
+    const uint32_t index = tree.addNode(node.number());
+    const auto addTracks = [&tree](const auto &tracks) {
+        for (const auto &[controller, track] : tracks) {
+            tree.addTrack(controller, track.view());
+        }
+    };
+    addTracks(node.floatTracks());
+    addTracks(node.vectorTracks());
+    addTracks(node.quaternionTracks());
+    for (const auto &child : node.children()) {
+        addNodes(tree, *child);
+    }
+    tree.endBranch(index);
+}
+
+std::shared_ptr<Animation> newClip(std::string name,
+                                   float length,
+                                   float transitionTime,
+                                   std::string root,
+                                   const std::shared_ptr<ModelNode> &rootNode,
+                                   std::vector<Animation::Event> events) {
+    AnimationTree tree;
+    if (rootNode) {
+        addNodes(tree, *rootNode);
+    }
+    return std::make_shared<Animation>(std::move(name), length, transitionTime, std::move(root), tree, std::move(events));
+}
 
 } // namespace graphics
 

@@ -33,7 +33,7 @@ enum class TextureType {
     CubeMapArray
 };
 
-class Texture : public IAttachment, boost::noncopyable {
+class Texture : public IAttachment, public std::enable_shared_from_this<Texture>, boost::noncopyable {
 public:
     enum class Filtering {
         Nearest,
@@ -77,6 +77,8 @@ public:
         float waterAlpha {-1.0f};
         bool cube {false};
         bool decal {false};
+        /** The mean of the alpha of the pixels, where the texture's own text gives one; negative where it gives none. */
+        float alphaMean {-1.0f};
 
         // Companion textures
 
@@ -105,7 +107,8 @@ public:
         ProcedureType procedureType {ProcedureType::Invalid};
         int numX {1};
         int numY {1};
-        int fps {0};
+        /** Frames a second; a texture that cycles without one cycles at one. */
+        float fps {1.0f};
 
         // END Animation
     };
@@ -155,12 +158,48 @@ public:
     std::vector<Layer> &layers() { return _layers; }
     const std::vector<Layer> &layers() const { return _layers; }
     const Features &features() const { return _features; }
+    /**
+     * The mean of the alpha of the pixels, from none of them showing (0) to
+     * all of them solid (1): what the texture's own text gives, or else
+     * what its file gives or its pixels come to.
+     */
+    float alphaMean() const { return _features.alphaMean >= 0.0f ? _features.alphaMean : _alphaMean; }
+    void setAlphaMean(float mean) { _alphaMean = mean; }
+    /** Works the mean alpha out from the pixels of the first layer, where they are stored one byte a channel with alpha. */
+    void setAlphaMeanFromPixels();
+    /**
+     * The blending an image of the texture is drawn with: additive when its
+     * TXI asks for it, normal otherwise.
+     */
+    BlendMode imageBlendMode() const {
+        return _features.blending == Blending::Additive ? BlendMode::Additive : BlendMode::Normal;
+    }
+    /**
+     * The shader features an image of the texture is drawn with: punching
+     * through when its TXI asks for it, so that it is opaque where its alpha
+     * is above the threshold and not drawn elsewhere.
+     */
+    int imageFeatureMask() const;
     PixelFormat pixelFormat() const { return _pixelFormat; }
 
     void setType(TextureType type) { _type = type; }
     void setFeatures(Features features) { _features = std::move(features); }
     void setPixelFormat(PixelFormat format) { _pixelFormat = format; }
-    void setAnisotropy(float anisotropy) { _properties.anisotropy = anisotropy; }
+    void setAnisotropy(float anisotropy);
+
+    // Cube map frames
+
+    /**
+     * Frame \p index of a cube map that cycles through frames, the first
+     * being this one; past its frames, this one.
+     */
+    Texture &cubeFrame(int index);
+    /** The frames a cube map cycles through, this one included. */
+    int numCubeFrames() const { return 1 + static_cast<int>(_cubeFrames.size()); }
+    /** Sets the frames after this one of a cube map that cycles through frames, each a cube map of its own. */
+    void setCubeFrames(std::vector<std::shared_ptr<Texture>> frames) { _cubeFrames = std::move(frames); }
+
+    // END Cube map frames
 
     // Pixels
 
@@ -189,6 +228,9 @@ private:
     PixelFormat _pixelFormat {PixelFormat::BGR8};
     std::vector<Layer> _layers; /**< either one for 2D textures, or six for cube maps */
     Features _features;
+    float _alphaMean {1.0f};
+    /** A cube map's frames after this one (setCubeFrames). */
+    std::vector<std::shared_ptr<Texture>> _cubeFrames;
 
     // OpenGL
 

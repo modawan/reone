@@ -18,7 +18,9 @@
 
 #include "reone/graphics/meshregistry.h"
 
+#include "reone/graphics/grass.h"
 #include "reone/graphics/mesh.h"
+#include "reone/graphics/particles.h"
 #include "reone/graphics/statistic.h"
 
 namespace reone {
@@ -52,11 +54,17 @@ static const std::vector<Mesh::Face> kQuadFaces {
     Mesh::Face {{0, 1, 2}},
     Mesh::Face {{2, 3, 0}}};
 
-static const std::vector<Mesh::Vertex> kQuadVertices {
-    Mesh::VertexBuilder().position({0.0f, 0.0f, 0.0f}).uv1({0.0f, 1.0f}).build(),
-    Mesh::VertexBuilder().position({1.0f, 0.0f, 0.0f}).uv1({1.0f, 1.0f}).build(),
-    Mesh::VertexBuilder().position({1.0f, 1.0f, 0.0f}).uv1({1.0f, 0.0f}).build(),
-    Mesh::VertexBuilder().position({0.0f, 1.0f, 0.0f}).uv1({0.0f, 0.0f}).build()};
+// The unit quad, from its corners.
+static std::vector<Mesh::Vertex> unitQuadVertices() {
+    std::vector<Mesh::Vertex> vertices;
+    vertices.reserve(kUnitQuadCorners.size());
+    for (const auto &corner : kUnitQuadCorners) {
+        vertices.push_back(Mesh::VertexBuilder().position({corner.x, corner.y, 0.0f}).uv1({corner.u, corner.v}).build());
+    }
+    return vertices;
+}
+
+static const std::vector<Mesh::Vertex> kQuadVertices = unitQuadVertices();
 
 static const std::vector<Mesh::Vertex> kNDCQuadVertices {
     Mesh::VertexBuilder().position({-1.0f, 1.0f, 0.0f}).uv1({0.0f, 1.0f}).build(),
@@ -75,6 +83,28 @@ static const std::vector<Mesh::Vertex> kGrassVertices {
     Mesh::VertexBuilder().position({0.5f, 0.0f, 0.0f}).uv1({1.0f, 0.0f}).build(),
     Mesh::VertexBuilder().position({0.5f, 1.0f, 0.0f}).uv1({1.0f, 1.0f}).build(),
     Mesh::VertexBuilder().position({-0.5f, 1.0f, 0.0f}).uv1({0.0f, 1.0f}).build()};
+
+// The inputs of v_particles, after those a mesh's vertices can have.
+static const Mesh::InstanceLayout kParticleInstanceLayout {
+    .stride = sizeof(ParticleInstance),
+    .attributes {
+        {.location = 10, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, position)},
+        {.location = 11, .components = 1, .integer = true, .offset = offsetof(ParticleInstance, frame)},
+        {.location = 12, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, right)},
+        {.location = 13, .components = 3, .integer = false, .offset = offsetof(ParticleInstance, up)},
+        {.location = 14, .components = 2, .integer = false, .offset = offsetof(ParticleInstance, size)},
+        {.location = 15, .components = 4, .integer = false, .offset = offsetof(ParticleInstance, color)}}};
+
+// The inputs of v_grass, after those a mesh's vertices can have.
+static const Mesh::InstanceLayout kGrassInstanceLayout {
+    .stride = sizeof(GrassInstance),
+    .attributes = {
+        {.location = 10, .components = 3, .integer = false, .offset = offsetof(GrassInstance, position)},
+        {.location = 11, .components = 1, .integer = true, .offset = offsetof(GrassInstance, variant)},
+        {.location = 12, .components = 2, .integer = false, .offset = offsetof(GrassInstance, lightmapUV)},
+        {.location = 13, .components = 2, .integer = false, .offset = offsetof(GrassInstance, sway)},
+        {.location = 14, .components = 1, .integer = false, .offset = offsetof(GrassInstance, turn)},
+        {.location = 15, .components = 1, .integer = false, .offset = offsetof(GrassInstance, height)}}};
 
 // END Quads
 
@@ -168,14 +198,38 @@ static const std::vector<Mesh::Vertex> kCubemapVertices {
 
 // END Cubemap
 
+// \p count unit quads, one after another, for a mesh drawn from quads made
+// anew for each draw.
+static std::vector<Mesh::Vertex> repeatedQuadVertices(int count) {
+    std::vector<Mesh::Vertex> vertices;
+    vertices.reserve(4 * count);
+    for (int i = 0; i < count; ++i) {
+        vertices.insert(vertices.end(), kQuadVertices.begin(), kQuadVertices.end());
+    }
+    return vertices;
+}
+
+static std::vector<Mesh::Face> repeatedQuadFaces(int count) {
+    std::vector<Mesh::Face> faces;
+    faces.reserve(2 * count);
+    for (int i = 0; i < count; ++i) {
+        const auto base = static_cast<uint16_t>(4 * i);
+        faces.push_back(Mesh::Face {{base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2)}});
+        faces.push_back(Mesh::Face {{static_cast<uint16_t>(base + 2), static_cast<uint16_t>(base + 3), base}});
+    }
+    return faces;
+}
+
 static std::unique_ptr<Mesh> makeMesh(std::vector<Mesh::Vertex> vertices,
                                       std::vector<Mesh::Face> faces,
                                       Mesh::VertexLayout vertexLayout,
-                                      Statistic &statistic) {
+                                      Statistic &statistic,
+                                      Mesh::InstanceLayout instanceLayout = {}) {
     auto mesh = std::make_unique<Mesh>(
         std::move(vertices),
         std::move(vertexLayout),
-        std::move(faces));
+        std::move(faces),
+        std::move(instanceLayout));
     mesh->init();
     return mesh;
 }
@@ -185,9 +239,11 @@ void MeshRegistry::init() {
         return;
     }
     add(MeshName::quad, makeMesh(kQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
+    add(MeshName::quads, makeMesh(repeatedQuadVertices(kMaxImageQuads), repeatedQuadFaces(kMaxImageQuads), kPositionUV1VertexLayout, _statistic));
     add(MeshName::quadNDC, makeMesh(kNDCQuadVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
     add(MeshName::billboard, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
-    add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic));
+    add(MeshName::particle, makeMesh(kBillboardVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic, kParticleInstanceLayout));
+    add(MeshName::grass, makeMesh(kGrassVertices, kQuadFaces, kPositionUV1VertexLayout, _statistic, kGrassInstanceLayout));
     add(MeshName::aabb, makeMesh(kAABBVertices, kAABBFaces, kPositionVertexLayout, _statistic));
     add(MeshName::cubemap, makeMesh(kCubemapVertices, kCubemapFaces, kPositionNormalUV1VertexLayout, _statistic));
     _inited = true;

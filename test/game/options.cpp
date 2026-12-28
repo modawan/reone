@@ -9,12 +9,20 @@
 
 #include <chrono>
 #include <fstream>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "../fixtures/audio.h"
+#include "../fixtures/engine.h"
+#include "../fixtures/game.h"
+
+#include "reone/game/game.h"
 #include "reone/game/menupresentation.h"
 
 using namespace reone;
 using namespace reone::game;
+
+using testing::_;
 
 namespace {
 
@@ -57,7 +65,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     sound.voiceVolume = 22;
     sound.soundVolume = 33;
     sound.movieVolume = 44;
-    sound.forceSoftware = true;
+    sound.environmentalEffects = false;
     saveSoundOptions(configuration.path, sound);
 
     graphics::GraphicsOptions graphics;
@@ -100,7 +108,7 @@ TEST(OptionsConfiguration, every_options_page_round_trips_without_losing_another
     EXPECT_NE(std::string::npos, content.find("[Unrelated]"));
     EXPECT_NE(std::string::npos, content.find("value=42"));
     for (const auto &line : {
-             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "forcesoftware=1",
+             "musicvol=11", "voicevol=22", "soundvol=33", "movievol=44", "enveffects=0",
              "shadows=0", "softshadows=0", "grass=0", "fxaa=0", "vsync=0",
              "width=1920", "height=1080", "refresh=75", "texquality=2", "anisofilter=4", "guiscale=0.75"}) {
         EXPECT_NE(std::string::npos, content.find(line)) << line;
@@ -117,4 +125,52 @@ TEST(OptionsConfiguration, the_game_completed_record_round_trips_without_losing_
 
     EXPECT_EQ(3, loadGameCompleted(configuration.path, 1));
     EXPECT_NE(std::string::npos, configuration.read().find("Difficulty Level=2"));
+}
+
+TEST(OptionsConfiguration, a_keybind_the_saved_keys_do_not_name_keeps_its_default) {
+    TemporaryConfiguration configuration;
+    // Keys saved before a bind existed name the others only.
+    configuration.write("[Keybinds 0]\r\npauseKeyCode=112\r\npauseKeyCodeAlt=0\r\n");
+
+    const KeybindOptions defaults {};
+    const auto loaded = KeybindOptions::load(configuration.path, 0);
+
+    EXPECT_EQ(static_cast<input::KeyCode>(112), loaded.pause.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCodeAlt);
+    EXPECT_EQ(defaults.defaultAction.keyCode, loaded.defaultAction.keyCode);
+    EXPECT_EQ(defaults.defaultAction.keyCodeAlt, loaded.defaultAction.keyCodeAlt);
+    EXPECT_EQ(defaults.cancelCombat.keyCode, loaded.cancelCombat.keyCode);
+}
+
+TEST(OptionsConfiguration, saved_keybinds_load_as_they_were_saved) {
+    TemporaryConfiguration configuration;
+    KeybindOptions keybinds;
+    keybinds.defaultAction = Keybind {static_cast<input::KeyCode>(101), static_cast<input::KeyCode>(102)};
+    keybinds.pause = Keybind {static_cast<input::KeyCode>(0), static_cast<input::KeyCode>(0)};
+    keybinds.save(configuration.path, 1);
+
+    const auto loaded = KeybindOptions::load(configuration.path, 1);
+
+    EXPECT_EQ(static_cast<input::KeyCode>(101), loaded.defaultAction.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(102), loaded.defaultAction.keyCodeAlt);
+    // A bind saved as no key stays unbound.
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCode);
+    EXPECT_EQ(static_cast<input::KeyCode>(0), loaded.pause.keyCodeAlt);
+}
+
+TEST(EnvironmentalEffectsOption, the_choice_is_kept_and_reaches_the_mixer) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto &mixer = static_cast<audio::MockAudioMixer &>(engine.services().audio.mixer);
+    // The engine's mock outlives the test, so it keeps the calls through a
+    // shared list and takes any later ones too.
+    auto calls = std::make_shared<std::vector<bool>>();
+    EXPECT_CALL(mixer, setEffectsOn(_)).WillRepeatedly([calls](bool on) { calls->push_back(on); });
+
+    game.setEnvironmentalEffects(false);
+    EXPECT_FALSE(game.options().audio.environmentalEffects);
+    game.setEnvironmentalEffects(true);
+    EXPECT_TRUE(game.options().audio.environmentalEffects);
+    EXPECT_EQ(*calls, (std::vector<bool> {false, true}));
 }

@@ -18,6 +18,7 @@
 #include "reone/script/executioncontext.h"
 #include "reone/script/format/ncsreader.h"
 #include "reone/script/virtualmachine.h"
+#include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/threadutil.h"
@@ -29,14 +30,13 @@ using CmdArgs = boost::program_options::variables_map;
 
 // Execute an NCS script and return the result.
 static int run(const CmdArgs &args) {
+    markMainThread();
+    LogSpec logSpec {LogSeverity::Warn};
     if (args["verbose"].as<bool>()) {
-        markMainThread();
-        std::set<LogChannel> channels;
-        channels.insert(LogChannel::Script);
-        channels.insert(LogChannel::Script2);
-        channels.insert(LogChannel::Script3);
-        Logger::instance.init(LogSeverity::Debug, channels, std::nullopt);
+        logSpec.channelSeverities[LogChannel::Script] = LogSeverity::Trace;
     }
+    Logger::instance.init(logSpec, std::nullopt);
+    installCrashReport(Logger::instance);
 
     // Read program from the input NCS file.
     auto file = FileInputStream(args["input-file"].as<std::string>());
@@ -44,7 +44,7 @@ static int run(const CmdArgs &args) {
     reader.load();
     auto program = reader.program();
 
-    // Run the program without actual game context. Routines are not handled.
+    // Run the program without actual game context. A script halts at its first action.
     auto ctx = std::make_unique<ExecutionContext>();
     return VirtualMachine(program, std::move(ctx)).run();
 }

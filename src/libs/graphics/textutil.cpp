@@ -19,12 +19,18 @@
 
 #include "reone/graphics/font.h"
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <string_view>
 
 namespace reone {
 
 namespace graphics {
+
+int textOutlineOffset(float scale) {
+    return std::max(1, static_cast<int>(std::lround(scale)));
+}
 
 static float measureCharacter(Font &font, char ch, float scale) {
     return font.measure(std::string_view(&ch, 1), scale);

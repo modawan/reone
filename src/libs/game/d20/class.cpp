@@ -66,7 +66,7 @@ void CreatureClass::load(const TwoDA &twoDa, int row) {
     _skillPointBase = twoDa.getInt(row, "skillpointbase");
     // The recommended level-up point goes to the ability the column names.
     _primaryAbility = readAbilityColumn(twoDa, row, "primaryabil");
-    // Only a spell caster is recommended powers.
+    // Only a spell caster is recommended powers or gains them by itself.
     _spellCaster = twoDa.getInt(row, "spellcaster", 0) != 0;
 
     _defaultAttributes.addClassLevels(this, 1);
@@ -259,14 +259,11 @@ int CreatureClass::getAttackBonus(int level) const {
     return levelRow(_attackBonuses, level);
 }
 
-int CreatureClass::getDefenseBonus(int level) const {
-    assert(level >= 0);
-    assert(!_defenseBonuses.empty());
-
-    if (level >= static_cast<int>(_defenseBonuses.size())) {
+int CreatureClass::getDefenseBonus(int level, bool tsl) const {
+    if (level < 1) {
         return 0;
     }
-    return _defenseBonuses[level];
+    return levelRow(_defenseBonuses, tsl ? level : level + 1);
 }
 
 int CreatureClass::getFeatGain(int level) const {
@@ -287,6 +284,10 @@ int CreatureClass::getPowerGain(int level) const {
 int CreatureClass::getFeatListValue(FeatType feat) const {
     auto maybeFeatListValue = _featListValues.find(feat);
     return maybeFeatListValue != _featListValues.end() ? maybeFeatListValue->second : kOffListFeatListValue;
+}
+
+bool CreatureClass::isInFeatTable(FeatType feat) const {
+    return getFeatListValue(feat) != kOffListFeatListValue;
 }
 
 std::optional<int> CreatureClass::getSkillRecommendation(SkillType skill) const {

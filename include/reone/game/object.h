@@ -104,6 +104,8 @@ public:
     static constexpr char kFallbackConversationScript[] = "k_hen_dialogue01";
     /** Sight and reach lines run between points this far above the objects' positions. */
     static constexpr float kEyeHeight = 1.5f;
+    /** The most local numbers an object keeps, each a byte of its save record. */
+    static constexpr int kMaxLocalNumbers = 32;
 
     enum class RuntimeState {
         Constructing,
@@ -148,12 +150,11 @@ public:
         int amount,
         const std::shared_ptr<Object> &damager);
     /**
-     * \p dealt is the damage before the difficulty weighs it, \p amount
-     * after. \p reaction is set for damage other than a weapon hit.
+     * \p amount is the damage as the difficulty weighs it. \p reaction is set
+     * for damage other than a weapon hit.
      */
     virtual void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction);
 
@@ -169,7 +170,6 @@ public:
     bool isMinOneHP() const { return _minOneHP; }
     virtual bool isDead() const { return _dead; }
     bool isDestroyable() const { return _destroyable; }
-    void setRaiseable(bool value) { _raiseable = value; }
     /** Sets whether the object can be destroyed, raised, and selected while dead. */
     void setDestroyability(bool destroyable, bool raiseable, bool selectableWhenDead);
 
@@ -235,10 +235,8 @@ public:
     /** Whether the object is plot. */
     bool plotFlag() const { return _plot; }
     /**
-     * Damage immunity is kept per damage type. For several types in \p flags,
-     * the types are taken in bit order: a running value of 0 takes the next
-     * type's value, and otherwise only a lower value replaces it. The result
-     * is within -100..100.
+     * Damage immunity is kept per damage type, within -100..100. Several
+     * types in \p flags give the lowest of theirs.
      */
     int damageImmunity(int flags) const;
     /** Stores \p value, within -100..100, for the lowest type in \p flags only. */
@@ -253,12 +251,6 @@ public:
     void setSpellCastContext(SpellCastContext context) { _spellScriptContext.cast = context; }
     SpellScriptContext &spellScriptContext() { return _spellScriptContext; }
     const SpellScriptContext &spellScriptContext() const { return _spellScriptContext; }
-    /**
-     * The flight time of the object's last spell projectile, measured when a
-     * cast releases it. An instant cast measures none and reuses this one.
-     */
-    uint32_t lastSpellProjectileMilliseconds() const { return _lastSpellProjectileMilliseconds; }
-    void setLastSpellProjectileMilliseconds(uint32_t milliseconds) { _lastSpellProjectileMilliseconds = milliseconds; }
     /** The area whose spatial index holds the object; none while it is in no area. */
     std::optional<std::reference_wrapper<Area>> spatialArea() const {
         if (!_spatialArea) {
@@ -296,6 +288,12 @@ public:
     virtual void setFacing(float facing);
     void setVisible(bool visible);
     virtual void setPresent(bool present);
+    /**
+     * Puts the object's model in the scene or takes it out. Out of the scene
+     * the model is neither animated nor drawn and signals no events; the
+     * object stays seen, perceived and targetable.
+     */
+    void setInScene(bool inScene);
 
     // Animation
 
@@ -309,11 +307,13 @@ public:
     // Inventory
 
     /**
-     * The object acquires an item: a creature counts credits, chemicals,
-     * components and pazaak cards instead of keeping them (the item is
-     * destroyed), and a stackable item joins matching stacks as far as they
-     * hold it. Returns the stack now holding the item, or null when it was
-     * counted.
+     * The object acquires an item: a creature counts credits, chemicals and
+     * components, and for the party pazaak cards, instead of keeping them (the
+     * item is destroyed), and a stackable item joins matching stacks as far as
+     * they hold it. An inventory that keeps itself in order places the item by
+     * base item and name. An acquisition marks the item new: in KotOR the
+     * stack that holds it, in TSL only an item kept as an entry of its own.
+     * Returns the stack now holding the item, or null when it was counted.
      */
     std::shared_ptr<Item> addItem(const std::string &resRef, int stackSize = 1, std::optional<bool> dropable = true);
     /**
@@ -323,6 +323,7 @@ public:
     std::shared_ptr<Item> addItem(const std::shared_ptr<Item> &item, ItemStacking stacking = ItemStacking::Join);
     /** One item of a stack leaves the object; the last one takes the stack, which is no longer new. */
     bool removeItem(const std::shared_ptr<Item> &item, bool &last);
+    /** A whole stack leaves the object and is no longer new. */
     bool removeItemStack(const std::shared_ptr<Item> &item);
     /**
      * Every item moves to other, the last first.
@@ -352,8 +353,8 @@ public:
     /**
      * Removes every effect except innate and equipped effects and the internal
      * state record, from the end of the list; with retainOwn, effects the
-     * object created itself stay too. An object that had effects is
-     * commandable afterwards.
+     * object created itself stay too, and on a party member those any member
+     * created. An object that had effects is commandable afterwards.
      */
     void clearAllEffects(bool retainOwn = false);
     /**
@@ -480,6 +481,8 @@ public:
     bool addActionBefore(const Action &parent, std::shared_ptr<Action> action);
     /** The group of \p action's node, the one running it first; none when it is not queued. */
     std::optional<int> actionGroup(const Action &action) const;
+    /** Whether anything is queued behind \p action; false when it is not queued. */
+    bool hasActionsBehind(const Action &action) const;
     /** Drops the actions queued directly behind one, while they match. */
     void removeActionsBehind(const Action &action, const std::function<bool(const Action &)> &matches);
     /**
@@ -503,7 +506,8 @@ public:
     /** Posts action as a module timed event that runs as this object when due. */
     void delayAction(std::shared_ptr<Action> action, float seconds);
 
-    bool hasUserActionsPending(const Action *excluded = nullptr) const;
+    /** An attack, power or item use the player ordered waits on the object's round or is under way. */
+    bool hasUserActionsPending() const;
 
     std::shared_ptr<Action> getCurrentAction() const;
 
@@ -637,6 +641,9 @@ public:
     const std::string &getOnHeartbeat() const { return _onHeartbeat; }
     const std::string &getOnUserDefined() const { return _onUserDefined; }
     void setOnUserDefined(std::string onUserDefined) { _onUserDefined = std::move(onUserDefined); }
+    /** The number of the last user-defined event the object received, or -1. */
+    int32_t userDefinedEventNumber() const { return _userDefinedEventNumber; }
+    void setUserDefinedEventNumber(int32_t number) { _userDefinedEventNumber = number; }
 
     /**
      * Drop this object's OnHeartbeat script, leaving its other event scripts
@@ -647,6 +654,21 @@ public:
     void clearOnHeartbeat() { _onHeartbeat.clear(); }
 
     // END Scripts
+
+    // Inventory disturbance
+
+    /**
+     * The object that last added an item to or took one from this object's
+     * inventory, the item, and whether it was added or removed, which
+     * GetLastDisturbed, GetInventoryDisturbItem and GetInventoryDisturbType
+     * report. kObjectInvalid, kObjectInvalid and Added before any
+     * disturbance; only a placeable's inventory is disturbed.
+     */
+    uint32_t lastDisturbed() const { return _lastDisturbed; }
+    uint32_t lastDisturbItem() const { return _lastDisturbItem; }
+    InventoryDisturbType lastDisturbType() const { return _lastDisturbType; }
+
+    // END Inventory disturbance
 
     // Listening
 
@@ -766,6 +788,11 @@ protected:
         std::vector<std::shared_ptr<Item>> &items,
         const std::shared_ptr<Item> &item);
     /**
+     * Whether \p item joins \p stack among the object's items. Outside the
+     * party a creature keeps what it drops apart from what it does not.
+     */
+    bool joinsStack(const Item &item, const Item &stack) const;
+    /**
      * Where a new item goes among the object's items: by base item, then by
      * name among items of one base item, when the object keeps its items in
      * order; otherwise first, or last while the items are read from a record,
@@ -791,6 +818,7 @@ protected:
     std::string _conversation;
     std::string _onHeartbeat;
     std::string _onUserDefined;
+    int32_t _userDefinedEventNumber {-1};
     bool _minOneHP {false};
     /** Whether the object is plot: a record's value or a script's argument sets it when not 0. */
     bool _plot {false};
@@ -828,7 +856,6 @@ protected:
     SpellType _spellCast {SpellType::All};
     SpellScriptContext _spellScriptContext;
     uint32_t _effectSpellId {kNoEffectSpellId}; /**< Only while running a spell-impact script. */
-    uint32_t _lastSpellProjectileMilliseconds {0};
     bool _dead {false};
     bool _destroyable {true};
     bool _raiseable {false};
@@ -841,6 +868,8 @@ protected:
     glm::mat4 _transform {1.0f};
     bool _visible {true};
     bool _present {true};
+    /** See setInScene. Not saved. */
+    bool _inScene {true};
     /** Non-owning; Area detachment/destruction clears this before releasing ownership. */
     Area *_spatialArea {nullptr};
     Room *_room {nullptr};
@@ -936,6 +965,14 @@ protected:
 
     // END Local variables
 
+    // Inventory disturbance
+
+    uint32_t _lastDisturbed {script::kObjectInvalid};
+    uint32_t _lastDisturbItem {script::kObjectInvalid};
+    InventoryDisturbType _lastDisturbType {InventoryDisturbType::Added};
+
+    // END Inventory disturbance
+
     // Listening
 
     bool _listening {false};
@@ -957,12 +994,14 @@ protected:
 
     virtual void updateTransform();
     /**
-     * Keeps the model in the scene, animated, while the object is present, and
-     * draws it only while the object renders.
+     * Keeps the model in the scene, animated, only while the object is present
+     * and is in the scene, and draws it only while the object renders.
      */
     void updateSceneNodeEnabled();
     /** The orientation the scene node shows. */
     virtual glm::quat presentedOrientation() const { return _orientation; }
+    /** The scene node's transform, which can differ from the object's. */
+    virtual glm::mat4 sceneNodeTransform() const { return _transform; }
     virtual bool canExecuteActions() const { return true; }
     /**
      * Whether the object takes up its queued actions this frame, each then

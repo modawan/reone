@@ -23,6 +23,7 @@
 #include <csignal>
 #include <cstdlib>
 #include <future>
+#include <limits>
 #include <stdexcept>
 #include <streambuf>
 #include <thread>
@@ -90,6 +91,19 @@ TEST_NOINLINE void crashInNamedHelper() {
     std::abort();
 }
 
+// Recurses until the stack runs out. Each frame holds a little over 1 KB,
+// under a page, so the overflow happens in this function's own frames and not
+// in a compiler's stack probe, which not every unwinder can trace through.
+// Adding the frame after the call keeps the recursion from becoming a loop.
+TEST_NOINLINE int overflowStackInNamedHelper(int depth) {
+    volatile char frame[1024];
+    frame[0] = static_cast<char>(depth);
+    if (depth == std::numeric_limits<int>::max()) {
+        return frame[0];
+    }
+    return overflowStackInNamedHelper(depth + 1) + frame[0];
+}
+
 TEST_NOINLINE void throwFromWorkerThread() {
     throw std::runtime_error(kWorkerMessage);
 }
@@ -98,7 +112,7 @@ static void installReportToStderr() {
     // Without a file, the report goes to standard error, which death tests
     // read.
     static Logger logger;
-    logger.init(LogSeverity::Debug, {LogChannel::Global}, std::nullopt);
+    logger.init(LogSpec {LogSeverity::Debug}, std::nullopt);
     installCrashReport(logger);
 }
 
@@ -150,6 +164,22 @@ TEST(CrashReport, should_keep_only_the_frames_nearest_a_deep_backtrace) {
     EXPECT_EQ(kMaxBacktraceFrames, static_cast<std::size_t>(std::count(trace.begin(), trace.end(), '\n')));
 }
 
+TEST(CrashReport, should_name_the_calling_function_in_backtraces_taken_on_several_threads_at_once) {
+    std::vector<std::future<std::string>> traces;
+    // Arbitrary, enough threads to symbolise at once.
+    for (int i = 0; i < 4; ++i) {
+        traces.push_back(std::async(std::launch::async, backtraceFromNamedHelper));
+    }
+
+    for (auto &trace : traces) {
+        auto text = trace.get();
+        EXPECT_FALSE(text.empty());
+#ifndef _MSC_VER
+        EXPECT_NE(std::string::npos, text.find(NAME_OF(backtraceFromNamedHelper)));
+#endif
+    }
+}
+
 TEST(CrashReport, should_trace_where_a_caught_exception_was_thrown) {
     std::string trace;
     try {
@@ -190,6 +220,41 @@ TEST(CrashReportDeathTest, should_report_a_crash_on_a_worker_thread_with_its_bac
         expected);
 }
 
+TEST(CrashReportDeathTest, should_report_a_stack_overflow_on_a_started_thread) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+#if defined(_WIN32)
+    const char *crash = "C00000FD";
+#elif defined(__APPLE__)
+    // macOS raises SIGBUS when a thread runs into its stack's guard page.
+    const char *crash = "SIGBUS";
+#else
+    const char *crash = "SIGSEGV";
+#endif
+#ifdef _MSC_VER
+    Matcher<const std::string &> expected = AllOf(HasSubstr(crash), HasSubstr("[overflowing]"));
+#else
+    Matcher<const std::string &> expected = AllOf(HasSubstr(crash), HasSubstr("[overflowing]"), HasSubstr(NAME_OF(overflowStackInNamedHelper)));
+#endif
+
+    EXPECT_DEATH(
+        {
+            installReportToStderr();
+            startThread("overflowing", []() { overflowStackInNamedHelper(0); }).join();
+        },
+        expected);
+}
+
+TEST(CrashReportDeathTest, should_name_a_started_thread_that_crashes) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+
+    EXPECT_DEATH(
+        {
+            installReportToStderr();
+            startThread("started-for-the-test", crashInNamedHelper).join();
+        },
+        HasSubstr("[started-for-the-test]"));
+}
+
 TEST(CrashReportDeathTest, should_write_one_report_when_threads_crash_together) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
 
@@ -216,7 +281,7 @@ TEST(CrashReportDeathTest, should_report_while_another_thread_is_stuck_in_the_lo
         {
             static StuckBuffer buffer;
             static Logger logger;
-            logger.init(LogSeverity::Debug, {LogChannel::Global}, std::make_unique<std::ostream>(&buffer));
+            logger.init(LogSpec {LogSeverity::Debug}, std::make_unique<std::ostream>(&buffer));
             installCrashReport(logger);
             auto stuck = buffer.stuck();
             std::thread([] { logger.append("held", LogChannel::Global, LogSeverity::Error); }).detach();

@@ -20,6 +20,7 @@
 #include "reone/audio/di/module.h"
 #include "reone/game/di/module.h"
 #include "reone/game/game.h"
+#include "reone/game/positionlog.h"
 #include "reone/graphics/di/module.h"
 #include "reone/graphics/window.h"
 #include "reone/gui/di/module.h"
@@ -96,22 +97,40 @@ private:
     std::deque<std::string> _scriptedCommands;
     int _scriptPauseFrames {0};
     std::optional<CaptureRequest> _captureRequest;
+    std::optional<game::PositionLog> _positionLog;
     bool _scriptQuitRequested {false};
 
     bool _showCursor {true};
     bool _relativeMouseMode {false};
+    /** Whether the developer overlay holds the mouse while the game's cursor is shown as the system's. */
+    bool _overlayHoldsMouse {false};
+    /** The system cursors made for the developer overlay's cursors, by ImGui's cursor. */
+    std::unordered_map<int, SDL_Cursor *> _overlayCursors;
+    /** The mouse buttons pressed over a black bar, by bit, whose releases are not passed on. */
+    uint32_t _barPresses {0};
+    bool _inLoadFrame {false};
+    bool _quitDuringLoad {false};
+    bool _exitQueryAfterLoad {false};
 
     void processEvents(bool &quit);
+    bool showLoadFrame();
     void initAutomationCommands();
     void processScriptedCommands(bool &quit);
     void captureIfRequested(bool &quit);
+    void capturePositionsIfRequested();
     void captureFrame(const std::filesystem::path &path);
     std::filesystem::path numberedCapturePath(const CaptureRequest &request) const;
 
     void showCursor(bool show);
+    void updateSystemCursor();
     void setRelativeMouseMode(bool relative);
 
     std::optional<input::Event> eventFromSDLEvent(const SDL_Event &sdlEvent) const;
+    glm::ivec2 screenFromWindow(float x, float y) const;
+    glm::vec2 windowFromScreen(int x, int y) const;
+    glm::vec2 windowUnitsPerScreenUnit(const glm::vec4 &area) const;
+    glm::vec4 screenAreaInWindow() const;
+    bool isOverScreen(float x, float y) const;
 };
 
 } // namespace reone

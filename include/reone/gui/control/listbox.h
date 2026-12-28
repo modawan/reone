@@ -48,6 +48,8 @@ public:
         std::optional<glm::vec3> frameColor;
         /** The opacity of the row's frames while the row is not selected. */
         std::optional<float> frameAlpha;
+        /** The opacity of the row's icon frame while the row is not selected, in place of its frames'. */
+        std::optional<float> iconFrameAlpha;
         /** The row's border colour, and its icon frame's, in place of the prototype's. */
         std::optional<glm::vec3> borderColor;
         /**
@@ -59,7 +61,6 @@ public:
         std::optional<glm::vec3> iconTextColor;
         /** A row drawn through a toggle-button prototype shows this state. */
         std::optional<bool> on;
-        bool invalid {false};
         /** A line of a block of text, which the pointer does not enter. */
         bool textLine {false};
 
@@ -86,11 +87,30 @@ public:
     void addItem(Item &&item);
     /** Change a row's on state without rebuilding the list. */
     void setItemOn(int index, bool on) { _items.at(static_cast<size_t>(index)).on = on; }
-    /** The row at \p index shows the prototype's frames again. */
-    void clearItemFrameStyle(int index) {
+    /**
+     * The row at \p index takes \p border as its border colour and \p text as
+     * its text colour; none gives it the prototype's back.
+     */
+    void setItemColors(int index, std::optional<glm::vec3> border, std::optional<glm::vec3> text) {
         auto &item = _items.at(static_cast<size_t>(index));
-        item.frameColor.reset();
+        item.borderColor = border;
+        item.textColor = text;
+    }
+    /** The row at \p index draws its frames in \p color; none gives them the prototype's colours back. */
+    void setItemFrameColor(int index, std::optional<glm::vec3> color) {
+        _items.at(static_cast<size_t>(index)).frameColor = color;
+    }
+    /**
+     * A row's text, border and hilight take the prototype's colours again, and
+     * its frames the prototype's opacity; its frame and icon text colours stay.
+     */
+    void clearItemColors(int index) {
+        auto &item = _items.at(static_cast<size_t>(index));
+        item.textColor.reset();
+        item.borderColor.reset();
+        item.hilightColor.reset();
         item.frameAlpha.reset();
+        item.iconFrameAlpha.reset();
     }
     /**
      * Adds \p text as rows, one for each line, that the list draws as one
@@ -154,11 +174,16 @@ public:
     void setExtent(Extent extent) override;
     void setExtentHeight(int height) override;
     void setSelectionMode(SelectionMode mode);
+    /**
+     * In OnClick mode, a release over a row after a press on one clicks the
+     * selected row, as button rows do; otherwise only a double click does.
+     */
+    void setClickOnRelease(bool click) { _clickOnRelease = click; }
     /** Selects the row, or none for an index out of range; the selected row is scrolled into view. */
     void setSelectedItemIndex(int index);
     /**
      * Moves the selection a row down or up, as the arrow keys do: with no row
-     * selected either way selects the first row; past either end the
+     * selected either way selects the first row in view; past either end the
      * selection wraps round when the list loops, and stays otherwise. The
      * selected row is scrolled into view. A held key stops at a wrap: its
      * repeats move nothing until it is pressed again.
@@ -192,8 +217,14 @@ public:
      * on click, the row is then chosen as a click on it chooses it.
      */
     void takeKeyboard();
-    /** The list loses the keyboard: its selected row is drawn without its hilight until a row is selected again or the list takes the keyboard. */
+    /**
+     * The list loses the keyboard, or its hilight: its selected row is drawn
+     * without its hilight until a row is selected again, the list takes the
+     * keyboard or it gets the hilight back.
+     */
     void loseKeyboard();
+    /** The selected row, if any, is drawn with its hilight again (loseKeyboard). */
+    void hilightSelection() { _selectionUnhilighted = false; }
     /**
      * Whether the list sounds at every move of an arrow key: Up with no row
      * selected sounds as Down does, and so does a scroll of rows that are
@@ -217,18 +248,45 @@ public:
      */
     void setScrollOnly(bool scrollOnly);
     void setScrollBarEnabled(bool enabled);
-    /**
-     * Whether each row is as high as its text, and the rows are as wide as
-     * the list's room less its padding, the padding in from its left and top.
-     * Off unless set.
-     */
+    /** Whether each row is as high as its text. Off unless set. */
     void setProtoMatchContent(bool match);
+    /**
+     * Whether a row matched to its content (setProtoMatchContent) is as high
+     * as its text's ideal height (Control::idealTextHeight) and its
+     * prototype's hilight on both sides. Off unless set.
+     */
+    void setProtoMatchContentFramed(bool framed);
+    /**
+     * Whether a row as high as its text that is scrolled into view from below
+     * the rows shown (scrollToItem), as selecting it does, is laid with its
+     * bottom the padding above the room's bottom, those before it that fit
+     * whole stacked above it. The rows are laid from the room's top again,
+     * from the first whole row, when the list next scrolls or its selection
+     * moves. Off unless set: the rows shown are laid from the room's top.
+     */
+    void setBottomAnchoring(bool anchoring) { _bottomAnchoring = anchoring; }
+    /**
+     * Whether a row the room's top or bottom edge cuts is drawn too, clipped
+     * to the room; a press where it shows selects it, scrolling it into
+     * view. Off unless set: only whole rows are drawn.
+     */
+    void setPartRowsDrawn(bool drawn) { _partRowsDrawn = drawn; }
+    /**
+     * Whether a selected row's text keeps the row's colour rather than
+     * taking the colour a selected control's text takes. Off unless set.
+     */
+    void setSelectedTextKept(bool kept) { _selectedTextKept = kept; }
     /**
      * Sets the rows' height as authored, in place of the prototype's: the
      * rows are \p height tall at the list's density, now and after every
      * layout.
      */
     void setItemAuthoredHeight(int height);
+    /**
+     * Whether the enabled scroll bar is drawn; it takes the press either way.
+     * Drawn unless set otherwise.
+     */
+    void setScrollBarDrawn(bool drawn) { _scrollBarDrawn = drawn; }
     void setRenderItemIconsForButtonProto(bool render);
     /**
      * Sets the font the text beside the rows' icons is named in, in place of
@@ -242,10 +300,18 @@ public:
      * their size at the rows' density, rather than stretched over them.
      */
     void setIconsCentred(bool centred);
+    /**
+     * Sets whether the rows of an image-button prototype keep a square for
+     * an icon at their left (ImageButton::setIconSquare). Kept unless set
+     * otherwise.
+     */
+    void setIconSquares(bool squares);
     void scrollToBottom();
     /**
      * Scroll the least that brings row \p index into view: up to it when it
-     * is above the visible rows, or down until it is the last visible row.
+     * is above the visible rows, or down until it is the last visible row,
+     * laid from the room's bottom in a list that anchors rows there
+     * (setBottomAnchoring).
      */
     void scrollToItem(int index);
     /**
@@ -253,6 +319,12 @@ public:
      * is hilighted, for a button prototype or an image-button one.
      */
     void setIconFrameHilightPulsing(bool pulsing);
+    /**
+     * Places the scroll bar against the side of the list it was authored on,
+     * \p width wide, at most the list's width, and as high as the list. A
+     * list without a scroll bar is left as it is.
+     */
+    void placeScrollBar(int width);
 
     /**
      * Draws underneath the list's own frame and rows. Lets a GUI repaint
@@ -285,7 +357,12 @@ public:
 
     /** The area the rows occupy, inside the frame. Control-space. */
     Extent itemsViewport() const;
-    /** The rows' room: the area inside the border of the list less an enabled scroll bar on its side. */
+    /**
+     * The rows' room: the area inside the border of the list less an
+     * enabled scroll bar on its side, as wide as the bar or, while the bar
+     * keeps the width the list narrowed it to, as wide as it was at the
+     * list's layout scale.
+     */
     Extent getRowsArea() const;
     int visibleItemCount() const;
     /** Control-space rectangles of the rows shown, in order. */
@@ -303,18 +380,33 @@ public:
     bool isOverflowing() const { return _overflowing; }
     const Item &getItemAt(int index) const;
     int getItemOffset() const { return _itemOffset; }
-    void setItemOffset(int offset);
+    /**
+     * Scrolls a list filled again back to \p offset, its offset before, but
+     * no further than keeps the list full.
+     */
+    void restoreItemOffset(int offset);
 
     Control &protoItem() const { return *_protoItem; }
-    Control *protoItemOrNull() const { return _protoItem.get(); }
-    void shareProtoItem(const ListBox &list);
+    /**
+     * Takes \p list's prototype as this list's too. Each of the two places it
+     * in its own room as it draws.
+     */
+    void shareProtoItem(ListBox &list);
     Control &scrollBar() const { return *_scrollBar; }
     std::shared_ptr<Control> scrollBarOrNull() const { return _scrollBar; }
+    /** Whether the layout puts the scroll bar on the list's left. */
+    bool hasLeftScrollBar() const { return _leftScrollBar; }
     int selectedItemIndex() const { return _selectedItemIndex; }
 
     // Event listeners
 
     void setOnItemClick(std::function<void(const std::string &)> fn) { _onItemClick = std::move(fn); }
+    /**
+     * Called with the row's index as another row is selected, by the pointer,
+     * the keys or the code, or -1 as the selection is dropped by index.
+     * Clearing the rows or the selection does not call it.
+     */
+    void setOnSelectedItemChanged(std::function<void(int)> fn) { _onSelectedItemChanged = std::move(fn); }
     void setOnItemDoubleClick(std::function<void(const std::string &)> fn) { _onItemDoubleClick = std::move(fn); }
 
     // END Event listeners
@@ -326,6 +418,7 @@ private:
     ImageButton *imageButtonProto() const;
 
     SelectionMode _selectionMode {SelectionMode::OnHover};
+    bool _clickOnRelease {false};
     std::shared_ptr<Control> _protoItem;
     bool _iconFrameHilightPulsing {false};
     std::shared_ptr<Control> _scrollBar;
@@ -350,8 +443,15 @@ private:
     bool _looping {false};           /**< the selection wraps round past either end */
     bool _selectionEntered {false};  /**< the pointer moved the selection to another row */
     bool _protoMatchContent {false}; /**< proto item height must match its content */
+    bool _scrollBarDrawn {true};     /**< see setScrollBarDrawn */
     bool _overflowing {false};       /**< the rows need more room than the list has */
     bool _renderItemIconsForButtonProto {false};
+    bool _protoMatchContentFramed {false}; /**< see setProtoMatchContentFramed */
+    bool _bottomAnchoring {false};         /**< see setBottomAnchoring */
+    bool _partRowsDrawn {false};           /**< see setPartRowsDrawn */
+    bool _selectedTextKept {false};        /**< see setSelectedTextKept */
+    /** The row laid from the room's bottom (setBottomAnchoring); -1 while the rows are laid from its top. */
+    int _anchoredItemIndex {-1};
     /** The font of the text beside the rows' icons drawn through a button prototype, as named; none for the prototype's. */
     std::string _iconTextBaseFont;
     /** That font in the variant the GUI's font size picks. */
@@ -361,12 +461,27 @@ private:
     /** The rows' icons are drawn centred in their squares (setIconsCentred). */
     bool _iconsCentred {false};
     float _layoutScale {1.0f};
+    /** What each row shown takes of the room left below the rows (getRowSpread). */
+    float _rowSpread {0.0f};
+    /** The rows grow by their share of the room left (rowsGrow). */
+    bool _rowsGrow {true};
+    /** The prototype is another list's too (shareProtoItem). */
+    bool _protoShared {false};
+    /** The width the list narrowed its scroll bar to the row density (stretch); -1 while it has not. */
+    int _narrowedScrollBarWidth {-1};
+    /** The scroll bar's width at the list's layout scale, which the rows leave it while it is narrowed; 0 before a stretch. */
+    int _scrollBarRoom {0};
+    /** The scale the scroll bar's frame and arrows are drawn at at that width. */
+    float _scrollBarRoomScale {1.0f};
+    /** The width the scroll bar's frame and arrows were last fitted to (fitScrollBarFrame); -1 for none. */
+    int _fittedScrollBarWidth {-1};
     BackgroundRenderer _backgroundRenderer;
 
     // Event listeners
 
     std::function<void(const std::string &)> _onItemClick;
     std::function<void(const std::string &)> _onItemDoubleClick;
+    std::function<void(int)> _onSelectedItemChanged;
 
     // END Event listeners
 
@@ -377,7 +492,37 @@ private:
     /** Picks the variant of the icon text's named font the GUI's font size picks (setIconTextFont). */
     void resolveIconTextFont();
     int getInnerHeight() const;
+    /** How far below the prototype's place the first row shown is drawn: 0 unless the rows are laid from the room's bottom. */
+    float getFirstRowY() const;
+    /** A row's height and the padding, at the rows' density, before the rows share the room left. */
     float getItemPitch(const Item &item) const;
+    /** The prototype's authored height and the padding, at the rows' density. */
+    float getProtoPitch() const;
+    /** How many rows of the prototype's height fit in the room, each its pitch (getProtoPitch). */
+    int getEqualRowsShown() const;
+    /** A row's pitch as the rows are laid out, its share of the room left included. */
+    float getRowPitch(const Item &item) const;
+    /**
+     * The share of the room left below the rows the list holds that each
+     * row takes, for rows of one height; none for rows as high as their text.
+     */
+    float getRowSpread() const;
+    /**
+     * Whether the rows grow by their share of the room left, rather than
+     * only being spaced by it, as rows with icons are.
+     */
+    bool rowsGrow() const;
+    /**
+     * A row of height \p height and its share of the room left
+     * (getRowSpread), for a row whose top is \p top: the part of the list
+     * the row takes.
+     */
+    int getRowShare(int height, float top) const;
+    /**
+     * A row's drawn height, for a row whose top is \p top: its share, or for
+     * a row with an icon (rowsGrow) only its own height.
+     */
+    int getRowHeight(const Item &item, float top) const;
     /** The height of the block of text the rows hold (see addTextLinesAsItems). */
     int getTextBlockHeight() const;
     /** The lines the rows of a block of text hold. */
@@ -395,11 +540,27 @@ private:
     void renderTextBlock(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scene::IRenderPass &pass);
     /** Draws the scroll bar, when the list has one it shows; before the list's border and rows. */
     void renderScrollBar(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scene::IRenderPass &pass);
+    /**
+     * Draws the scroll bar's frame and arrows at the scale of its width: the
+     * row density while the list keeps it narrowed, and for a width set
+     * since, that width's share of the width the layout gives it.
+     */
+    void fitScrollBarFrame();
     int getItemHeight(const Item &item) const;
     int getItemTextWidth() const;
-    /** The prototype takes a row's place: the padding in from the room's left and top, a row wide (getItemWidth). */
+    /**
+     * The prototype takes the first row's place: the padding in from the
+     * room's left and top, a row wide (getItemWidth).
+     */
     void matchProtoToRows();
-    /** The drawn row whose own extent holds the point, or -1. Control-space. */
+    /**
+     * The prototype's place for the list's first row: where it is, or for a
+     * prototype two lists share, the place matchProtoToRows gives it here.
+     */
+    Extent getFirstRowPlace() const;
+    /** The first row's place in the room, the prototype's height kept (matchProtoToRows). */
+    Extent getFirstRowPlaceInRoom() const;
+    /** The drawn row whose share of the list holds the point, or -1. Control-space. */
     int getDrawnItemIndex(int x, int y) const;
     /** The drawn row a press at the point acts on, a line of text excepted, or -1. Control-space. */
     int getPressableItemIndex(int x, int y) const;

@@ -19,7 +19,6 @@
 
 #include <cstring>
 
-#include "reone/game/location.h"
 #include "reone/script/enginetype.h"
 
 namespace reone {
@@ -190,42 +189,8 @@ const char *argKindToString(ArgKind kind) {
     switch (kind) {
     case ArgKind::Caller:
         return "Caller";
-    case ArgKind::UserDefinedEventNumber:
-        return "UserDefinedEventNumber";
-    case ArgKind::LastClosedBy:
-        return "LastClosedBy";
-    case ArgKind::LastOpenedBy:
-        return "LastOpenedBy";
-    case ArgKind::LastDisturbed:
-        return "LastDisturbed";
-    case ArgKind::InventoryDisturbType:
-        return "InventoryDisturbType";
-    case ArgKind::InventoryDisturbItem:
-        return "InventoryDisturbItem";
-    case ArgKind::LastPerceived:
-        return "LastPerceived";
-    case ArgKind::LastPerceptionHeard:
-        return "LastPerceptionHeard";
-    case ArgKind::LastPerceptionInaudible:
-        return "LastPerceptionInaudible";
-    case ArgKind::LastPerceptionSeen:
-        return "LastPerceptionSeen";
-    case ArgKind::LastPerceptionVanished:
-        return "LastPerceptionVanished";
-    case ArgKind::LastUsedBy:
-        return "LastUsedBy";
-    case ArgKind::LastAttacker:
-        return "LastAttacker";
-    case ArgKind::LastDamager:
-        return "LastDamager";
-    case ArgKind::SpellId:
-        return "SpellId";
-    case ArgKind::SpellLocation:
-        return "SpellLocation";
     case ArgKind::ObjectsInArea:
         return "ObjectsInArea";
-    case ArgKind::ObjectsInShape:
-        return "ObjectsInShape";
     case ArgKind::ScriptParam1:
         return "ScriptParam1";
     case ArgKind::ScriptParam2:
@@ -261,66 +226,6 @@ Argument Argument::fromString(std::string str) {
     if (kind == "Caller") {
         return {ArgKind::Caller, Variable::ofObject(std::stoul(value))};
     }
-    if (kind == "UserDefinedEventNumber") {
-        return {ArgKind::UserDefinedEventNumber, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastClosedBy") {
-        return {ArgKind::LastClosedBy, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastOpenedBy") {
-        return {ArgKind::LastOpenedBy, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastDisturbed") {
-        return {ArgKind::LastDisturbed, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "InventoryDisturbType") {
-        return {ArgKind::InventoryDisturbType, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "InventoryDisturbItem") {
-        return {ArgKind::InventoryDisturbItem, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastPerceived") {
-        return {ArgKind::LastPerceived, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastPerceptionHeard") {
-        return {ArgKind::LastPerceptionHeard, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastPerceptionInaudible") {
-        return {ArgKind::LastPerceptionInaudible, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastPerceptionSeen") {
-        return {ArgKind::LastPerceptionSeen, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastPerceptionVanished") {
-        return {ArgKind::LastPerceptionVanished, Variable::ofInt(std::stoi(value))};
-    }
-    if (kind == "LastUsedBy") {
-        return {ArgKind::LastUsedBy, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastAttacker") {
-        return {ArgKind::LastAttacker, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "LastDamager") {
-        return {ArgKind::LastDamager, Variable::ofObject(std::stoul(value))};
-    }
-    if (kind == "SpellId") {
-        return {ArgKind::SpellId, Variable::ofInt(std::stoul(value))};
-    }
-    if (kind == "SpellLocation") {
-        float values[4];
-        for (int i = 0; i < 3; ++i) {
-            size_t comma = value.find(',');
-            if (comma == std::string_view::npos) {
-                throw std::logic_error("Failed to parse location: " + value);
-            }
-            values[i] = std::stof(value.substr(0, comma));
-            value = value.substr(comma + 1);
-        }
-        glm::vec3 position(values[0], values[1], values[2]);
-        float facing = values[3];
-        auto location = std::make_shared<game::Location>(position, facing);
-        return {ArgKind::SpellLocation, Variable::ofLocation(std::move(location))};
-    }
     if (kind == "ScriptParam1") {
         return {ArgKind::ScriptParam1, Variable::ofInt(std::stoi(value))};
     }
@@ -345,29 +250,9 @@ Argument Argument::fromString(std::string str) {
 
 void Argument::verify() {
     switch (kind) {
-    case ArgKind::Caller:
-    case ArgKind::LastClosedBy:
-    case ArgKind::LastOpenedBy:
-    case ArgKind::LastDisturbed:
-    case ArgKind::InventoryDisturbItem:
-    case ArgKind::LastPerceived:
-    case ArgKind::LastUsedBy:
-    case ArgKind::LastAttacker:
-    case ArgKind::LastDamager: {
+    case ArgKind::Caller: {
         if (var.type != VariableType::Object || var.objectId == kObjectSelf) {
             throw std::invalid_argument(toString() + ": expected an object != self");
-        }
-        return;
-    }
-    case ArgKind::UserDefinedEventNumber:
-    case ArgKind::LastPerceptionHeard:
-    case ArgKind::LastPerceptionInaudible:
-    case ArgKind::LastPerceptionSeen:
-    case ArgKind::LastPerceptionVanished:
-    case ArgKind::SpellId:
-    case ArgKind::InventoryDisturbType: {
-        if (var.type != VariableType::Int) {
-            throw std::invalid_argument(toString() + ": expected an integer");
         }
         return;
     }
@@ -389,15 +274,7 @@ void Argument::verify() {
         return;
     }
 
-    case ArgKind::SpellLocation: {
-        if (var.type != VariableType::Location) {
-            throw std::invalid_argument(toString() + ": expected a location");
-        }
-        return;
-    }
-
-    case ArgKind::ObjectsInArea:
-    case ArgKind::ObjectsInShape: {
+    case ArgKind::ObjectsInArea: {
         if (var.type != VariableType::Custom) {
             throw std::invalid_argument(toString() + ": expected a custom object");
         }

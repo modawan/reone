@@ -90,6 +90,8 @@ public:
     void addTenant(const std::shared_ptr<Object> &object);
     /** Counts the object inside without announcing it: it must step out and in again to be announced. */
     void recordTenant(const std::shared_ptr<Object> &object);
+    /** A creature put inside, not walking in, is counted there and signalled to have entered; not at an area transition. */
+    void admitArrival(const std::shared_ptr<Creature> &creature);
 
     /**
      * Drops an object from the tenants. Announced, it becomes the object that
@@ -154,6 +156,8 @@ public:
     // Traps
 
     bool isTrap() const { return _isTrap; }
+    /** A mine can be picked and targeted while it is shown. */
+    bool isSelectable() const override { return _isTrap && _trapShown; }
     bool isTrapped() const { return _isTrap; }
     /** A trap trigger counts among the area's traps for as long as it stands. */
     bool countsAsAreaTrap() const { return _isTrap; }

@@ -18,11 +18,13 @@
 #include "reone/game/gui/actionbar.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 
 #include "reone/game/action/castspellatobject.h"
 #include "reone/game/action/useskill.h"
 #include "reone/game/combat.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/d20/feat.h"
 #include "reone/game/d20/feats.h"
 #include "reone/game/d20/spell.h"
@@ -32,6 +34,7 @@
 #include "reone/game/forcerules.h"
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/module.h"
 #include "reone/game/party.h"
@@ -43,7 +46,6 @@
 namespace reone {
 namespace game {
 
-static constexpr int kActionWidth = 26;
 /** The tutorial window that scrolling an action menu brings. */
 static constexpr int kActionMenuTutorial = 5;
 /** Each form announces its selection with its own message, in form order. */
@@ -59,8 +61,6 @@ static constexpr int kPartyItemTargetPrompt = 124446;
 static constexpr int kPartyItemTargetCanUse = 124447;
 static constexpr int kPartyItemTargetCannotUse = 124448;
 static constexpr int kPartyItemTargetHint = 124449;
-/** The party members a squad recovery kit heals besides the leader. */
-static constexpr int kSquadMembersBesideLeader = 2;
 
 /** The tutorial window and message a behaviour selection brings. */
 struct BehaviorSelection {
@@ -98,41 +98,37 @@ static void rotateActionBarArrow(std::shared_ptr<gui::Button> button) {
     button->setHilightFillTransform(gui::Control::Border::FillTransform::Rotate180);
 }
 
-static bool isHurt(const Creature &creature) {
-    return creature.currentHitPoints() < creature.maxHitPoints();
+/**
+ * Whether \p item would do some good used from the bar; one that is no kit
+ * would. KotOR's leader uses a kit on itself, and a squad recovery kit treats
+ * the party; TSL asks whom any other kit is for, so there one member it would
+ * treat is enough.
+ */
+static bool wouldTreat(Game &game, const Creature &leader, const Item &item) {
+    const bool asksWhom = game.isTSL() && (item.itemType() == Item::kMedicalItemType ||
+                                           item.itemType() == Item::kDroidRepairItemType);
+    if (!asksWhom) {
+        return needsTreatment(leader, item);
+    }
+    const auto &members = game.party().members();
+    return std::any_of(members.begin(), members.end(), [&item](const auto &member) {
+        return member.creature && canTreatMember(*member.creature, item);
+    });
 }
 
 /**
- * Whether the entry for \p item can be used. KotOR refuses a medical or
- * repair kit while the leader is unhurt and not poisoned, and a squad
- * recovery kit while neither the leader nor the next two party members is
- * hurt. Otherwise a worn item, but for a TSL wrist launcher, takes its use
- * from its cast-spell property.
+ * Whether the entry for \p item can be used. A kit is refused while it would
+ * do no good. A worn item, but for a TSL wrist launcher, needs a use left.
  */
 static PowerMenuStatus itemEntryStatus(Game &game, const Creature &leader, const Item &item, const Spell &spell, bool worn) {
     PowerMenuStatus status;
     const bool tsl = game.isTSL();
     const int type = item.itemType();
-    if (!tsl && (type == Item::kMedicalItemType || type == Item::kDroidRepairItemType) && !isHurt(leader)) {
-        if (leader.activePoisonEffectId() == kUnassignedEffectId) {
-            status.disallow(PowerUnavailableReason::NoOneToHeal);
-        }
+    if (!wouldTreat(game, leader, item)) {
+        status.disallow(isAntidote(item) ? PowerUnavailableReason::None : PowerUnavailableReason::NoOneToHeal);
         return status;
     }
-    if (!tsl && type == Item::kSquadRecoveryItemType) {
-        bool anyoneHurt = isHurt(leader);
-        for (int i = 1; i <= kSquadMembersBesideLeader; ++i) {
-            auto member = game.party().getMember(i);
-            if (member && isHurt(*member)) {
-                anyoneHurt = true;
-            }
-        }
-        if (!anyoneHurt) {
-            status.disallow(PowerUnavailableReason::NoOneToHeal);
-        }
-        return status;
-    }
-    if (worn && !(tsl && type == Item::kWristLauncherItemType) && !item.properties()[*item.spellProperty(spell.type)].usable) {
+    if (worn && !(tsl && type == Item::kWristLauncherItemType) && !item.spellProperty(spell.type)) {
         status.disallow(PowerUnavailableReason::None);
     }
     return status;
@@ -145,6 +141,29 @@ void ActionBar::addDescription(std::shared_ptr<gui::Label> desc,
 
     _desc->setVisible(false);
     _descBg->setVisible(false);
+    _descExtent = _desc->extent();
+}
+
+// The description and its background share one extent: the description's
+// width, as tall as its lines want, ending where the layout ends the
+// description. A long name wraps and the band grows upward to show all of it.
+// An unchanged band is left as it is.
+void ActionBar::fitDescription() {
+    if (!_desc->text().font) {
+        return;
+    }
+    const int height = _desc->idealTextHeight(static_cast<int>(_desc->textLines().size()));
+    gui::Control::Extent extent = _descExtent;
+    extent.top = _descExtent.top + _descExtent.height - height;
+    extent.height = height;
+    auto same = [&extent](const gui::Control::Extent &shown) {
+        return shown.left == extent.left && shown.top == extent.top && shown.width == extent.width && shown.height == extent.height;
+    };
+    if (same(_desc->extent()) && same(_descBg->extent())) {
+        return;
+    }
+    _desc->setExtent(extent);
+    _descBg->setExtent(extent);
 }
 
 void ActionBar::addNotice(std::shared_ptr<gui::Button> notice) {
@@ -168,21 +187,20 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     slot.action = action;
     slot.up = up;
     slot.down = down;
-    slot.upBorderFill = up->border().fill;
-    slot.upHilightFill = up->hilight().fill;
-    slot.downBorderFill = down->border().fill;
-    slot.downHilightFill = down->hilight().fill;
+    slot.upBorder = up->border();
+    slot.upHilight = up->hilight();
+    slot.downBorder = down->border();
+    slot.downHilight = down->hilight();
     _slots.push_back(std::move(slot));
     up->setBorderFill(std::shared_ptr<graphics::Texture>());
     up->setHilightFill(std::shared_ptr<graphics::Texture>());
     down->setBorderFill(std::shared_ptr<graphics::Texture>());
     down->setHilightFill(std::shared_ptr<graphics::Texture>());
 
-    // A wheel notch over a slot scrolls it like its arrows.
+    // Each step of the wheel over a slot scrolls it like its arrows; a turn to
+    // the side scrolls nothing.
     auto cycleOnMouseWheel = [slotIndex, this](int x, int y) {
-        handleMouseWheel(_slots[slotIndex], x, y);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        scrollSlot(slotIndex, y);
     };
     action->setOnMouseWheel(cycleOnMouseWheel);
     up->setOnMouseWheel(cycleOnMouseWheel);
@@ -191,36 +209,67 @@ void ActionBar::addSlot(std::shared_ptr<gui::Button> button,
     action->setOnClick([slotIndex, this]() {
         handleMouseButtonDown(slotIndex);
     });
+    // The arrows of a slot of fewer than two entries show nothing and take
+    // no click.
     up->setOnClick([slotIndex, this]() {
-        handleMouseWheel(_slots[slotIndex], 0, 1);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        if (_slots[slotIndex].slot.actions.size() < 2) {
+            return;
+        }
+        scrollSlot(slotIndex, 1);
     });
     down->setOnClick([slotIndex, this]() {
-        handleMouseWheel(_slots[slotIndex], 0, -1);
-        _game.requestAutoPause(AutoPauseReason::ActionMenu);
-        _game.requestTutorialWindow(kActionMenuTutorial);
+        if (_slots[slotIndex].slot.actions.size() < 2) {
+            return;
+        }
+        scrollSlot(slotIndex, -1);
     });
-
-    auto handleSelectionChanged = [slotIndex, this](bool selected) {
-        _slots[slotIndex].button->setSelected(selected);
-    };
-    action->setOnSelectionChanged(handleSelectionChanged);
-    up->setOnSelectionChanged(handleSelectionChanged);
-    down->setOnSelectionChanged(handleSelectionChanged);
 }
 
-void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
-    // Scrolling ends the choice of a party member to use an item on. A slot
-    // of two or more entries moves to the previous or next one, wrapping,
-    // and sounds it.
+void ActionBar::scrollSlot(size_t index, int steps) {
+    if (steps == 0) {
+        return;
+    }
+    // Scrolling ends the choice of a party member to use an item on.
     cancelPartyItemTarget();
+    for (int i = 0; i < std::abs(steps); ++i) {
+        stepEntry(_slots[index], steps > 0);
+    }
+    _game.requestAutoPause(AutoPauseReason::ActionMenu);
+    _game.requestTutorialWindow(kActionMenuTutorial);
+}
+
+std::optional<size_t> ActionBar::slotAt(int x, int y) const {
+    for (size_t i = 0; i < _slots.size(); ++i) {
+        const auto &frame = *_slots[i].button;
+        if (frame.isVisible() && frame.extent().contains(x, y)) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+bool ActionBar::handleFrameWheel(const input::MouseWheelEvent &event) {
+    const auto index = _pointedSlot;
+    if (!index) {
+        return false;
+    }
+    if (_frameWheelSlot != index) {
+        _frameWheelSteps = input::WheelSteps();
+        _frameWheelSlot = index;
+    }
+    scrollSlot(*index, _frameWheelSteps.take(event).y);
+    return true;
+}
+
+// A slot of two or more entries moves to the previous or next one, wrapping,
+// and sounds it.
+void ActionBar::stepEntry(Slot &guiSlot, bool previous) {
     ActionSlot &slot = guiSlot.slot;
     if (slot.actions.size() < 2) {
         return;
     }
 
-    if (y > 0) {
+    if (previous) {
         slot.indexSelected = slot.indexSelected == 0
                                  ? slot.actions.size() - 1
                                  : slot.indexSelected - 1;
@@ -231,7 +280,24 @@ void ActionBar::handleMouseWheel(Slot &guiSlot, int x, int y) {
     _feedback.scroll(_services);
 }
 
+void ActionBar::useSlot(size_t index) {
+    if (index < _slots.size()) {
+        handleMouseButtonDown(index);
+    }
+}
+
+void ActionBar::stepSlot(size_t index) {
+    if (index < _slots.size()) {
+        stepEntry(_slots[index], false);
+    }
+}
+
 void ActionBar::handleMouseButtonDown(size_t slotIndex) {
+    // With the alternate actions key held, all the leader's actions are
+    // cleared first, whatever the slot holds.
+    if (_game.alternateActionsHeld() && _clearAll) {
+        _clearAll();
+    }
     // Any entry ends the choice of a party member to use an item on.
     cancelPartyItemTarget();
     ActionSlot &slot = _slots[slotIndex].slot;
@@ -251,9 +317,16 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         ctxAction.availability = leader->powerMenuStatus(*ctxAction.spell);
     }
     if (!ctxAction.availability.available()) {
-        _feedback.reject(ctxAction.availability.reason, _services);
+        _feedback.reject(ctxAction.availability.reason, _game, _services);
         return;
     }
+    // The mines slot sets none while the area holds as many as the party may
+    // set, and says so.
+    if (ctxAction.type == ActionType::UseSkill && !_game.module()->area()->playerCanSetMines()) {
+        showMineLimit(_game, _services);
+        return;
+    }
+    _slots[slotIndex].blink.start(ctxAction, _services);
     // Every entry runs inside the bar's wrapper. Out of combat mode it first
     // drops the leader's pending round entries; when the entry is done and
     // combat mode is still off, it clears the leader's actions, before the
@@ -264,7 +337,7 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
     } else if (_game.isAutoPaused()) {
         // In combat mode an entry taken during an autopause shows its own
         // pause reason.
-        _game.setPaused(true, PauseReason::CombatOrder);
+        _game.setPauseReason(PauseReason::CombatOrder);
     }
     std::function<void()> order;
     // A leader that cannot be commanded takes no power or mine; a form, an
@@ -301,13 +374,10 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
         }
     } else if (ctxAction.type == ActionType::UseSkill) {
         // A mine from the mines slot is set where the leader stands. Using the
-        // kit clears the leader's actions out of combat, and so does setting
-        // the mine whenever the area takes another, unless the leader is busy.
+        // kit clears the leader's actions, unless the leader is busy.
         queue(_game.newAction<UseSkillAction>(ctxAction.skill, leader, 0, ctxAction.item));
-        order = [this, leader, queued = std::move(order)]() {
-            if (!leader->isInCombat() || _game.module()->area()->playerCanSetMines()) {
-                leader->clearOrdersUnlessBusy();
-            }
+        order = [leader, queued = std::move(order)]() {
+            leader->clearOrdersUnlessBusy();
             queued();
         };
     } else {
@@ -338,7 +408,7 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
             } else {
                 order = [this, leader, spell = ctxAction.spell]() { _game.sendMenuCast(*leader, spell, leader); };
             }
-            debug(str(boost::format("Spell selected: actor=%u spell=%d target=%u") % leader->id() % static_cast<int>(ctxAction.spell->type) % leader->id()), LogChannel::Combat);
+            debug(LogChannel::GameCombat, "Spell selected: actor=%u spell=%d target=%u", leader->id(), static_cast<int>(ctxAction.spell->type), leader->id());
         }
     }
     if (!leader->partyCombatMode()) {
@@ -352,8 +422,9 @@ void ActionBar::handleMouseButtonDown(size_t slotIndex) {
 void ActionBar::selectPartyItemTarget(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Item> &item,
                                       const std::shared_ptr<Spell> &spell) {
     Party &party = _game.party();
+    // A squad kit treats the party, so there is no one to pick.
     if (party.getSize() == 1 || item->itemType() == Item::kSquadRecoveryItemType) {
-        if (canUseItem(*leader, *item, true)) {
+        if (canTreatMember(*leader, *item)) {
             _game.useMenuItem(*leader, item, item->spellProperty(spell->type), leader,
                               menuItemLocation(*leader, *leader));
         }
@@ -362,8 +433,11 @@ void ActionBar::selectPartyItemTarget(const std::shared_ptr<Creature> &leader, c
     PartyItemTarget target;
     target.item = item;
     target.spell = spell;
+    // A place in the party that names no one is not offered.
     for (int i = 0; i < party.getSize(); ++i) {
-        target.members.push_back(party.getMember(i)->id());
+        if (auto member = party.getMember(i)) {
+            target.members.push_back(member->id());
+        }
     }
     _partyItemTarget = std::move(target);
 }
@@ -374,16 +448,25 @@ void ActionBar::usePartyItemOn(int memberIndex) {
     std::shared_ptr<Creature> leader = _game.party().getLeader();
     std::shared_ptr<Creature> member = _game.party().getMember(memberIndex);
     // An item used up meanwhile is no longer there to use.
-    if (!target.item->isRuntimeLive() || !canUseItem(*member, *target.item, true)) {
+    if (!target.item->isRuntimeLive() || !canTreatMember(*member, *target.item)) {
         return;
     }
-    _game.useMenuItem(*leader, target.item, target.item->spellProperty(target.spell->type), member,
-                      menuItemLocation(*leader, *member));
+    // An antidote cures the one who uses it, and a stim does nothing while one
+    // of its kind works in the one who uses it, so the member takes either.
+    const bool takesItself = target.item->itemType() == Item::kStimItemType || isAntidote(*target.item);
+    Creature &user = takesItself ? *member : *leader;
+    _game.useMenuItem(user, target.item, target.item->spellProperty(target.spell->type), member,
+                      menuItemLocation(user, *member));
 }
 
-void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex) {
-    if (_partyItemTarget) {
+void ActionBar::pointAtPartyItemTarget(std::optional<int> memberIndex, bool pointed) {
+    if (!_partyItemTarget) {
+        return;
+    }
+    if (pointed) {
         _pointedMember = memberIndex;
+    } else if (_pointedMember == memberIndex) {
+        _pointedMember.reset();
     }
 }
 
@@ -398,7 +481,7 @@ std::string ActionBar::partyItemTargetPrompt() const {
     }
     std::shared_ptr<Creature> member = _game.party().getMember(*_pointedMember);
     const Item &item = *_partyItemTarget->item;
-    const bool usable = item.isRuntimeLive() && canUseItem(*member, item, true);
+    const bool usable = item.isRuntimeLive() && canTreatMember(*member, item);
     return _game.getInterfaceText(usable ? kPartyItemTargetCanUse : kPartyItemTargetCannotUse) + " " +
            member->name() + "\n" + _game.getInterfaceText(kPartyItemTargetHint);
 }
@@ -437,27 +520,20 @@ static std::string getDescription(const ContextAction &action, const Creature &c
         const int stackSize = action.item->stackSize();
         if (!game.isTSL()) {
             // KotOR labels every item, then counts a stack.
-            std::string text = str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel));
-            return stackSize > 1 ? str(boost::format("%s (%d)") % text % stackSize) : text;
+            return withItemCount(str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel)), stackSize);
         }
         // TSL labels a worn item, counts a stack, and shows the entry with its
         // actions hidden.
         std::string text;
         if (action.worn) {
-            const std::string label = game.getInterfaceText(kItemEntryLabel);
-            text = stackSize >= 2 ? str(boost::format("%s (%s) (%d)") % name % label % stackSize)
-                                  : str(boost::format("%s (%s)") % name % label);
+            text = withItemCount(str(boost::format("%s (%s)") % name % game.getInterfaceText(kItemEntryLabel)), stackSize);
         } else {
-            text = stackSize >= 2 ? str(boost::format("%s (%d)") % name % stackSize) : name + " ";
+            text = stackSize >= 2 ? withItemCount(name, stackSize) : name + " ";
         }
         return game.substituteLogTokens(std::move(text));
     }
 
-    // A power a feat grants is named for its feat.
-    if (action.feat != FeatType::Invalid) {
-        return services.game.feats.get(action.feat)->name;
-    }
-    return action.spell->name;
+    return contextActionPowerName(action, services);
 }
 
 bool ActionBar::ownsActionControl(const std::string &tag) const {
@@ -466,20 +542,16 @@ bool ActionBar::ownsActionControl(const std::string &tag) const {
     });
 }
 
-void ActionBar::showCurrentSelection(Slot &guiSlot, const Creature &leader) const {
-    ActionSlot &slot = guiSlot.slot;
-    for (size_t index = 0; index < slot.actions.size(); ++index) {
-        const ContextAction &action = slot.actions[index];
-        const bool current =
-            (action.form && static_cast<CombatForm>(action.spell->type) == leader.currentForm()) ||
-            (action.implant && action.implant->mode == leader.implantMode()) ||
-            (action.behavior && action.behavior->style == leader.aiStyle());
-        if (current) {
-            slot.indexSelected = index;
-            guiSlot.selection = action;
-            return;
-        }
+std::optional<size_t> ActionBar::currentEntry(const ActionSlot &slot, const Creature &leader) {
+    const auto current = std::find_if(slot.actions.begin(), slot.actions.end(), [&leader](const ContextAction &action) {
+        return (action.form && static_cast<CombatForm>(action.spell->type) == leader.currentForm()) ||
+               (action.implant && action.implant->mode == leader.implantMode()) ||
+               (action.behavior && action.behavior->style == leader.aiStyle());
+    });
+    if (current == slot.actions.end()) {
+        return std::nullopt;
     }
+    return static_cast<size_t>(current - slot.actions.begin());
 }
 
 void ActionBar::update(float dt) {
@@ -538,6 +610,10 @@ void ActionBar::update(float dt) {
     for (size_t i = 0; i < _slots.size(); ++i) {
         Slot &guiSlot = _slots[i];
         ActionSlot &slot = guiSlot.slot;
+        // The pointer on the slot's frame, its icon or its arrows is on the
+        // slot, which hilights its frame and shows its description.
+        guiSlot.button->setSelected(_pointedSlot == i || guiSlot.action->isSelected() || guiSlot.up->isSelected() ||
+                                    guiSlot.down->isSelected());
         slot.actions.clear();
         switch (i) {
         case 0: {
@@ -562,10 +638,8 @@ void ActionBar::update(float dt) {
             break;
         }
         case 4: {
-            // TSL: behaviours.
-            if (_game.isTSL()) {
-                slot.actions = leader->behaviorMenuActions();
-            }
+            // Behaviours.
+            slot.actions = leader->behaviorMenuActions();
             break;
         }
         case 5: {
@@ -590,21 +664,37 @@ void ActionBar::update(float dt) {
         }
         if (!slot.actions.empty()) {
             // A slot shows the current form, implant mode or behaviour again
-            // when the leader changes, and whenever it shows one while the
-            // pointer is off it.
+            // when the leader or the current one changes, and whenever it shows
+            // another while the pointer is off it, but not while something else
+            // has the pointer.
+            const auto current = currentEntry(slot, *leader);
             const ContextAction &shown = slot.actions[slot.indexSelected];
-            if (!guiSlot.button->isSelected() && (leaderChanged || shown.form || shown.implant || shown.behavior)) {
-                showCurrentSelection(guiSlot, *leader);
+            const bool showsMode = shown.form || shown.implant || shown.behavior;
+            const bool currentChanged = current && (!guiSlot.current || !isSameEntry(slot.actions[*current], *guiSlot.current));
+            if (current && !guiSlot.button->isSelected() &&
+                (leaderChanged || (showsMode && (!_pointerLost || currentChanged)))) {
+                slot.indexSelected = *current;
+                guiSlot.selection = slot.actions[*current];
             }
+            guiSlot.current = current ? std::make_optional(slot.actions[*current]) : std::nullopt;
         }
         bool showArrows = slot.actions.size() > 1;
-        guiSlot.up->setBorderFill(showArrows ? guiSlot.upBorderFill : nullptr);
-        guiSlot.up->setHilightFill(showArrows ? guiSlot.upHilightFill : nullptr);
-        guiSlot.down->setBorderFill(showArrows ? guiSlot.downBorderFill : nullptr);
-        guiSlot.down->setHilightFill(showArrows ? guiSlot.downHilightFill : nullptr);
+        const gui::Control::Border noFill {};
+        guiSlot.up->copyBorderFill(showArrows ? guiSlot.upBorder : noFill);
+        guiSlot.up->copyHilightFill(showArrows ? guiSlot.upHilight : noFill);
+        guiSlot.down->copyBorderFill(showArrows ? guiSlot.downBorder : noFill);
+        guiSlot.down->copyHilightFill(showArrows ? guiSlot.downHilight : noFill);
+        guiSlot.blink.update(dt);
+        guiSlot.blink.follow(slot, _services);
+        // A slot with no entries shows its frame at half strength.
+        const float frameAlpha = slot.actions.empty() ? kEmptyActionFrameAlpha : 1.0f;
+        guiSlot.button->setBorderAlpha(frameAlpha);
+        guiSlot.button->setHilightAlpha(frameAlpha);
     }
 
-    bool showDesc = false;
+    // The description is set only when its text changes, as setting it wraps
+    // the text again.
+    std::optional<std::string> description;
     for (Slot &guiSlot : _slots) {
         ActionSlot &slot = guiSlot.slot;
 
@@ -612,15 +702,19 @@ void ActionBar::update(float dt) {
             continue;
         }
 
-        showDesc = true;
         const ContextAction &selectedAction = slot.actions[slot.indexSelected];
-        _desc->setTextMessage(getDescription(selectedAction, *leader, _game, _services));
+        description = getDescription(selectedAction, *leader, _game, _services);
     }
 
     if (_feedback.active()) {
-        showDesc = true;
-        _desc->setTextMessage(_feedback.text(_game));
+        description = _feedback.text(_game);
     }
+    // An empty description shows nothing, not even its background.
+    const bool showDesc = description && !description->empty();
+    if (description && *description != _desc->text().text) {
+        _desc->setTextMessage(std::move(*description));
+    }
+    fitDescription();
     _desc->setTextOpacity(_feedback.descriptionOpacity());
     _desc->setVisible(showDesc);
     _descBg->setVisible(showDesc);
@@ -629,27 +723,27 @@ void ActionBar::update(float dt) {
     }
 }
 
-void ActionBar::render(float layoutScale) {
+void ActionBar::render() {
     for (const Slot &slot : _slots) {
         const std::vector<ContextAction> &actions = slot.slot.actions;
         if (actions.empty()) {
             continue;
         }
 
-        gui::Control::Extent slotExtent = slot.button->extent();
-        // Icons are artwork in the button's layout space, not text.
-        float iconSize = kActionWidth * layoutScale;
-        int centerX, centerY;
-        slotExtent.getCenter(centerX, centerY);
-        float x = centerX - iconSize / 2;
-        float y = centerY - iconSize / 2;
-
+        // The icon fills the slot's icon control, where and as large as the
+        // layout has it.
+        const gui::Control::Extent &icon = slot.action->extent();
         glm::mat4 transform(1.0f);
-        transform = glm::translate(transform, glm::vec3(x, y, 0.0f));
-        transform = glm::scale(transform, glm::vec3(iconSize, iconSize, 1.0f));
-        // Every slot is greyed while the leader is down.
+        transform = glm::translate(transform, glm::vec3(icon.left, icon.top, 0.0f));
+        transform = glm::scale(transform, glm::vec3(icon.width, icon.height, 1.0f));
+        // Every slot is greyed while the leader is down; a blinking icon
+        // takes the blink's opacity instead.
         const ContextAction &action = actions[slot.slot.indexSelected];
-        renderContextActionIcon(action, transform, action.availability.available() && !_leaderDown, _services);
+        if (const auto opacity = slot.blink.opacity()) {
+            renderContextActionIconWithOpacity(action, transform, *opacity, _services);
+        } else {
+            renderContextActionIcon(action, transform, action.availability.available() && !_leaderDown, _services);
+        }
     }
 }
 

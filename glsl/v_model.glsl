@@ -14,7 +14,6 @@ layout(location = 6) in vec3 aTanSpaceNormal;
 layout(location = 7) in vec4 aBoneIndices;
 layout(location = 8) in vec4 aBoneWeights;
 
-out vec4 fragPos;
 out vec4 fragPosWorld;
 out vec3 fragNormalWorld;
 out vec2 fragUV1;
@@ -52,20 +51,15 @@ void main() {
             (uBones[i3] * N) * w3 +
             (uBones[i4] * N) * w4;
 
-        fragPos = P;
-
     } else if (isFeatureEnabled(FEATURE_DANGLY)) {
-        fragPos = uDanglyPositions[gl_VertexID];
-
-    } else {
-        fragPos = P;
+        P = uDanglyPositions[gl_VertexID];
     }
 
     if (isFeatureEnabled(FEATURE_SHELL)) {
-        fragPos.xyz += normalize(N.xyz) * uShellOffset;
+        P.xyz += normalize(N.xyz) * uShellOffset;
     }
 
-    fragPosWorld = uModel * fragPos;
+    fragPosWorld = uModel * P;
 
     if (isFeatureEnabled(FEATURE_SABER)) {
         // Each side of the blade is a strip of rows of four along its core,
@@ -76,7 +70,7 @@ void main() {
         if (gl_VertexID < 88) {
             trail = -trail;
         }
-        fragPosWorld = mix(fragPosWorld, uSaberTrailEnd * fragPos, trail);
+        fragPosWorld = mix(fragPosWorld, uSaberTrailEnd * P, trail);
     }
 
     mat3 normalMatrix = transpose(mat3(uModelInv));

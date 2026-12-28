@@ -37,7 +37,28 @@ struct GraphicsOptions {
     bool headless {false};
     /** Draw 3D scene content: the world and scene-backed GUI panels. */
     bool sceneRender {true};
+    /**
+     * Draw the world at the window's pixels, which a high-density display, or
+     * fullscreen on a larger desktop, has more of than width by height; off,
+     * the world is drawn at width by height and stretched to them.
+     */
+    bool worldFullResolution {false};
+    /**
+     * Stretch the screen to the window's shape where the two differ; off,
+     * the screen keeps its shape, as large as fits and centred between black
+     * bars.
+     */
+    bool stretch {false};
+    /**
+     * Show the game's cursor as the system's own cursor, which the system
+     * moves with the mouse however long a frame takes; off, as by default,
+     * the game draws it at the end of each frame. A pointer larger than 256
+     * pixels a side is drawn by the game either way.
+     */
+    bool systemCursor {false};
     bool vsync {true};
+    /** Ask for a debug context and log what the driver reports through KHR_debug. */
+    bool debugOutput {false};
     bool grass {true};
     /**
      * Draw the shadow of the selected shadow light, or none at all.
@@ -60,6 +81,11 @@ struct GraphicsOptions {
     bool ssr {false};
     bool fxaa {true};
     bool sharpen {true};
+    /**
+     * Each colour channel of the finished frame is raised to this power; 1
+     * leaves the frame as drawn, less brightens it and more darkens it.
+     */
+    float gamma {1.0f};
     TextureQuality textureQuality {TextureQuality::High};
     int shadowResolution {2048};
     int anisotropicFiltering {2};
@@ -69,6 +95,12 @@ struct GraphicsOptions {
     float guiDialogTextScale {0.6f};
     float guiBorderScale {1.0f};
     float guiListScale {0.5f};
+    /**
+     * The pointer's size: at 1 it is its image's size on an 800x600 screen,
+     * growing with the screen and the GUI scale as the HUD does; by default
+     * half that. Above zero and at most 8.
+     */
+    float cursorScale {0.5f};
 };
 
 } // namespace graphics

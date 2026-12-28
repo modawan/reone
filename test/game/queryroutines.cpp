@@ -101,7 +101,7 @@ TEST(QueryRoutines, get_time_reads_a_sixty_minute_hour_as_a_clock) {
     EXPECT_EQ(5, harness.call("GetTimeMillisecond").intValue);
 }
 
-// The resource name of the module, not the localized Mod_Name that
+// The resource name of the module, not the localized Mod_Name that KotOR's
 // GetModuleName answers.
 TEST(QueryRoutines, get_module_file_name_returns_the_module_resource_name) {
     for (auto gameId : {GameID::KotOR, GameID::TSL}) {

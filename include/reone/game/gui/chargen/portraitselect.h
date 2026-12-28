@@ -17,18 +17,16 @@
 
 #pragma once
 
+#include <unordered_map>
+
 #include "reone/scene/node/model.h"
 
 #include "../../gui.h"
-#include "../../portrait.h"
+#include "../../portraits.h"
+#include "../../types.h"
+#include "../idlecycle.h"
 
 namespace reone {
-
-namespace scene {
-
-class ISceneGraph;
-
-}
 
 namespace gui {
 
@@ -52,8 +50,35 @@ public:
         _resRef = guiResRef("portcust");
     }
 
+    /**
+     * Lists the portraits of the character's gender and opens the list at the
+     * character's portrait, or at the first portrait when it is not listed;
+     * with none to list, it shows none and offers no choice. Each opening of
+     * the list starts here.
+     */
     void updatePortraits();
-    void resetCurrentPortrait();
+
+    /**
+     * Drops the portrait view's scene, as character creation ends; the next
+     * opening of the list builds it again.
+     */
+    void releaseHeadView();
+
+    /**
+     * Now and then the character fidgets: every one to four seconds, from
+     * the screen's opening on, a fidget falls due; one that falls due while
+     * the character pauses lets the pause play to the end of its loop, and
+     * the character then plays pause2 or listen once, head included, and
+     * pauses again.
+     */
+    void update(float dt) override;
+
+    /**
+     * Left and Right step through the portraits as the arrows do, once
+     * however long they are held, and Return accepts the one shown as Accept
+     * does; with no portrait listed they do nothing.
+     */
+    bool handle(const input::Event &event) override;
 
 private:
     struct Controls {
@@ -84,9 +109,13 @@ private:
 
     CharacterGeneration &_charGen;
 
-    /** The portraits.2da rows offered, in table order. */
     std::vector<int> _portraitRows;
     int _currentPortrait {0};
+    /** The character the portrait view shows pausing and fidgeting. */
+    IdleCycle _characterIdle {portraitIdle()};
+    /** The creatures the portrait view has shown since the list opened, by appearance. */
+    std::unordered_map<int, std::shared_ptr<Creature>> _headCreatures;
+    std::shared_ptr<Creature> _headCreature;
 
     void onGUILoaded() override;
 
@@ -114,13 +143,38 @@ private:
         _controls.SUB_TITLE_LBL = findControl<gui::Label>("SUB_TITLE_LBL");
     }
 
+    /**
+     * Returns the list to the character's portrait.
+     *
+     * @return whether the character's portrait is listed; otherwise the list
+     *         is left at no portrait
+     */
+    bool resetCurrentPortrait();
     void loadCurrentPortrait();
-    void loadHeadModel();
+    /**
+     * Builds the portrait view, as the list opens, and shows the current
+     * portrait's creature in it.
+     */
+    void buildHeadView();
+    /**
+     * Shows the current portrait's creature in the portrait view, in place
+     * of the one shown, with the camera at its camera hook height.
+     */
+    void showHeadCreature();
+    /**
+     * How the portrait view's character idles: it pauses in pause1, and
+     * every one to four seconds, in hundredths, fidgets: pause2 or listen.
+     */
+    static IdleCycle::Settings portraitIdle();
 
-    const Portrait &currentPortrait() const;
+    /**
+     * Steps \p step portraits on, round the list, sounding as an entry
+     * gaining focus; with no portrait listed it does nothing.
+     */
+    void stepPortrait(int step);
+
+    int currentPortraitRow() const { return _portraitRows[_currentPortrait]; }
     int getAppearanceFromCurrentPortrait() const;
-    std::shared_ptr<scene::ModelSceneNode> getCharacterModel(scene::ISceneGraph &sceneGraph);
-
     void setButtonColors(gui::Control &control);
 };
 

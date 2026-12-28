@@ -79,6 +79,11 @@ void ComputerGUI::render() {
     }
 }
 
+bool ComputerGUI::coversScreen() const {
+    // The terminal keeps its background while the camera overlay shows the world.
+    return _presentation == Presentation::Camera ? _cameraGUI.coversScreen() : Conversation::coversScreen();
+}
+
 void ComputerGUI::onStart() {
     applyPanelFrame();
     loadBackground(BackgroundType::Computer, _computerType);
@@ -90,11 +95,14 @@ void ComputerGUI::onFinish() {
     stopHum();
 }
 
+// An entry shot from a placed camera shows the camera's feed; any other shows
+// the terminal, whatever camera an earlier entry left in place.
 void ComputerGUI::onLoadEntry() {
-    int cameraId = 0;
-    setPresentation(getCamera(cameraId) == CameraType::Static ? Presentation::Camera : Presentation::Normal);
+    setPresentation(isPlacedCameraShot() ? Presentation::Camera : Presentation::Normal);
     if (_presentation == Presentation::Camera) {
         if (placesCameras()) {
+            int cameraId = 0;
+            getCamera(cameraId);
             aimPlacedCamera(cameraId);
         }
         _cameraGUI.clearSelection();
@@ -180,16 +188,20 @@ void ComputerGUI::onGUILoaded() {
     _humClip = _services.resource.audioClips.get(kHumResRef);
 }
 
+// The message and the replies keep their layout's text colour: KotOR's
+// lavender, TSL's pale olive.
 void ComputerGUI::configureMessage() {
+    // The message is a label: the pointer neither selects it nor gives the
+    // list the keys.
+    _controls.LB_MESSAGE->setItemsInteractive(false);
     _controls.LB_MESSAGE->setProtoMatchContent(true);
-    _controls.LB_MESSAGE->protoItem().setHilightColor(_hilightColor);
-    _controls.LB_MESSAGE->protoItem().setTextColor(_baseColor);
 }
 
+// The reply under the pointer or the keys lights up in KotOR's yellow, or in
+// TSL in white.
 void ComputerGUI::configureReplies() {
     _controls.LB_REPLIES->setProtoMatchContent(true);
-    _controls.LB_REPLIES->protoItem().setHilightColor(_hilightColor);
-    _controls.LB_REPLIES->protoItem().setTextColor(_baseColor);
+    _controls.LB_REPLIES->protoItem().setHilightColor(isTSL() ? kColorWhite : _hilightColor);
     _controls.LB_REPLIES->setOnItemClick([this](auto &item) {
         int replyIdx = stoi(item);
         pickReply(replyIdx);
@@ -252,18 +264,18 @@ void ComputerGUI::refreshSkills() {
 void ComputerGUI::setMessage(std::string message) {
     refreshSkills();
 
-    ListBox::Item item;
-    item.text = std::move(message);
-
+    // The message is one block of text, scrolled a line at a time.
     _controls.LB_MESSAGE->clearItems();
-    _controls.LB_MESSAGE->addItem(std::move(item));
+    _controls.LB_MESSAGE->addTextLinesAsItems(message);
     // The replies of the entry are listed when it ends.
     _controls.LB_REPLIES->clearItems();
+    _controls.LB_REPLIES->setScrollBarDrawn(false);
 }
 
 void ComputerGUI::setReplyLines(std::vector<std::string> lines) {
     _controls.LB_REPLIES->clearItems();
 
+    bool listed {false};
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].empty()) {
             continue;
@@ -272,7 +284,10 @@ void ComputerGUI::setReplyLines(std::vector<std::string> lines) {
         item.tag = std::to_string(i);
         item.text = lines[i];
         _controls.LB_REPLIES->addItem(std::move(item));
+        listed = true;
     }
+    // The bar is drawn only while replies are listed and overflow the list.
+    _controls.LB_REPLIES->setScrollBarDrawn(listed && _controls.LB_REPLIES->isOverflowing());
     // The first reply is selected as the replies are listed, and replies the
     // player chooses from hold the keyboard.
     _controls.LB_REPLIES->setSelectedItemIndex(0);

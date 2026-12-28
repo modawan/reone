@@ -27,7 +27,9 @@
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
+#include "reone/game/action/attackobject.h"
 #include "reone/game/action/castspell.h"
+#include "reone/game/action/movetoobject.h"
 #include "reone/game/action/startconversation.h"
 #include "reone/game/action/usefeat.h"
 #include "reone/game/di/services.h"
@@ -41,6 +43,7 @@
 #include "reone/game/object/item.h"
 #include "reone/game/object/lock.h"
 #include "reone/game/object/module.h"
+#include "reone/game/object/trap.h"
 #include "reone/game/room.h"
 #include "reone/game/savedruntime.h"
 #include "reone/game/script/runner.h"
@@ -51,6 +54,7 @@
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/provider/scripts.h"
 #include "reone/resource/strings.h"
+#include "reone/scene/hook.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
 
@@ -263,6 +267,14 @@ void Object::placeItem(std::vector<std::shared_ptr<Item>> &items, std::shared_pt
     items.insert(items.begin() + position, std::move(item));
 }
 
+bool Object::joinsStack(const Item &item, const Item &stack) const {
+    const auto *creature = dyn_cast<const Creature>(this);
+    if (creature && !_game.party().holdsPartyItems(*creature) && item.isDropable() != stack.isDropable()) {
+        return false;
+    }
+    return stack.isStackCompatibleWith(item);
+}
+
 std::shared_ptr<Item> Object::appendOwnedItemCandidate(
     std::vector<std::shared_ptr<Item>> &items,
     const std::shared_ptr<Item> &item) {
@@ -270,7 +282,7 @@ std::shared_ptr<Item> Object::appendOwnedItemCandidate(
         throw ValidationException("Cannot stage a null owned Item");
     }
     for (const auto &existing : items) {
-        if (!existing || existing.get() == item.get() || !existing->isStackCompatibleWith(*item)) {
+        if (!existing || existing.get() == item.get() || !joinsStack(*item, *existing)) {
             continue;
         }
         if (existing->mergeStackFrom(*item)) {
@@ -435,6 +447,10 @@ void Object::setLocalBoolean(int index, bool value) {
 }
 
 void Object::setLocalNumber(int index, int value) {
+    // A local number is a signed byte. A value that doesn't fit is not stored.
+    if (value < std::numeric_limits<int8_t>::min() || value > std::numeric_limits<int8_t>::max()) {
+        return;
+    }
     _localNumbers[index] = value;
 }
 
@@ -505,10 +521,10 @@ void Object::deserializeRuntimeState(
         }
 
         const auto bytes = variables->getList("ByteArray");
-        for (size_t index = 0; index < std::min<size_t>(bytes.size(), 32); ++index) {
+        for (size_t index = 0; index < std::min<size_t>(bytes.size(), kMaxLocalNumbers); ++index) {
             uint8_t value = 0;
             if (bytes[index]->readByte(value, "Variable") && value != 0) {
-                _localNumbers[static_cast<int>(index)] = value;
+                _localNumbers[static_cast<int>(index)] = static_cast<int8_t>(value);
             }
         }
     }
@@ -563,7 +579,6 @@ void Object::deserializeRuntimeState(
         _effects.clear();
         _damageImmunity.fill(0);
         if (auto *creature = dyn_cast<Creature>(this)) {
-            creature->clearArmorClassEffectCache();
             creature->clearVisibilityCounters();
         }
         _actions.clear();
@@ -586,8 +601,7 @@ void Object::deserializeRuntimeState(
     if (gff.readDword(lastDamagerId, "LastDamager")) {
         _savedLastDamagerId = lastDamagerId;
     }
-    static const std::array<std::string_view, 8> referenceFields {
-        "AreaId",
+    static const std::array<std::string_view, 7> referenceFields {
         "CreatorId",
         "LastAttacker",
         "LastHostileActor",
@@ -922,6 +936,7 @@ void Object::retireAreaRuntimeState(
     _savedReferenceIds = std::move(retainedReferenceIds);
     _savedReferences = std::move(retainedReferences);
     _spellScriptContext.retireAreaRuntime(retainedObjectIds);
+    _userDefinedEventNumber = -1;
     _lastHostileActor.reset();
     auto lastDamager = _lastDamager.resolve();
     if (!lastDamager || retainedObjectIds.count(lastDamager->id()) == 0) {
@@ -949,6 +964,9 @@ void Object::resolveSavedReferences(
     if (_savedLastDamagerId &&
         *_savedLastDamagerId != script::kObjectInvalid) {
         _lastDamager = resolver(*_savedLastDamagerId);
+    }
+    if (auto trap = findTrap()) {
+        trap->get().bindSavedReferences(_game);
     }
 }
 
@@ -1037,6 +1055,49 @@ void Object::setLastDamager(const std::shared_ptr<Object> &damager) {
                               : script::kObjectInvalid;
 }
 
+// What a party member does comes from its queue, so its queue is logged as it
+// changes. An action is named with the command it carries out and, for an
+// attack, its target.
+// Whether a command is aimed at an object, and the object it is aimed at.
+static bool commandTarget(const Action &command, std::shared_ptr<Object> &target) {
+    switch (command.type()) {
+    case ActionType::AttackObject:
+        target = static_cast<const AttackObjectAction &>(command).target();
+        return true;
+    case ActionType::UseFeat:
+        target = static_cast<const UseFeatAction &>(command).target();
+        return true;
+    case ActionType::CastSpellAtObject:
+        target = static_cast<const CastSpellAction &>(command).target();
+        return true;
+    case ActionType::MoveToObject:
+        target = static_cast<const MoveToObjectAction &>(command).target();
+        return true;
+    default:
+        return false;
+    }
+}
+
+static void logQueue(Game &game, const Object &object, const char *change, const Action &action) {
+    if (!Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug) || !game.party().isMember(object)) {
+        return;
+    }
+    const Action &command = action.combatAction();
+    std::string description {actionTypeName(action.type())};
+    if (&command != &action) {
+        description += std::string(" of ") + actionTypeName(command.type());
+    }
+    std::shared_ptr<Object> target;
+    if (commandTarget(command, target)) {
+        description += " -> " + (target ? target->tag() : std::string("(none)"));
+    }
+    // The script whose run made the change, if a script made it.
+    if (const auto *runner = game.scriptRunnerOrNull(); runner && !runner->runningScript().empty()) {
+        description += " [" + runner->runningScript() + "]";
+    }
+    debug(LogChannel::GameCombat, "Queue: %s: %s %s", object.tag(), change, description);
+}
+
 void Object::clearAllActions(bool force, bool evenUncommandable) {
     if (!_commandable && !evenUncommandable) {
         return;
@@ -1067,6 +1128,7 @@ void Object::removeActions(bool force, bool keepUnclearable) {
         }
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, force ? "cleared, forced:" : "cleared:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1089,6 +1151,7 @@ void Object::removeActionsOfType(ActionType type) {
             continue;
         }
         auto action = node->action;
+        logQueue(_game, *this, "removed by type:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         auto position = std::find(nodes.begin(), nodes.end(), node);
@@ -1115,6 +1178,7 @@ void Object::discardHostileActionGroups() {
 
 void Object::discardGroupNode(const OrdinaryActionQueue::Node &node) {
     if (node->action) {
+        logQueue(_game, *this, "dropped with its hostile group:", *node->action);
         node->action->markCancelled();
         // Nothing else of the cast is undone; only what belongs to the action
         // goes with it: its conjuring projectile and visuals, and its holds on
@@ -1202,9 +1266,11 @@ void Object::addAction(std::shared_ptr<Action> action, std::optional<int> group)
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_back(node);
+    logQueue(_game, *this, "added:", *action);
     action->onQueued(*this);
 }
 
@@ -1230,9 +1296,11 @@ void Object::addActionOnTop(std::shared_ptr<Action> action, std::optional<int> g
     node->actionId = action->serializedActionId();
     node->groupId = chooseActionGroup(*action, group);
     if (_game.combat().scheduleEquipment(*this, node)) {
+        logQueue(_game, *this, "handed to the combat round:", *action);
         return;
     }
     _actions.nodes.push_front(node);
+    logQueue(_game, *this, "put on top:", *action);
     action->onQueued(*this);
 }
 
@@ -1258,6 +1326,7 @@ bool Object::addActionBefore(const Action &parent, std::shared_ptr<Action> actio
     node->actionId = action->serializedActionId();
     node->groupId = (*position)->groupId;
     nodes.insert(position, node);
+    logQueue(_game, *this, "added ahead of the action that queued it:", *action);
     action->onQueued(*this);
     return true;
 }
@@ -1279,6 +1348,11 @@ std::optional<int> Object::actionGroup(const Action &action) const {
     return (*position)->groupId;
 }
 
+bool Object::hasActionsBehind(const Action &action) const {
+    const auto position = findActionNode(action);
+    return position != _actions.nodes.end() && std::next(position) != _actions.nodes.end();
+}
+
 void Object::removeActionsBehind(const Action &action, const std::function<bool(const Action &)> &matches) {
     auto &nodes = _actions.nodes;
     auto position = std::find_if(nodes.begin(), nodes.end(),
@@ -1288,6 +1362,7 @@ void Object::removeActionsBehind(const Action &action, const std::function<bool(
     }
     ++position;
     while (position != nodes.end() && (*position)->action && matches(*(*position)->action)) {
+        logQueue(_game, *this, "dropped from behind another:", *(*position)->action);
         position = nodes.erase(position);
     }
 }
@@ -1308,6 +1383,7 @@ void Object::cancelActionGroups(const std::function<bool(const Action &)> &match
             continue;
         if (node->action) {
             auto action = node->action;
+            logQueue(_game, *this, "cancelled with its group:", *action);
             action->cancel(action, *this);
             action->markCancelled();
         }
@@ -1336,6 +1412,11 @@ void Object::removeActionsBehind(const Action &action) {
     for (auto it = dropped.rbegin(); it != dropped.rend(); ++it) {
         _publishedSavedActions.erase(_publishedSavedActions.begin() + static_cast<std::ptrdiff_t>(*it));
     }
+    for (auto behind = std::next(position); behind != nodes.end(); ++behind) {
+        if ((*behind)->action) {
+            logQueue(_game, *this, "dropped from behind another:", *(*behind)->action);
+        }
+    }
     nodes.erase(std::next(position), nodes.end());
 }
 
@@ -1345,6 +1426,9 @@ void Object::requeueActionNode(const OrdinaryActionQueue::Node &node) {
     }
     node->groupId = _actions.newGroup();
     _actions.nodes.push_front(node);
+    if (node->action) {
+        logQueue(_game, *this, "put back on top:", *node->action);
+    }
 }
 
 void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
@@ -1356,6 +1440,9 @@ void Object::moveActionNodeToBack(const OrdinaryActionQueue::Node &node) {
     }
     nodes.erase(position);
     nodes.push_back(moved);
+    if (moved->action) {
+        logQueue(_game, *this, "moved to the back:", *moved->action);
+    }
 }
 
 void Object::delayAction(std::shared_ptr<Action> action, float seconds) {
@@ -1379,6 +1466,7 @@ void Object::removeCompletedActions() {
         if (!action || !action->isCompleted())
             return;
 
+        logQueue(_game, *this, action->isCancelled() ? "ended, cancelled:" : "finished:", *action);
         _actions.nodes.pop_front();
     }
 }
@@ -1386,19 +1474,30 @@ void Object::removeCompletedActions() {
 // Runs the action at the front of the queue; true when it has ended and the
 // next may run now.
 bool Object::executeActions(float dt) {
+    // An object with nothing to do forgets its targets, the creature it last
+    // attacked included.
     if (_actions.nodes.empty()) {
         _spellScriptContext.clearActiveTarget();
         if (auto *creature = dyn_cast<Creature>(this)) {
             creature->setAttemptedAttackTarget(script::kObjectInvalid);
+            creature->clearCurrentAttackTarget();
             creature->setAttemptedSpellTarget(script::kObjectInvalid);
             creature->resetAttemptedMovementTarget();
             creature->resetBlockingCreature();
         }
         return false;
     }
+    auto *creature = dyn_cast<Creature>(this);
+    // The round dispatcher, once it heads the queue, hands what is due on to
+    // run now, ahead of it.
+    if (creature) {
+        _game.combat().dispatchDue(*creature);
+        if (!isRuntimeLive() || _actions.nodes.empty()) {
+            return false;
+        }
+    }
     auto node = _actions.nodes.front();
     auto action = node->action;
-    auto *creature = dyn_cast<Creature>(this);
     if (creature && _game.combat().blocksOwnerActions(*creature)) {
         return false;
     }
@@ -1416,10 +1515,15 @@ bool Object::executeActions(float dt) {
         creature->cancelAllCombatModes();
     }
     if (!action->runtimeDependenciesLive() || refused) {
+        logQueue(_game, *this, refused ? "refused:" : "lost what it needs:", *action);
         action->cancel(action, *this);
         action->markCancelled();
         if (!action->isCompleted()) {
             action->complete();
+        }
+        // A dropped action takes its walk with it.
+        if (creature) {
+            creature->stopWalking();
         }
         return true;
     }
@@ -1440,6 +1544,7 @@ bool Object::executeActions(float dt) {
     auto &nodes = _actions.nodes;
     const auto queued = std::find(nodes.begin(), nodes.end(), node);
     if (queued != nodes.end() && queued != nodes.begin()) {
+        logQueue(_game, *this, "finished:", *action);
         nodes.erase(queued);
     }
     switch (node->type()) {
@@ -1453,14 +1558,8 @@ bool Object::executeActions(float dt) {
     }
 }
 
-bool Object::hasUserActionsPending(const Action *excluded) const {
-    // TODO: must only work during combat
-    for (const auto &action : _actions) {
-        if (action.get() != excluded && action->isUserAction()) {
-            return true;
-        }
-    }
-    return false;
+bool Object::hasUserActionsPending() const {
+    return _game.combat().hasPlayerOrder(*this);
 }
 
 int Object::currentScriptAction() const {
@@ -1571,7 +1670,7 @@ std::shared_ptr<Item> Object::addItem(const std::shared_ptr<Item> &item, ItemSta
     }
     if (stacking == ItemStacking::Join) {
         for (const auto &existing : _items) {
-            if (!existing->isStackCompatibleWith(*item)) {
+            if (!joinsStack(*item, *existing)) {
                 continue;
             }
             if (existing->mergeStackFrom(*item)) {
@@ -1614,6 +1713,7 @@ bool Object::removeItem(const std::shared_ptr<Item> &item, bool &last) {
         last = true;
         _items.erase(maybeItem);
         item->clearOwner();
+        item->setNewlyAcquired(false);
         if (Creature *creature = dyn_cast<Creature>(this)) {
             creature->itemAttributes().removeItem(item);
         }
@@ -1633,6 +1733,7 @@ bool Object::removeItemStack(const std::shared_ptr<Item> &item) {
         creature->itemAttributes().removeItem(item);
     }
     item->clearOwner();
+    item->setNewlyAcquired(false);
 
     return true;
 }
@@ -1715,17 +1816,13 @@ std::shared_ptr<Item> Object::handOverItem(const std::shared_ptr<Item> &item, Ob
 }
 
 int Object::damageImmunity(int flags) const {
-    int result = 0;
+    std::optional<int> lowest;
     for (size_t bit = 0; bit < _damageImmunity.size(); ++bit) {
-        if ((flags & (1 << bit)) == 0) {
-            continue;
-        }
-        const int value = _damageImmunity[bit];
-        if (result == 0 || value < result) {
-            result = value;
+        if ((flags & (1 << bit)) != 0) {
+            lowest = std::min(lowest.value_or(_damageImmunity[bit]), _damageImmunity[bit]);
         }
     }
-    return result;
+    return lowest.value_or(0);
 }
 
 void Object::setDamageImmunity(int flags, int value) {
@@ -1846,7 +1943,7 @@ bool Object::admitEffect(EffectInstance effect) {
                                  });
     auto *creature = dyn_cast<Creature>(this);
     if (creature) {
-        creature->addArmorClassEffect(effect);
+        creature->reportPresentArmorClassBonus(effect);
     }
     // An ability effect moves the current pool by the change in its maximum.
     const auto poolMaximum = creature ? creature->abilityPoolMaximum(effect) : std::nullopt;
@@ -1858,11 +1955,8 @@ bool Object::admitEffect(EffectInstance effect) {
                                    effect.type() == EffectType::TrueSeeing ||
                                    effect.type() == EffectType::Blindness;
     const auto admitted = _effects.insert(position, std::move(effect));
-    if (creature) {
-        creature->updateArmorClassEffectCursor();
-        if (poolMaximum) {
-            creature->followAbilityPool(*admitted, *poolMaximum);
-        }
+    if (poolMaximum) {
+        creature->followAbilityPool(*admitted, *poolMaximum);
     }
     if (changesVisibility && creature) {
         creature->refreshVisibilityPerception();
@@ -1880,16 +1974,12 @@ size_t Object::removeEffectsById(EffectId id) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (count && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -1909,16 +1999,12 @@ bool Object::removeEffectApplication(uint64_t order) {
                 value.effect->onRemove(*this, value);
             }
             if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->removeArmorClassEffect(value);
                 poolMaximum = creature->abilityPoolMaximum(value);
             }
             changesVisibility |=
                 value.type() == EffectType::Invisibility || value.type() == EffectType::Blindness; }, [&](const EffectInstance &value) {
-            if (auto *creature = dyn_cast<Creature>(this)) {
-                creature->updateArmorClassEffectCursor();
-                if (poolMaximum) {
-                    creature->followAbilityPool(value, *poolMaximum);
-                }
+            if (auto *creature = dyn_cast<Creature>(this); creature && poolMaximum) {
+                creature->followAbilityPool(value, *poolMaximum);
             } });
     if (removed && changesVisibility) {
         if (auto *creature = dyn_cast<Creature>(this)) {
@@ -2018,8 +2104,8 @@ glm::vec3 Object::getSelectablePosition() const {
     if (!model) {
         return _position;
     }
-    if (auto *hook = model->getNodeByName("lookathook")) {
-        return hook->origin();
+    if (auto hook = model->findHook("lookathook")) {
+        return hook.origin();
     }
     return model->getWorldCenterOfAABB();
 }
@@ -2048,7 +2134,7 @@ void Object::updateTransform() {
     _transform *= glm::mat4_cast(presentedOrientation());
 
     if (_sceneNode && !_stunt) {
-        _sceneNode->setLocalTransform(_transform);
+        _sceneNode->setLocalTransform(sceneNodeTransform());
     }
 }
 
@@ -2059,7 +2145,7 @@ void Object::setFacing(float facing) {
 
 void Object::updateSceneNodeEnabled() {
     if (_sceneNode) {
-        _sceneNode->setEnabled(_present);
+        _sceneNode->setEnabled(_present && _inScene);
         _sceneNode->setRendered(_visible);
     }
 }
@@ -2079,6 +2165,16 @@ void Object::setPresent(bool present) {
     }
 
     _present = present;
+
+    updateSceneNodeEnabled();
+}
+
+void Object::setInScene(bool inScene) {
+    if (_inScene == inScene) {
+        return;
+    }
+
+    _inScene = inScene;
 
     updateSceneNodeEnabled();
 }
@@ -2121,13 +2217,18 @@ std::shared_ptr<Item> Object::getItemByItemType(int itemType) const {
 
 void Object::clearAllEffects(bool retainOwn) {
     const bool hadEffects = !_effects.empty();
+    const auto &party = _game.party();
+    const auto isOwn = [&](const EffectInstance &effect) {
+        const auto creator = effect.boundCreator();
+        return creator && (creator.get() == this || (party.isMember(*this) && party.isMember(*creator)));
+    };
     // Innate and equipped effects and the internal state record (type 9) stay;
     // the internal state follows the state effects as they are removed.
     const auto clears = [&](const EffectInstance &effect) {
         return effect.durationType() != DurationType::Innate &&
                effect.durationType() != DurationType::Equipped &&
                effect.serializedType != SavedEffectTypes::setStateInternal &&
-               !(retainOwn && effect.boundCreator().get() == this);
+               !(retainOwn && isOwn(effect));
     };
     // Effects leave one at a time from the end of the list. A removal can add
     // or remove other effects, so every removal starts again from the end.
@@ -2222,6 +2323,9 @@ void Object::startStuntMode() {
     if (_sceneNode) {
         _sceneNode->setLocalTransform(glm::mat4(1.0f));
         _sceneNode->setCullingEnabled(false);
+        if (_sceneNode->type() == SceneNodeType::Model) {
+            std::static_pointer_cast<ModelSceneNode>(_sceneNode)->skipTransitions();
+        }
     }
     _stunt = true;
 }
@@ -2231,8 +2335,11 @@ void Object::stopStuntMode() {
         return;
 
     if (_sceneNode) {
-        _sceneNode->setLocalTransform(_transform);
+        _sceneNode->setLocalTransform(sceneNodeTransform());
         _sceneNode->setCullingEnabled(true);
+        if (_sceneNode->type() == SceneNodeType::Model) {
+            std::static_pointer_cast<ModelSceneNode>(_sceneNode)->skipTransitions();
+        }
     }
     _stunt = false;
 }
@@ -2242,7 +2349,6 @@ void Object::setPlacedAtOrigin(bool placed) {
         if (_placedAtOrigin) {
             stopStuntMode();
             _placedAtOrigin = false;
-            updateTransform();
         }
         return;
     }
@@ -2274,7 +2380,6 @@ std::shared_ptr<Effect> Object::getNextEffect() {
 
 void Object::applyDamageEffect(
     int amount,
-    int,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction>) {
 
@@ -2327,7 +2432,7 @@ void Object::presentLocked(const Lock &lock, float soundHeight) {
 
 // TSL's standard DC to open a lock, before the difficulty shift.
 static constexpr int kStandardUnlockDC = 21;
-// A lock scaled to the PC level asks this much more than the level.
+// What the PC level asks of a lock is this much more than the level.
 static constexpr int kPCLevelUnlockBonus = 7;
 // An open-lock DC counts from 0 to 255; a count past 255 starts again from 0.
 static constexpr int kUnlockDCRange = 256;
@@ -2381,6 +2486,19 @@ void Lock::deserialize(const resource::Gff &gff, bool tsl, bool placeable) {
     }
 }
 
+static int pcLevelSharePercent(LockDifficulty difficulty) {
+    switch (difficulty) {
+    case LockDifficulty::None:
+        return 0;
+    case LockDifficulty::Hard:
+        return 70;
+    case LockDifficulty::ScaledToPCLevel:
+        return 100;
+    default:
+        return 30;
+    }
+}
+
 int Lock::unlockDC(const Game &game) const {
     if (!game.isTSL()) {
         return _openDC;
@@ -2390,10 +2508,9 @@ int Lock::unlockDC(const Game &game) const {
     if (_difficulty == LockDifficulty::Set) {
         dc = std::max(0, _openDC + shift);
     } else {
-        dc = kStandardUnlockDC + shift + _difficultyModifier;
-        if (_difficulty == LockDifficulty::ScaledToPCLevel) {
-            dc += _pcLevelAtSpawn + kPCLevelUnlockBonus;
-        }
+        const int level = _pcLevelAtSpawn != 0 ? _pcLevelAtSpawn : game.getGlobalNumber("G_PC_LEVEL");
+        dc = kStandardUnlockDC + shift + _difficultyModifier +
+             (level + kPCLevelUnlockBonus) * pcLevelSharePercent(_difficulty) / 100;
     }
     return (dc % kUnlockDCRange + kUnlockDCRange) % kUnlockDCRange;
 }

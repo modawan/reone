@@ -80,7 +80,9 @@ static std::unordered_map<ResType, std::string> g_extByType {
     {ResType::Tpc, "tpc"},
     {ResType::Mdx, "mdx"},
     {ResType::Mp3, "mp3"},
-    {ResType::Glsl, "glsl"}};
+    {ResType::Glsl, "glsl"},
+    {ResType::Flac, "flac"},
+    {ResType::Ogg, "ogg"}};
 
 static std::unordered_map<std::string, ResType> g_typeByExt;
 static bool g_typeByExtInited = false;
@@ -105,7 +107,7 @@ ResType getResTypeByExt(const std::string &ext, bool logNotFound) {
     auto it = g_typeByExt.find(ext);
     if (it == g_typeByExt.end()) {
         if (logNotFound) {
-            warn("Resource type not found by extension: " + ext);
+            warn("Resource type not found by extension: " + ext, LogChannel::Resources);
         }
         return ResType::Invalid;
     }

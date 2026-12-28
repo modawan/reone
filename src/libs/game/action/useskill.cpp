@@ -25,6 +25,7 @@
 #include "reone/game/action/playanimation.h"
 #include "reone/game/animations.h"
 #include "reone/game/animationutil.h"
+#include "reone/game/combattables.h"
 #include "reone/game/d20/skills.h"
 #include "reone/game/di/services.h"
 #include "reone/game/effect/heal.h"
@@ -62,6 +63,9 @@ static constexpr int kDisarmActionStrRef = 1529;
 static constexpr int kSetMineActionStrRef = 1530;
 static constexpr int kExamineActionStrRef = 1532;
 static constexpr int kDemolitionsNameStrRef = 324;
+// Recovering a mine is this much harder than disarming it, which is five
+// harder than setting it.
+static constexpr int kRecoverDCIncrease = 5;
 // A disarm against a DC above this always fails.
 static constexpr int kHighestDisarmableDC = 35;
 static constexpr int kHighestDisarmableDCTSL = 65;
@@ -185,6 +189,13 @@ void UseSkillAction::executeDemolitions(Creature &actor, float dt) {
     if (setMine) {
         // The kit must still be carried, there must be somewhere to set it, and the area limit holds for everyone.
         if (!_itemUsed->isHeld() || !_target || !area->playerCanSetMines()) {
+            complete();
+            return;
+        }
+        // In TSL a door or placeable holds one trap at a time: a mine is not
+        // set on an armed one, and its kit is kept.
+        const auto trap = _target->findTrap();
+        if (_game.isTSL() && _target->type() != ObjectType::Trigger && trap && trap->get().isArmed()) {
             complete();
             return;
         }
@@ -409,8 +420,6 @@ void UseSkillAction::resolveMine(Creature &actor) {
         if (trigger && isOwnMine(_game, actor, *trigger, false)) {
             signalDisarmed(*trigger, actor);
             removeDisarmedMine(*trigger, actor);
-            // The award compares against an unset DC; it takes the lower rate.
-            awardXP(0);
             reportSkill(actor, _target, kDisarmActionStrRef, roll, rank, disarmDC, SkillResult::OwnMine);
             return;
         }
@@ -448,10 +457,10 @@ void UseSkillAction::resolveMine(Creature &actor) {
         if (trigger && isOwnMine(_game, actor, *trigger, false)) {
             removeDisarmedMine(*trigger, actor);
             recoverItem();
-            reportSkill(actor, _target, kRecoverActionStrRef, roll, rank, disarmDC + 10, SkillResult::OwnMine);
+            reportSkill(actor, _target, kRecoverActionStrRef, roll, rank, disarmDC + kRecoverDCIncrease, SkillResult::OwnMine);
             return;
         }
-        const int dc = std::max(1, disarmDC + 10);
+        const int dc = std::max(1, disarmDC + kRecoverDCIncrease);
         const bool success = total >= dc;
         SkillResult result = success ? SkillResult::Success : take20        ? SkillResult::Take20Failure
                                                           : total < dc - 10 ? SkillResult::CriticalFailure
@@ -557,20 +566,16 @@ void UseSkillAction::resolveSetMine(Creature &actor) {
         } else {
             auto *door = dyn_cast<Door>(_target.get());
             auto *placeable = dyn_cast<Placeable>(_target.get());
-            const bool trapped = door ? door->isTrapped() : placeable->isTrapped();
-            // TSL consumes the kit and reports success on an already trapped object.
-            if (!(trapped && _game.isTSL())) {
-                std::shared_ptr<Trigger> linked;
-                if (_game.isTSL()) {
-                    linked = area->spawnMine(trapType, _target->position(), actorPtr, actor.faction(), detectDC, disarmDC, rank);
-                    linked->hideLinkedMine();
-                }
-                const bool blast = _game.isTSL() && result != SkillResult::CriticalFailure;
-                if (door) {
-                    door->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
-                } else {
-                    placeable->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
-                }
+            std::shared_ptr<Trigger> linked;
+            if (_game.isTSL()) {
+                linked = area->spawnMine(trapType, _target->position(), actorPtr, actor.faction(), detectDC, disarmDC, rank);
+                linked->hideLinkedMine();
+            }
+            const bool blast = _game.isTSL() && result != SkillResult::CriticalFailure;
+            if (door) {
+                door->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
+            } else {
+                placeable->armMine(trapType, detectDC, disarmDC, rank, linked, actorPtr, blastBonus, blast);
             }
         }
         // One kit is spent; the last is announced lost, told. TSL also tells
@@ -672,11 +677,11 @@ void UseSkillAction::executeTreatInjury(Creature &actor, float dt) {
     resolveHeal(actor, *target);
 }
 
-// Treat Injury, taking 20 out of combat, against the patient's first poison:
-// treating a poison always meets difficulty 1, and a treated poison is
-// removed. A patient with no poison and no injury is not treated and keeps the
-// healer's work for its next heal. Otherwise the healer reports the roll, uses
-// up one of the item when it holds it (a party member in the party
+// Treat Injury, taking 20 out of combat, against the difficulty of the
+// patient's first poison, at least 1; a treated poison is removed. A patient
+// with no poison and no injury, temporary vitality aside, is not treated and
+// keeps the healer's work for its next heal. Otherwise the healer reports the
+// roll, uses up one of the item when it holds it (a party member in the party
 // inventory), and heals the roll plus its rank.
 void UseSkillAction::resolveHeal(Creature &actor, Creature &target) {
     const int rank = actor.getSkillRankVersus(SkillType::TreatInjury, target);
@@ -689,11 +694,11 @@ void UseSkillAction::resolveHeal(Creature &actor, Creature &target) {
     });
     int dc = 0;
     if (poison != effects.end()) {
-        dc = 1;
+        dc = std::max(_services.game.combatTables.poison(poison->integerParameter(0)).difficultyClass, 1);
         if (total >= dc) {
             target.removeEffectsById(poison->id);
         }
-    } else if (target.currentHitPoints() >= target.maxHitPoints()) {
+    } else if (target.currentHitPointsWithoutTemporary() >= target.maxHitPoints()) {
         complete();
         return;
     }
@@ -824,7 +829,7 @@ void UseSkillAction::execute(std::shared_ptr<Action> self, Object &actor, float 
         return;
     }
     default:
-        warn("ActionExecutor: unsupported UseSkillAction");
+        warn("ActionExecutor: unsupported UseSkillAction", LogChannel::Game);
         complete();
     }
 }

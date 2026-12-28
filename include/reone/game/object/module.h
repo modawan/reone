@@ -57,6 +57,8 @@ struct ModuleInfo {
     std::string onPlayerDeath;
     /** The script run when the player's character enters the module. */
     std::string onClientEnter;
+    /** The script run when the player's character leaves the module. */
+    std::string onClientLeave;
     /** The script run when a player character levels up. */
     std::string onPlayerLevelUp;
     /** The hours the day starts and ends at; the hours outside them are night. */
@@ -100,6 +102,7 @@ struct WorldJournalEntry {
 
 class Door;
 class Placeable;
+class Trigger;
 class SavedScriptContinuation;
 class ModuleSnapshotBuilder;
 
@@ -147,16 +150,12 @@ public:
     bool handle(const input::Event &event);
     void update(float dt);
     /**
-     * Picks what is under the pointer where the last mouse move this frame
-     * left it, then highlights it and sets the cursor. Runs once a frame,
-     * paused or not, however many moves arrived: picking tests room
-     * geometry, and a high-polling mouse sends many moves a frame. It also
-     * picks again where the pointer is once a conversation starts or ends,
-     * and on the first frame play is back on the screen.
+     * Picks what is under the pointer where it stands, then highlights it
+     * and sets the cursor. Runs once a frame, paused or not, however many
+     * mouse moves arrived, so a model that moves under a still pointer is
+     * picked as it is drawn.
      */
     void updateHover();
-    /** Play is off the screen, or under a message box, this frame: the next pick is made afresh. */
-    void markHoverStale();
     /** The module's and its area's actions run with the clock stopped. */
     void runObjectActions();
     /**
@@ -180,6 +179,9 @@ public:
     bool isHostileToPartyLeader(const Creature &creature) const;
 
     const std::string &name() const { return _name; }
+    /** The module's name in the letter case it was asked for in. */
+    const std::string &requestedName() const { return _requestedName.empty() ? _name : _requestedName; }
+    void setRequestedName(std::string name) { _requestedName = std::move(name); }
     const ModuleItemEvents &itemEvents() const { return _itemEvents; }
     void addWorldJournalEntry(WorldJournalEntry entry) { _worldJournal.push_back(std::move(entry)); }
     /**
@@ -192,6 +194,10 @@ public:
     uint32_t lastPlayerDied() const { return _lastPlayerDied; }
     /** The player's character as it last entered the module. */
     uint32_t lastEnteredId() const { return _lastEnteredId; }
+    /** The player's character as it last left the module. */
+    uint32_t lastLeftId() const { return _lastLeftId; }
+    /** The player's character leaves for another module: it is kept as the one that left and the client-leave script runs. */
+    void runOnClientLeaveScript();
     /** The player character whose level-up last reached the module's level-up script. */
     uint32_t pcLevellingUp() const { return _pcLevellingUp; }
 
@@ -254,12 +260,14 @@ private:
     friend class TestGameModule;
 
     std::string _name;
+    std::string _requestedName;
     std::string _localizedName;
     ModuleInfo _info;
     ModuleItemEvents _itemEvents;
     std::vector<WorldJournalEntry> _worldJournal;
     uint32_t _lastPlayerDied {script::kObjectInvalid};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastLeftId {script::kObjectInvalid};
     uint32_t _pcLevellingUp {script::kObjectInvalid};
     std::shared_ptr<Area> _area;
     std::unique_ptr<Player> _player;
@@ -314,10 +322,22 @@ private:
     bool _moduleTurn {true};
 
     void onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound = true);
-    void onDoorClick(const std::shared_ptr<Door> &door);
-    /** A click plays the accepted sound; the default action key does not. */
+    void onDoorClick(const std::shared_ptr<Door> &door, bool sound = true);
+    /**
+     * A click on an object with a default action plays the accepted sound,
+     * whether or not the order is then taken; the default action key does
+     * not.
+     */
     void onObjectClick(const std::shared_ptr<Object> &object, bool sound = true);
-    void onPlaceableClick(const std::shared_ptr<Placeable> &placeable);
+    void onPlaceableClick(const std::shared_ptr<Placeable> &placeable, bool sound = true);
+    void onMineClick(const std::shared_ptr<Trigger> &mine, bool sound = true);
+    void playActionAccepted();
+    /**
+     * The order a click on a shown mine gives \p leader: disabling it while
+     * it is hostile to the leader, otherwise recovering it; none without the
+     * Demolitions skill.
+     */
+    std::optional<ContextAction> mineClickAction(const Trigger &mine, const Creature &leader) const;
 
     void getEntryPoint(const std::string &waypoint, glm::vec3 &position, float &facing) const;
 
@@ -384,18 +404,13 @@ private:
 
     // END Loading
 
-    /** Where the last mouse move left the pointer, until updateHover picks there. */
-    std::optional<glm::ivec2> _hoverPoint;
-    /** Whether a conversation was under way at the last pick. */
-    bool _hoverDialogUnderWay {false};
-    /** Play was off the screen since the last pick. */
-    bool _hoverStale {true};
-
     // User input
 
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /** The selectable object the area shows at the screen point, if any. */
+    std::shared_ptr<Object> pickedObject(glm::ivec2 point) const;
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleKeyDown(const input::KeyEvent &event);

@@ -17,8 +17,9 @@
 
 #include "reone/resource/container/folder.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/typeutil.h"
-#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/filereader.h"
 
 namespace reone {
 
@@ -55,24 +56,48 @@ void FolderResourceContainer::loadDirectory(const std::filesystem::path &path) {
     }
 }
 
-std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const ResourceId &id) {
+// The file is opened here and kept open by what is returned: reads go on
+// from that file, as long as it was then, whatever is done since to the
+// folder or to the name the file had in it.
+std::shared_ptr<const IResourceBytes> FolderResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    auto file = std::make_shared<const FileReader>(it->second.path);
+    auto size = file->size();
+    return std::make_shared<ResourceRange<FileReader>>(std::move(file), 0, size, it->second.path.string());
+}
+
+std::optional<ByteBuffer> FolderResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
     }
     auto &resource = it->second;
 
-    auto stream = FileInputStream(resource.path);
-    auto len = stream.length();
-    if (len == 0) {
+    auto file = FileReader(resource.path);
+    if (file.size() == 0) {
         return ByteBuffer();
     }
 
     ByteBuffer buf;
-    buf.resize(len);
-    stream.read(&buf[0], buf.size());
+    buf.resize(file.size());
+    file.readAt(0, buf.data(), buf.size());
 
     return buf;
+}
+
+// A file that cannot be asked its size is given none to hold: reading it is
+// what reports that it cannot be read.
+std::optional<std::uint64_t> FolderResourceContainer::resourceSize(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return std::nullopt;
+    }
+    std::error_code error;
+    auto size = std::filesystem::file_size(it->second.path, error);
+    return error ? 0 : static_cast<std::uint64_t>(size);
 }
 
 } // namespace resource

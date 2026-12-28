@@ -16,14 +16,20 @@
  */
 
 #include "reone/resource/format/erfwriter.h"
+#include "reone/system/crashreport.h"
+#include "reone/system/logger.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
+#include "reone/system/threadutil.h"
 
 using namespace reone;
 using namespace reone::resource;
 
 int main(int argc, char **argv) {
     try {
+        markMainThread();
+        Logger::instance.init(LogSpec {LogSeverity::Warn}, std::nullopt);
+        installCrashReport(Logger::instance);
         boost::program_options::options_description description;
 		description.add_options() //
 			("srcdir", boost::program_options::value<std::string>()->required()) //

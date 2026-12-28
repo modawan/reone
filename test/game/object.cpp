@@ -23,6 +23,7 @@
 #include "reone/game/action/attackobject.h"
 #include "reone/game/action/closedoor.h"
 #include "reone/game/action/docommand.h"
+#include "reone/game/action/movetolocation.h"
 #include "reone/game/action/movetoobject.h"
 #include "reone/game/action/movetopoint.h"
 #include "reone/game/action/opencontainer.h"
@@ -32,14 +33,16 @@
 #include "reone/game/d20/class.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/effect/abilityincrease.h"
+#include "reone/game/effect/beam.h"
 #include "reone/game/effect/bonusfeat.h"
 #include "reone/game/effect/invisibility.h"
 #include "reone/game/effect/trueseeing.h"
+#include "reone/game/effect/visual.h"
 #include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/actionbar.h"
 #include "reone/game/gui/areatransition.h"
-#include "reone/game/gui/chargen/iconselection.h"
+#include "reone/game/gui/chargen/panel.h"
 #include "reone/game/gui/conversation.h"
 #include "reone/game/gui/dialog.h"
 #include "reone/game/gui/hud.h"
@@ -60,18 +63,24 @@
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/object/sound.h"
+#include "reone/game/object/store.h"
 #include "reone/game/object/trigger.h"
 #include "reone/game/object/waypoint.h"
 #include "reone/game/pathfinder.h"
 #include "reone/game/player.h"
+#include "reone/game/projectiles.h"
 #include "reone/game/reputes.h"
 #include "reone/game/room.h"
+#include "reone/game/saveprovenance.h"
 #include "reone/game/script/routines.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera/perspective.h"
 #include "reone/graphics/font.h"
+#include "reone/graphics/material.h"
+#include "reone/graphics/mesh.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
+#include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -80,9 +89,13 @@
 #include "reone/gui/tooltip.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
+#include "reone/resource/layout.h"
+#include "reone/resource/parser/gff/are.h"
+#include "reone/resource/provider/2das.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
-#include "reone/scene/node/dummy.h"
+#include "reone/scene/node/light.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
@@ -90,8 +103,10 @@
 #include "reone/script/executioncontext.h"
 #include "reone/script/program.h"
 #include "reone/system/exception/validation.h"
+#include "reone/system/framerate.h"
 
 #include "../fixtures/engine.h"
+#include "../fixtures/scene.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -189,7 +204,7 @@ public:
     }
 
     static std::shared_ptr<Creature> participantCreature(DialogGUI &gui, const std::string &tag) {
-        return gui._participantByTag.at(tag).creature.resolve();
+        return std::dynamic_pointer_cast<Creature>(gui._participantByTag.at(tag).object.resolve());
     }
 
     static std::shared_ptr<graphics::Model> participantModel(DialogGUI &gui, const std::string &tag) {
@@ -225,10 +240,11 @@ namespace reone::game {
 
 class ActionBarTestAccess {
 public:
-    static void addAttackAction(ActionBar &bar, const std::shared_ptr<gui::Button> &button) {
+    static void addAttackAction(ActionBar &bar, const std::shared_ptr<gui::Button> &button, const std::shared_ptr<gui::Button> &icon) {
         ActionBar::Slot slot;
         slot.slot.actions.emplace_back(ActionType::AttackObject);
         slot.button = button;
+        slot.action = icon;
         bar._slots.push_back(std::move(slot));
     }
 };
@@ -397,6 +413,15 @@ public:
     }
 };
 
+class TestPlaceable : public Placeable {
+public:
+    using Placeable::Placeable;
+
+    void setSceneNode(std::shared_ptr<scene::SceneNode> node) {
+        _sceneNode = std::move(node);
+    }
+};
+
 std::pair<std::string, std::string> scheduledTransition(TestEngine &engine, const Game &game) {
     return engine.gameModule().scheduledTransition(game);
 }
@@ -545,6 +570,8 @@ std::shared_ptr<Gff> vitalityCreatureRecord(
             "CurrentHitPoints", serializedCurrentHitPoints))
         .field(Gff::Field::newShort("MaxHitPoints", cachedMaxHitPoints))
         .field(Gff::Field::newByte("IsPC", isPC))
+        // Not balanced to the player's level, which TSL does by default.
+        .field(Gff::Field::newByte("MultiplierSet", 0))
         .field(Gff::Field::newByte("Con", constitution))
         .field(Gff::Field::newList("ClassList", {classRecord}))
         .field(Gff::Field::newList("FeatList", std::move(featRecords)))
@@ -604,11 +631,6 @@ public:
 
 scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
     static NiceMock<scene::MockSceneGraph> graph;
-    // A real SceneGraph keeps every node it hands out alive in its own set, and
-    // node trees rely on that: ModelSceneNode::buildNodeTree only keeps raw
-    // pointers to the child nodes it asks the graph for. The factories below
-    // have to retain them the same way.
-    static std::vector<std::shared_ptr<scene::SceneNode>> createdNodes;
     static bool initialized = false;
     if (!initialized) {
         EXPECT_CALL(engine.sceneModule().graphs(), get(_))
@@ -616,13 +638,11 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
             .WillRepeatedly(ReturnRef(graph));
         ON_CALL(graph, newCamera())
             .WillByDefault(Invoke([&engine]() {
-                auto node = std::make_shared<scene::CameraSceneNode>(
+                return std::make_shared<scene::CameraSceneNode>(
                     graph,
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
             }));
         ON_CALL(graph, newTrigger(_))
             .WillByDefault(Invoke([&engine](std::vector<glm::vec3> geometry) {
@@ -642,7 +662,6 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
                 node->init();
                 return node;
             }));
@@ -651,33 +670,20 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                 // init() is skipped on purpose: it uploads a debug-render mesh,
                 // which needs the render thread. Collision only consults the
                 // node's enabled flag and transform.
-                auto node = std::make_shared<scene::WalkmeshSceneNode>(
+                return std::make_shared<scene::WalkmeshSceneNode>(
                     walkmesh,
                     graph,
                     engine.services().graphics,
                     engine.services().audio,
                     engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
             }));
-        ON_CALL(graph, newDummy(_))
-            .WillByDefault(Invoke([&engine](graphics::ModelNode &modelNode) {
-                auto node = std::make_shared<scene::DummySceneNode>(
-                    modelNode,
-                    graph,
-                    engine.services().graphics,
-                    engine.services().audio,
-                    engine.services().resource);
-                createdNodes.push_back(node);
-                return node;
-            }));
-        ON_CALL(graph, testWalk(_, _, _, _))
+        ON_CALL(graph, testWalkExcluding(_, _, _, _))
             .WillByDefault(Invoke([](const glm::vec3 &origin,
                                      const glm::vec3 &dest,
-                                     const scene::IUser *excludeUser,
+                                     const std::vector<const scene::IUser *> &excluded,
                                      scene::Collision &collision) {
                 auto *obstruction = walkObstruction();
-                if (!obstruction || obstruction == excludeUser) {
+                if (!obstruction || std::find(excluded.begin(), excluded.end(), obstruction) != excluded.end()) {
                     return false;
                 }
                 collision.user = obstruction;
@@ -685,6 +691,13 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                 collision.normal = glm::vec3(0.0f, -1.0f, 0.0f);
                 collision.material = 0;
                 return true;
+            }));
+        ON_CALL(graph, testWalk(_, _, _, _))
+            .WillByDefault(Invoke([](const glm::vec3 &origin,
+                                     const glm::vec3 &dest,
+                                     const scene::IUser *excludeUser,
+                                     scene::Collision &collision) {
+                return graph.testWalkExcluding(origin, dest, {excludeUser}, collision);
             }));
         // The ground is one room's walkable surface, material 0, at height 0.
         static std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
@@ -784,7 +797,8 @@ std::shared_ptr<Door> makePlainDoor(
     TestEngine &engine,
     bool locked = false,
     std::string onOpen = "",
-    glm::vec3 position = glm::vec3(0.0f)) {
+    glm::vec3 position = glm::vec3(0.0f),
+    bool notBlastable = false) {
 
     testSceneGraph(engine);
     auto walkmesh = makeDoorWalkmesh();
@@ -809,6 +823,7 @@ std::shared_ptr<Door> makePlainDoor(
                    .field(Gff::Field::newFloat("X", position.x))
                    .field(Gff::Field::newFloat("Y", position.y))
                    .field(Gff::Field::newFloat("Z", position.z))
+                   .field(Gff::Field::newByte("NotBlastable", notBlastable ? 1 : 0))
                    .build();
     auto door = game.newDoor();
     door->deserialize(*gff, SerializedIdentityContext::templateResource());
@@ -829,8 +844,6 @@ std::shared_ptr<Creature> makeMovingCreature(
     EXPECT_CALL(engine.resourceModule().twoDas(), get("excitedduration"))
         .Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_))
-        .Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
         .Times(AnyNumber());
 
     auto gff = Gff::Builder()
@@ -951,7 +964,8 @@ std::shared_ptr<Item> makeItem(Game &game, std::string tag, int baseItem, int st
 
 std::shared_ptr<graphics::Animation> makeAnimation(
     std::string name,
-    std::vector<graphics::Animation::Event> events = {}) {
+    std::vector<graphics::Animation::Event> events = {},
+    float transitionTime = 0.0f) {
     auto root = std::make_shared<graphics::ModelNode>(
         0,
         "root_node",
@@ -961,10 +975,10 @@ std::shared_ptr<graphics::Animation> makeAnimation(
         nullptr);
     root->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     root->vectorTracks()[graphics::ControllerTypes::position].add(1.0f, glm::vec3(1.0f));
-    return std::make_shared<graphics::Animation>(
+    return graphics::newClip(
         std::move(name),
         1.0f,
-        0.0f,
+        transitionTime,
         "root_node",
         std::move(root),
         std::move(events));
@@ -990,6 +1004,151 @@ std::shared_ptr<graphics::Model> makeModel(
         1.0f);
 }
 
+// Records the main texture of each mesh drawn.
+class MainTextureRecorder : public scene::NullRenderPass {
+public:
+    std::vector<std::string> names;
+
+    void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
+        names.push_back(material.mainTexture()->name());
+    }
+};
+
+// Records the reflection of each mesh drawn, as a cube map or a 2D one, and
+// empty for one without.
+class ReflectionRecorder : public scene::NullRenderPass {
+public:
+    std::vector<std::string> names;
+
+    void draw(graphics::Mesh &, graphics::Material &material, const glm::mat4 &, const glm::mat4 &) override {
+        const auto *cube = material.texture<graphics::TextureUnits::envMapCube>();
+        const auto *envmap = cube ? cube : material.texture<graphics::TextureUnits::envMap>();
+        names.push_back(envmap ? envmap->name() : std::string());
+    }
+};
+
+// A model of a mesh for each of \p textures, named mesh0 and on, with a hook.
+std::shared_ptr<graphics::Model> makeTexturedModel(std::string name, const std::string &hook, const std::vector<std::string> &textures) {
+    const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
+    auto root = std::make_shared<graphics::ModelNode>(0, "root_node", glm::vec3(0.0f), unrotated, true, nullptr);
+    root->addChild(std::make_shared<graphics::ModelNode>(1, hook, glm::vec3(0.0f), unrotated, true, root.get()));
+    for (size_t i = 0; i < textures.size(); ++i) {
+        graphics::Mesh::VertexLayout layout;
+        layout.stride = 3 * sizeof(float);
+        layout.offPosition = 0;
+        auto mesh = std::make_shared<graphics::ModelNode::TriangleMesh>();
+        mesh->mesh = std::make_shared<graphics::Mesh>(std::vector<float> {0.0f, 0.0f, 0.0f}, layout, std::vector<graphics::Mesh::Face>());
+        mesh->render = true;
+        mesh->diffuseMap = textures[i];
+        auto node = std::make_shared<graphics::ModelNode>(static_cast<uint16_t>(2 + i), "mesh" + std::to_string(i), glm::vec3(0.0f), unrotated, true, root.get());
+        node->setMesh(std::move(mesh));
+        root->addChild(std::move(node));
+    }
+    return std::make_shared<graphics::Model>(
+        std::move(name), graphics::MdlClassification::character, std::move(root),
+        std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f);
+}
+
+// The main textures a model's meshes are drawn in, in the order of their names.
+std::vector<std::string> drawnTextures(scene::ModelSceneNode &model, int meshCount) {
+    MainTextureRecorder pass;
+    for (int i = 0; i < meshCount; ++i) {
+        static_cast<scene::MeshSceneNode *>(model.findPart("mesh" + std::to_string(i)))->render(pass);
+    }
+    return pass.names;
+}
+
+// A game whose creatures have a body of two meshes, in the skin and cloth
+// textures, and whose appearance row gives an envmap. A character (model type
+// B) also has a head of one mesh, with a mask hook. Textures are made by the
+// name asked for, except an area's map image and cm_missing. The skin names
+// cm_own as its reflection, and the cloth has alpha and names none.
+struct ReflectionHarness {
+    TestEngine engine;
+    StubConsole console;
+    graphics::GraphicsOptions graphicsOptions;
+    std::unique_ptr<scene::SceneGraph> graph;
+    std::unique_ptr<Game> game;
+
+    explicit ReflectionHarness(const std::string &envmap, const std::string &modelType = "F") {
+        engine.init();
+        game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), engine.services(), console);
+        graph = std::make_unique<scene::SceneGraph>(
+            "test",
+            engine.sceneModule().renderPipelineFactory(),
+            graphicsOptions,
+            engine.services().graphics,
+            engine.services().audio,
+            engine.services().resource);
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_)).WillRepeatedly(ReturnRef(*graph));
+        EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"modeltype", "race", "modela", "normalhead", "envmap"})
+                    .row({modelType, "body", "body", "0", envmap})
+                    .build())));
+        EXPECT_CALL(engine.resourceModule().twoDas(), get("heads"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"head"})
+                    .row({"head"})
+                    .build())));
+        EXPECT_CALL(engine.resourceModule().models(), get("body"))
+            .WillRepeatedly(Return(makeTexturedModel("body", Creature::kHeadHookNode, {"skin", "cloth"})));
+        EXPECT_CALL(engine.resourceModule().models(), get("head"))
+            .WillRepeatedly(Return(makeTexturedModel("head", "gogglehook", {"skin"})));
+        EXPECT_CALL(engine.resourceModule().textures(), get(_, _))
+            .WillRepeatedly(Invoke([](const std::string &name, graphics::TextureUsage usage) -> std::shared_ptr<graphics::Texture> {
+                if (usage == graphics::TextureUsage::AreaMap || name == "cm_missing") {
+                    return nullptr;
+                }
+                auto texture = std::make_shared<graphics::Texture>(name, graphics::TextureType::TwoDim, graphics::Texture::Properties());
+                if (name == "skin") {
+                    graphics::Texture::Features features;
+                    features.envmapTexture = "cm_own";
+                    texture->setFeatures(features);
+                } else if (name == "cloth") {
+                    texture->setPixelFormat(graphics::PixelFormat::DXT5);
+                }
+                return texture;
+            }));
+    }
+
+    std::shared_ptr<Area> newArea(const std::string &defaultEnvMap) {
+        auto area = game->newArea();
+        resource::generated::ARE are;
+        are.DefaultEnvMap = defaultEnvMap;
+        TestGameModule::loadAreaARE(*area, are);
+        return area;
+    }
+
+    std::shared_ptr<Creature> newCreature() {
+        auto creature = game->newCreature();
+        creature->setAppearance(0);
+        creature->loadAppearance();
+        return creature;
+    }
+
+    // The reflection the creature's body is drawn with, empty for none.
+    static std::string bodyReflection(Creature &creature) {
+        return reflection(*std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode()));
+    }
+
+    // The reflection the creature's head is drawn with, empty for none.
+    static std::string headReflection(Creature &creature) {
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature.sceneNode());
+        auto head = body->getAttachment(Creature::kHeadHookNode);
+        return head ? reflection(*head) : "no head";
+    }
+
+    static std::string reflection(scene::ModelSceneNode &model) {
+        ReflectionRecorder pass;
+        static_cast<scene::MeshSceneNode *>(model.findPart("mesh0"))->render(pass);
+        return pass.names.empty() ? "not drawn" : pass.names.front();
+    }
+};
+
 std::shared_ptr<Dialog> makeRoutingDialog() {
     auto dialog = std::make_shared<Dialog>();
     dialog->startEntries.push_back(Dialog::EntryReplyLink {0});
@@ -1013,6 +1172,38 @@ std::shared_ptr<Dialog> makeRoutingDialog() {
 
 } // namespace
 
+// Surface materials: 1 dirt, 3 grass, 5 wood, 6 water, 10 metal, 11 puddles,
+// 12 swamp, 13 mud. Footstep types 6 and 7 have wings.
+TEST(Creature, raises_dust_on_dirt_and_a_splash_in_water_from_a_step_but_nothing_with_wings) {
+    EXPECT_EQ(FootstepDisturbance::Dust, getFootstepDisturbance(1, 0));
+    for (int material : {6, 11, 12, 13}) {
+        EXPECT_EQ(FootstepDisturbance::Splash, getFootstepDisturbance(material, 0)) << material;
+    }
+    for (int material : {3, 5, 10}) {
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(material, 0)) << material;
+    }
+    for (int footstepType : {6, 7}) {
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(1, footstepType)) << footstepType;
+        EXPECT_EQ(FootstepDisturbance::None, getFootstepDisturbance(6, footstepType)) << footstepType;
+    }
+}
+
+TEST(Creature, turns_a_bolt_aside_with_its_weapon_class_clip_and_in_tsl_by_hand_without_lightsabers) {
+    // KotOR: the melee classes' clips, and none for other weapons or a creature model.
+    EXPECT_EQ("c2n1", getBoltDeflectionAnimation(false, false, CreatureWieldType::SingleSword, false, 1));
+    EXPECT_EQ("c4n2", getBoltDeflectionAnimation(false, false, CreatureWieldType::DualSwords, false, 2));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, false, CreatureWieldType::BlasterPistol, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, false, CreatureWieldType::HandToHandComplex, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(false, true, CreatureWieldType::SingleSword, true, 1));
+    // TSL: the melee classes' clips with lightsabers, the complex unarmed
+    // class's own, and the hand otherwise.
+    EXPECT_EQ("c3n2", getBoltDeflectionAnimation(true, false, CreatureWieldType::DoubleBladedSword, true, 2));
+    EXPECT_EQ("deflect", getBoltDeflectionAnimation(true, false, CreatureWieldType::SingleSword, false, 1));
+    EXPECT_EQ("c10n1", getBoltDeflectionAnimation(true, false, CreatureWieldType::HandToHandComplex, false, 1));
+    EXPECT_EQ("deflect", getBoltDeflectionAnimation(true, false, CreatureWieldType::BlasterRifle, false, 1));
+    EXPECT_EQ("", getBoltDeflectionAnimation(true, true, CreatureWieldType::SingleSword, true, 1));
+}
+
 TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -1022,9 +1213,6 @@ TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
         .Times(AnyNumber())
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto record = [](std::optional<uint8_t> creationScriptFired) {
         Gff::Builder builder;
@@ -1053,6 +1241,43 @@ TEST(Creature, restores_the_creation_script_flag_only_from_a_saved_record) {
     auto restoredUnspawned = game.newCreature();
     restoredUnspawned->deserialize(*record(0), testModuleIdentity());
     EXPECT_FALSE(restoredUnspawned->spawnScriptFired());
+}
+
+TEST(Creature, stands_ready_by_the_weapons_in_its_hands) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeAppearanceTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeLightsaberBaseItemsTable()));
+    // The row of a character. A creature model has one ready pose for all.
+    static constexpr int kCharacterAppearance = 3;
+    auto actor = game.newCreature();
+    actor->changeAppearance(kCharacterAppearance);
+    const Object &shown = *actor;
+
+    EXPECT_EQ("g8r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with empty hands";
+
+    auto pistol = makeItem(game, "g_w_blstrpstl01", 12, 1);
+    ASSERT_TRUE(actor->equip(InventorySlots::rightWeapon, pistol));
+    EXPECT_EQ("g5r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with a pistol";
+
+    ASSERT_TRUE(actor->moveEquippedItemTo(pistol, *actor));
+    ASSERT_TRUE(actor->equip(InventorySlots::rightWeapon, makeItem(game, "g_w_lghtsbr01", 8, 1)));
+    EXPECT_EQ("g2r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with a sword";
+
+    ASSERT_TRUE(actor->equip(InventorySlots::leftWeapon, makeItem(game, "g_w_vbroswrd01", 3, 1)));
+    EXPECT_EQ("g4r1", shown.getAnimationName(AnimationType::LoopingReady)) << "with two swords";
+
+    Game tsl(GameID::TSL, "", engine.options(), engine.services(), console);
+    auto brawler = tsl.newCreature();
+    brawler->changeAppearance(kCharacterAppearance);
+    brawler->attributes().addFeat(FeatType::ComplexUnarmedAnims);
+    const Object &trained = *brawler;
+    EXPECT_EQ("g10r1", trained.getAnimationName(AnimationType::LoopingReady)) << "trained to fight with empty hands";
 }
 
 TEST(Creature, takes_the_record_portrait_resref_when_its_portrait_id_names_no_row) {
@@ -1151,6 +1376,21 @@ TEST(SoundObject, activating_forgets_the_audibility_found_while_inactive) {
     EXPECT_FALSE(node->isAudibilityKnown());
 }
 
+TEST(SoundObject, plays_from_its_elevation_above_its_position) {
+    ReflectionHarness harness("");
+    auto record = Gff::Builder()
+                      .field(Gff::Field::newByte("Positional", 0))
+                      .field(Gff::Field::newFloat("Elevation", 2.0f))
+                      .build();
+    auto sound = harness.game->newSound();
+    sound->deserialize(*record, SerializedIdentityContext::templateResource());
+
+    sound->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+
+    ASSERT_TRUE(sound->sceneNode());
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 5.0f), sound->sceneNode()->origin());
+}
+
 TEST(Conversation, should_finish_active_presentation_before_starting_replacement) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -1162,7 +1402,9 @@ TEST(Conversation, should_finish_active_presentation_before_starting_replacement
     auto firstOwner = game.newCreature();
     auto secondOwner = game.newCreature();
     first->startEntries.push_back(Dialog::EntryReplyLink {});
+    first->entries.emplace_back();
     second->startEntries.push_back(Dialog::EntryReplyLink {});
+    second->entries.emplace_back();
 
     conversation.start(first, firstOwner);
     EXPECT_TRUE(firstOwner->isInConversation());
@@ -1320,6 +1562,253 @@ TEST(EquipmentStack, equips_a_restored_stun_baton_stack_on_an_empty_party_member
     EXPECT_EQ(sharedInventory->id(), batonStack->owner());
 }
 
+TEST(Creature, should_reflect_its_areas_default_where_its_appearance_asks_for_the_default) {
+    ReflectionHarness harness("DEFAULT");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_where_its_appearance_asks_for_the_default_of_an_area_without_one) {
+    ReflectionHarness harness("DEFAULT");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea(""));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_and_take_none_from_its_area_where_its_appearance_leaves_the_envmap_blank) {
+    ReflectionHarness harness("");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_reflect_the_texture_its_appearance_names_whatever_its_areas_default) {
+    ReflectionHarness harness("CM_BareMetal");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_baremetal", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_keep_its_textures_own_reflection_where_its_appearance_names_a_missing_one) {
+    ReflectionHarness harness("CM_Missing");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+
+    EXPECT_EQ("cm_own", ReflectionHarness::bodyReflection(*harness.newCreature()));
+}
+
+TEST(Creature, should_blend_its_body_by_alpha_only_where_its_appearance_asks_for_no_reflection) {
+    const auto blendsCloth = [](const std::string &envmap) {
+        ReflectionHarness harness(envmap);
+        TestGameModule::setActiveModuleArea(*harness.game, harness.newArea(""));
+        auto creature = harness.newCreature();
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
+        return static_cast<scene::MeshSceneNode *>(body->findPart("mesh1"))->isTransparent();
+    };
+
+    EXPECT_TRUE(blendsCloth(""));
+    EXPECT_FALSE(blendsCloth("CM_BareMetal"));
+    EXPECT_FALSE(blendsCloth("DEFAULT")) << "with no reflection to give";
+    EXPECT_FALSE(blendsCloth("CM_Missing"));
+}
+
+TEST(Creature, should_reflect_the_default_of_the_area_placing_it_while_that_area_loads) {
+    // given a module whose area has another default, and an area to load
+    // that places a creature
+    ReflectionHarness harness("DEFAULT");
+    // An area's load opens its map.
+    harness.game->initLocalServices();
+    auto moduleArea = harness.newArea("CM_Other");
+    TestGameModule::setActiveModuleArea(*harness.game, moduleArea);
+    auto are = Gff::Builder().field(Gff::Field::newResRef("DefaultEnvMap", "CM_UnwSand")).build();
+    auto placed = Gff::Builder().field(Gff::Field::newResRef("TemplateResRef", "commoner")).build();
+    auto git = Gff::Builder().field(Gff::Field::newList("Creature List", {placed})).build();
+    EXPECT_CALL(harness.engine.resourceModule().gffs(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(harness.engine.resourceModule().gffs(), get("commoner", ResType::Utc))
+        .WillRepeatedly(Return(Gff::Builder().field(Gff::Field::newWord("Appearance_Type", 0)).build()));
+    EXPECT_CALL(harness.engine.resourceModule().layouts(), get(_))
+        .WillRepeatedly(Return(std::make_shared<Layout>()));
+
+    // when
+    auto area = harness.game->newArea();
+    area->load("loading", *are, *git, SerializedIdentityContext::templateResource());
+
+    // then
+    const auto creatures = area->getObjectsByType(ObjectType::Creature);
+    ASSERT_EQ(1u, creatures.size());
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(static_cast<Creature &>(*creatures.front())));
+    EXPECT_EQ(moduleArea.get(), harness.game->buildingArea()) << "the module's area once the load is over";
+}
+
+TEST(Creature, should_give_its_head_the_reflection_its_appearance_gives_its_body) {
+    ReflectionHarness harness("DEFAULT", "B");
+    TestGameModule::setActiveModuleArea(*harness.game, harness.newArea("CM_UnwSand"));
+    auto creature = harness.newCreature();
+
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::bodyReflection(*creature));
+    EXPECT_EQ("cm_unwsand", ReflectionHarness::headReflection(*creature));
+}
+
+namespace {
+
+// A creature whose appearance tilts with the ground, on a ramp that climbs
+// along x. A living creature follows a slope this steep.
+struct RampHarness {
+    static constexpr float kSlopeDegrees = 30.0f;
+
+    ReflectionHarness harness {""};
+    glm::vec3 normal {0.0f};
+    std::shared_ptr<Creature> creature;
+
+    RampHarness() {
+        EXPECT_CALL(harness.engine.resourceModule().twoDas(), get("appearance"))
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+                TwoDA::Builder()
+                    .columns({"modeltype", "race", "modela", "groundtilt"})
+                    .row({"F", "body", "body", "1"})
+                    .build())));
+        const float rise = std::tan(glm::radians(kSlopeDegrees));
+        normal = glm::normalize(glm::vec3(-rise, 0.0f, 1.0f));
+        auto ramp = std::make_shared<graphics::Walkmesh>();
+        ramp->vertices = {
+            {-10.0f, -10.0f, -10.0f * rise},
+            {10.0f, -10.0f, 10.0f * rise},
+            {10.0f, 10.0f, 10.0f * rise},
+            {-10.0f, 10.0f, -10.0f * rise}};
+        ramp->faces = {{{0, 1, 2}}, {{0, 2, 3}}};
+        ramp->materials = {0, 0};
+        ramp->normals = {normal, normal};
+        auto &services = harness.engine.services();
+        auto &graph = *harness.graph;
+        graph.setWalkcheckSurfaces({0});
+        graph.setWalkableSurfaces({0});
+        graph.setRoomWalkmeshes({std::make_shared<scene::WalkmeshSceneNode>(
+            ramp, graph, services.graphics, services.audio, services.resource)});
+
+        auto area = harness.newArea("");
+        TestGameModule::setActiveModuleArea(*harness.game, area);
+        creature = harness.newCreature();
+        area->add(creature);
+    }
+
+    glm::vec3 modelUp() const { return glm::vec3(creature->sceneNode()->absoluteTransform()[2]); }
+};
+
+} // namespace
+
+// The model tilts, and comes back so from a cutscene that places it at the
+// origin. The creature itself stays upright.
+TEST(Creature, tilts_its_model_to_its_ground) {
+    RampHarness ramp;
+    auto &creature = *ramp.creature;
+    // Long enough for the model to come to the slope.
+    for (int i = 0; i < 10; ++i) {
+        TestGameModule::advanceWorldTime(*ramp.harness.game, 0.1f);
+        creature.update(0.1f);
+    }
+    EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
+    EXPECT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(creature.transform()[2]));
+
+    creature.setPlacedAtOrigin(true);
+    ASSERT_EQ(glm::vec3(0.0f, 0.0f, 1.0f), ramp.modelUp());
+    creature.setPlacedAtOrigin(false);
+    EXPECT_NEAR(0.0f, glm::distance(ramp.normal, ramp.modelUp()), 1e-5f);
+}
+
+TEST(Creature, moved_in_a_cutscene_that_holds_it_at_the_origin_stands_there_once_that_ends) {
+    ReflectionHarness harness("");
+    auto creature = harness.newCreature();
+    creature->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+    ASSERT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), creature->sceneNode()->origin());
+
+    creature->setPlacedAtOrigin(true);
+    creature->setPosition(glm::vec3(4.0f, 5.0f, 6.0f));
+    EXPECT_EQ(glm::vec3(0.0f), creature->sceneNode()->origin());
+    creature->setPlacedAtOrigin(false);
+
+    EXPECT_EQ(glm::vec3(4.0f, 5.0f, 6.0f), creature->sceneNode()->origin());
+}
+
+// A TSL head wears the alternate texture its row names wherever none of its
+// good/evil textures applies. A good/evil texture that doesn't exist leaves a
+// head already shown as it is, and a new one in its alternate texture.
+TEST(Creature, should_show_a_tsl_heads_alternate_texture_where_no_good_evil_texture_applies) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    // Creatures update in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph(
+        "test",
+        engine.sceneModule().renderPipelineFactory(),
+        graphicsOptions,
+        engine.services().graphics,
+        engine.services().audio,
+        engine.services().resource);
+    EXPECT_CALL(engine.sceneModule().graphs(), get(_)).WillRepeatedly(ReturnRef(graph));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"modeltype", "modela", "normalhead"})
+                .row({"B", "body", "0"})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("heads"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"head", "alttexture", "headtexvvve", "headtexvve", "headtexve", "headtexe"})
+                .row({"head", "Alternate", "dark", "", "absent", "darker"})
+                .row({"head", "", "dark", "", "", ""})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().models(), get("body"))
+        .WillRepeatedly(Return(makeTexturedModel("body", Creature::kHeadHookNode, {})));
+    EXPECT_CALL(engine.resourceModule().models(), get("head"))
+        .WillRepeatedly(Return(makeTexturedModel("head", "gogglehook", {"skin", "teeth"})));
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _))
+        .WillRepeatedly(Invoke([](const std::string &name, graphics::TextureUsage) {
+            return name == "absent" ? nullptr : std::make_shared<graphics::Texture>(name, graphics::TextureType::TwoDim, graphics::Texture::Properties());
+        }));
+
+    auto creature = game.newCreature();
+    creature->setAppearance(0);
+    creature->setGoodEvil(50);
+    creature->loadAppearance();
+    const auto head = [&creature]() {
+        auto body = std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
+        return body->getAttachment(Creature::kHeadHookNode);
+    };
+    const auto turnTo = [&creature](int goodEvil) {
+        creature->setGoodEvil(goodEvil);
+        creature->update(0.0f);
+    };
+    const std::vector<std::string> own {"skin", "teeth"};
+    const std::vector<std::string> alternate {"alternate", "alternate"};
+    const std::vector<std::string> dark {"dark", "dark"};
+    ASSERT_TRUE(head());
+
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "new, neutral";
+    const auto *shown = head();
+    turnTo(10);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2)) << "in a band with a texture";
+    turnTo(20);
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "in a band without one";
+    turnTo(10);
+    turnTo(30);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2)) << "moved to a band whose texture doesn't exist";
+    EXPECT_EQ(shown, head()) << "the same head throughout";
+    creature->changeAppearance(0);
+    EXPECT_EQ(alternate, drawnTextures(*head(), 2)) << "new, in a band whose texture doesn't exist";
+
+    creature->duplicateHead(1);
+    EXPECT_EQ(own, drawnTextures(*head(), 2)) << "a head without an alternate texture";
+    turnTo(10);
+    EXPECT_EQ(dark, drawnTextures(*head(), 2));
+    turnTo(50);
+    EXPECT_EQ(own, drawnTextures(*head(), 2)) << "back to the model's own";
+}
+
 TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_combat) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -1337,7 +1826,7 @@ TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_com
         "body",
         graphics::MdlClassification::character,
         bodyRoot,
-        std::vector<std::shared_ptr<graphics::Animation>> {makeAnimation("pause1", {{0.5f, "draw_weapon"}})},
+        std::vector<std::shared_ptr<graphics::Animation>> {makeAnimation("pause1")},
         "",
         1.0f);
 
@@ -1360,39 +1849,30 @@ TEST(Creature, should_activate_and_deactivate_lightsabers_in_both_hands_with_com
     auto bodyNode = graph.newModel(body, scene::ModelUsage::Creature);
     auto rightSaberNode = graph.newModel(rightSaber, scene::ModelUsage::Equipment);
     auto leftSaberNode = graph.newModel(leftSaber, scene::ModelUsage::Equipment);
-    bodyNode->attach("rhand", *rightSaberNode);
-    bodyNode->attach("lhand", *leftSaberNode);
+    bodyNode->attach("rhand", rightSaberNode);
+    bodyNode->attach("lhand", leftSaberNode);
     ASSERT_EQ(bodyNode->getAttachment("rhand"), rightSaberNode.get());
     ASSERT_EQ(bodyNode->getAttachment("lhand"), leftSaberNode.get());
 
     rightSaberNode->playAnimation("off");
     leftSaberNode->playAnimation("off");
-    bodyNode->playAnimation(
-        "pause1",
-        nullptr,
-        scene::AnimationProperties::fromFlags(scene::AnimationFlags::propagate));
-
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "off");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "off");
 
     TestCreature creature(1, "test", game, engine.services());
     creature.setSceneNode(bodyNode);
-    bodyNode->setAnimationEventListener(creature);
-    bodyNode->update(0.6f);
 
+    // Out of combat and of a conversation, one put in a hand waits for the
+    // combat hold its equip raises.
+    creature.lightItemPutInHand(InventorySlots::rightWeapon, true);
+    EXPECT_EQ(rightSaberNode->activeAnimationName(), "off");
+
+    // During a conversation it lights as it is put there, and stays lit.
+    game.setDialogUnderWay(true);
+    creature.lightItemPutInHand(InventorySlots::rightWeapon, true);
+    creature.update(8.1f);
+    game.setDialogUnderWay(false);
     EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerup");
+    EXPECT_EQ(leftSaberNode->activeAnimationName(), "off");
 
-    creature.update(7.9f);
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerup");
-
-    creature.update(0.2f);
-    EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerdown");
-    EXPECT_EQ(leftSaberNode->activeAnimationName(), "powerdown");
-
-    rightSaberNode->playAnimation("off");
-    leftSaberNode->playAnimation("off");
     creature.setCombatState(true);
 
     EXPECT_EQ(rightSaberNode->activeAnimationName(), "powerup");
@@ -1494,9 +1974,13 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     properties.flags = scene::AnimationFlags::propagate;
     properties.scale = 1.0f;
 
+    // The clip blends in over its transition time, here none, so it shows in
+    // full at once.
     ASSERT_TRUE(creature.playExternalAnimation(first, properties));
     modelNode->update(0.4f);
-    ASSERT_EQ(modelNode->animationChannels().size(), 1);
+    ASSERT_FALSE(modelNode->animationChannels().empty());
+    EXPECT_EQ(modelNode->activeAnimationName(), "first");
+    EXPECT_FLOAT_EQ(modelNode->animationChannels().front().weight, 1.0f);
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.4f);
 
     // Playing the one-shot again makes the pause the loop and restarts the
@@ -1508,12 +1992,13 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     creature.update(0.0f);
     EXPECT_EQ(modelNode->activeAnimationName(), "first");
     EXPECT_FALSE(modelNode->isAnimationFinished());
-    ASSERT_EQ(modelNode->animationChannels().size(), 1);
+    ASSERT_FALSE(modelNode->animationChannels().empty());
+    EXPECT_FLOAT_EQ(modelNode->animationChannels().front().weight, 1.0f);
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.7f);
 
-    auto rootSceneNode = modelNode->getNodeByName("root_node");
+    const scene::NamedNode rootSceneNode(*modelNode, "root_node");
     ASSERT_TRUE(rootSceneNode);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 0.7f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 0.7f, 1e-5);
 
     // A finished one-shot returns to the pause.
     modelNode->update(0.5f);
@@ -1521,7 +2006,7 @@ TEST(Creature, should_return_a_finished_external_animation_to_the_pause) {
     EXPECT_EQ(modelNode->activeAnimationName(), "cpause1");
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.0f);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 1.0f, 1e-5);
 
     ASSERT_TRUE(creature.playExternalAnimation(first, properties));
     EXPECT_EQ(modelNode->activeAnimationName(), "first");
@@ -1676,9 +2161,9 @@ TEST(DialogGUI, should_place_a_stunt_clip_by_its_id_and_put_the_participant_back
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.7f);
 
-    auto rootSceneNode = modelNode->getNodeByName("root_node");
+    const scene::NamedNode rootSceneNode(*modelNode, "root_node");
     ASSERT_TRUE(rootSceneNode);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 0.7f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 0.7f, 1e-5);
 
     // A finished one-shot returns to the pause.
     modelNode->update(0.5f);
@@ -1686,7 +2171,7 @@ TEST(DialogGUI, should_place_a_stunt_clip_by_its_id_and_put_the_participant_back
     EXPECT_EQ(modelNode->activeAnimationName(), "cpause1");
     EXPECT_FALSE(modelNode->isAnimationFinished());
     EXPECT_FLOAT_EQ(modelNode->animationChannels().front().time, 0.0f);
-    EXPECT_NEAR(rootSceneNode->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(rootSceneNode.localTransform()[3].x, 1.0f, 1e-5);
 
     ASSERT_TRUE(MixedStuntTestAccess::applyAnimation(gui, "PLAYER", 1200));
     EXPECT_EQ(modelNode->activeAnimationName(), "cut001w");
@@ -1781,6 +2266,40 @@ struct DialogAnimScene {
 
 std::shared_ptr<scene::ModelSceneNode> modelNodeOf(const std::shared_ptr<Creature> &creature) {
     return std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode());
+}
+
+/** Shows a conversation on the game's screen while the guard lives. */
+struct ShownConversation {
+    Game &game;
+
+    ShownConversation(Game &game, Conversation &conversation) :
+        game(game) {
+        TestGameModule::setConversation(game, &conversation);
+        TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::Conversation));
+    }
+
+    ~ShownConversation() {
+        TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::InGame));
+        TestGameModule::setConversation(game, nullptr);
+    }
+};
+
+// Appearance 1 gives a creature model "body_b", the replacement given here.
+void serveBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
+    TwoDA::Builder appearances;
+    appearances.columns({"modeltype", "walkdist", "rundist", "footsteptype", "envmap", "race", "racetex"});
+    appearances.row({"S", "1", "1", "-1", "", "body_a", ""});
+    appearances.row({"S", "1", "1", "-1", "", "body_b", ""});
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(appearances.build())));
+    EXPECT_CALL(engine.resourceModule().models(), get("body_b"))
+        .WillRepeatedly(Return(replacement));
+}
+
+void expectBodySwap(TestEngine &engine, const std::shared_ptr<graphics::Model> &replacement) {
+    testSceneGraph(engine);
+    serveBodySwap(engine, replacement);
 }
 
 // The dialoganimations.2da rows as the animations owner gives them: 227 rows,
@@ -1878,7 +2397,7 @@ TEST(DialogGUI, should_animate_the_real_player_when_an_animated_cut_authors_no_s
 
     ASSERT_EQ(node->animationChannels().size(), 1);
     EXPECT_EQ(node->activeAnimationName(), "cut010l");
-    EXPECT_EQ(node->animationChannels().front().anim, held.get());
+    EXPECT_EQ(node->animationChannels().front().anim, held);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     node->update(0.6f);
     node->update(0.6f);
@@ -1890,7 +2409,7 @@ TEST(DialogGUI, should_animate_the_real_player_when_an_animated_cut_authors_no_s
     MixedStuntTestAccess::updateAnimationsForEntry(gui, draining);
 
     EXPECT_EQ(node->activeAnimationName(), "cut012");
-    EXPECT_EQ(node->animationChannels().front().anim, oneShot.get());
+    EXPECT_EQ(node->animationChannels().front().anim, oneShot);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     node->update(0.6f);
     node->update(0.6f);
@@ -1919,14 +2438,14 @@ TEST(DialogGUI, should_animate_an_ordinary_participant_from_a_cut_band_ordinal) 
     lying.animations.push_back({"OWNER", 1412});
     MixedStuntTestAccess::updateAnimationsForEntry(gui, lying);
     EXPECT_EQ(node->activeAnimationName(), "cut013l");
-    EXPECT_EQ(node->animationChannels().front().anim, prone.get());
+    EXPECT_EQ(node->animationChannels().front().anim, prone);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
 
     Dialog::EntryReply standing;
     standing.animations.push_back({"OWNER", 1013});
     MixedStuntTestAccess::updateAnimationsForEntry(gui, standing);
     EXPECT_EQ(node->activeAnimationName(), "cut014");
-    EXPECT_EQ(node->animationChannels().front().anim, rise.get());
+    EXPECT_EQ(node->animationChannels().front().anim, rise);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
 }
 
@@ -1963,10 +2482,11 @@ TEST(DialogGUI, should_return_a_finished_cut_clip_to_the_pause_until_the_next_au
     owner->update(0.0f);
 
     // Having finished, it returns to the state-driven pause, which blends in.
-    ASSERT_EQ(node->animationChannels().size(), 2);
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_TRUE(node->animationChannels().front().transition);
     EXPECT_FALSE(node->isAnimationFinished());
     EXPECT_EQ(node->activeAnimationName(), "cpause1");
-    EXPECT_EQ(node->animationChannels().front().anim, idle.get());
+    EXPECT_EQ(node->animationChannels().front().anim, idle);
 
     // The authored sequence puts a script-only entry between the two clips. It
     // leaves the pause in place.
@@ -1974,7 +2494,7 @@ TEST(DialogGUI, should_return_a_finished_cut_clip_to_the_pause_until_the_next_au
     MixedStuntTestAccess::updateAnimationsForEntry(gui, scriptOnly);
     owner->update(0.0f);
     EXPECT_EQ(node->activeAnimationName(), "cpause1");
-    EXPECT_EQ(node->animationChannels().front().anim, idle.get());
+    EXPECT_EQ(node->animationChannels().front().anim, idle);
 
     // The next authored animation replaces it.
     Dialog::EntryReply lying;
@@ -2037,12 +2557,12 @@ TEST(DialogGUI, should_drive_stunt_and_ordinary_participants_from_one_animated_c
     // The stunt-bound principal is driven from the stunt model.
     auto principalNode = modelNodeOf(principal);
     ASSERT_EQ(principalNode->animationChannels().size(), 1);
-    EXPECT_EQ(principalNode->animationChannels().front().anim, stuntClip.get());
+    EXPECT_EQ(principalNode->animationChannels().front().anim, stuntClip);
 
     // The ordinary extra is driven from its own model in the same entry.
     auto extraNode = modelNodeOf(extra);
     ASSERT_EQ(extraNode->animationChannels().size(), 1);
-    EXPECT_EQ(extraNode->animationChannels().front().anim, extraClip.get());
+    EXPECT_EQ(extraNode->animationChannels().front().anim, extraClip);
 }
 
 TEST(DialogGUI, should_keep_driving_fully_stunted_animated_cuts_from_the_stunt_model) {
@@ -2079,7 +2599,7 @@ TEST(DialogGUI, should_keep_driving_fully_stunted_animated_cuts_from_the_stunt_m
 
     ASSERT_EQ(node->animationChannels().size(), 1);
     EXPECT_EQ(node->activeAnimationName(), "cut002w");
-    EXPECT_EQ(node->animationChannels().front().anim, second.get());
+    EXPECT_EQ(node->animationChannels().front().anim, second);
     EXPECT_FALSE(node->animationChannels().front().properties.flags & scene::AnimationFlags::loop);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::propagate);
 }
@@ -2176,10 +2696,311 @@ TEST(DialogGUI, should_not_resolve_dialoganimations_ordinals_against_a_stunt_mod
     // the stunt model was never asked for a semantic animation name. The talk
     // loop goes on as a layer.
     ASSERT_EQ(node->animationChannels().size(), 1);
-    EXPECT_EQ(node->animationChannels().front().anim, talk.get());
+    EXPECT_EQ(node->animationChannels().front().anim, talk);
     EXPECT_TRUE(node->animationChannels().front().properties.flags & scene::AnimationFlags::layer);
-    EXPECT_NE(node->animationChannels().front().anim, stuntClip.get());
+    EXPECT_NE(node->animationChannels().front().anim, stuntClip);
     EXPECT_FALSE(owner->isStuntMode());
+}
+
+// An equip, a new head or a new appearance rebuilds the creature's model in
+// the middle of the shot.
+TEST(DialogGUI, should_keep_a_held_stunt_clip_going_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto stuntClip = makeAnimation("cut001w");
+    auto stuntModel = makeModel("player_stunt", {stuntClip});
+    auto player = scene.newCreature(game, engine, 1, "player", makeModel("body_a", {makeAnimation("cpause1")}));
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    auto replacement = makeModel("body_b", {makeAnimation("cpause1")});
+    expectBodySwap(engine, replacement);
+    EXPECT_CALL(engine.resourceModule().models(), get("player_stunt"))
+        .WillOnce(Return(stuntModel));
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    dialog->stunts.push_back({"PLAYER", "player_stunt"});
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ShownConversation shown(game, gui);
+    ASSERT_TRUE(MixedStuntTestAccess::applyAnimation(gui, "PLAYER", 1200));
+    auto node = modelNodeOf(player);
+    node->update(0.4f);
+
+    player->changeAppearance(1);
+
+    EXPECT_EQ(&node->model(), replacement.get());
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip);
+    EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
+    EXPECT_TRUE(player->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
+}
+
+TEST(DialogGUI, should_take_a_held_clip_of_the_creatures_own_chain_from_its_new_chain) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto player = scene.newCreature(game, engine, 1, "player", makeModel("body_a", {makeAnimation("cut001w"), makeAnimation("cpause1")}));
+    player->setMaxHitPoints(1);
+    player->setCurrentHitPoints(1);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    // The new body's clip is its supermodel's, which the body scales by 2.
+    auto newClip = makeAnimation("cut001w");
+    auto replacement = std::make_shared<graphics::Model>(
+        "body_b",
+        graphics::MdlClassification::other,
+        std::make_shared<graphics::ModelNode>(0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr),
+        std::vector<std::shared_ptr<graphics::Animation>> {},
+        "body_b_super",
+        2.0f);
+    replacement->setSuperModel(makeModel("body_b_super", {newClip}));
+    expectBodySwap(engine, replacement);
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ShownConversation shown(game, gui);
+    Dialog::EntryReply entry;
+    entry.animations.push_back({"PLAYER", 1200});
+    MixedStuntTestAccess::updateAnimationsForEntry(gui, entry);
+    auto node = modelNodeOf(player);
+    ASSERT_TRUE(player->isStuntMode());
+    node->update(0.4f);
+
+    player->changeAppearance(1);
+
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, newClip);
+    EXPECT_FLOAT_EQ(node->animationChannels().front().properties.scale, 2.0f);
+    EXPECT_FLOAT_EQ(node->animationChannels().front().time, 0.4f);
+    EXPECT_TRUE(player->isStuntMode());
+}
+
+TEST(Creature, should_keep_lip_sync_going_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto speaker = scene.newCreature(game, engine, 1, "speaker", makeModel("body_a", {makeAnimation("talk")}));
+    auto newTalk = makeAnimation("talk");
+    expectBodySwap(engine, makeModel("body_b", {newTalk}));
+    auto line = std::make_shared<graphics::LipAnimation>(
+        "line", 2.0f, std::vector<graphics::LipAnimation::Keyframe> {{0.0f, 0}, {2.0f, 1}});
+    speaker->startTalking(line);
+    auto node = modelNodeOf(speaker);
+    node->update(0.4f);
+
+    speaker->changeAppearance(1);
+
+    const auto &channels = node->animationChannels();
+    auto talk = std::find_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
+        return channel.anim == newTalk;
+    });
+    ASSERT_NE(talk, channels.end());
+    EXPECT_EQ(talk->lipAnim, line);
+    EXPECT_FLOAT_EQ(talk->time, 0.4f);
+}
+
+TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto oldTalk = makeAnimation("talk");
+    auto speaker = scene.newCreature(game, engine, 1, "speaker", makeModel("body_a", {oldTalk}));
+    auto newTalk = makeAnimation("talk");
+    expectBodySwap(engine, makeModel("body_b", {newTalk}));
+    auto line = std::make_shared<graphics::LipAnimation>(
+        "line", 2.0f, std::vector<graphics::LipAnimation::Keyframe> {{0.0f, 0}, {2.0f, 1}});
+    speaker->startTalking(line);
+    auto node = modelNodeOf(speaker);
+    node->update(0.4f);
+    speaker->stopTalking();
+    const auto &channels = node->animationChannels();
+    auto fading = std::find_if(channels.begin(), channels.end(), [&oldTalk](const auto &channel) {
+        return channel.anim == oldTalk;
+    });
+    ASSERT_NE(fading, channels.end());
+    ASSERT_TRUE(fading->finished);
+
+    speaker->changeAppearance(1);
+
+    const auto restarted = std::count_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
+        return channel.anim == newTalk;
+    });
+    EXPECT_EQ(restarted, 0);
+}
+
+// A duelist whose body has a right hand, and a lightsaber for it. Equipping
+// and changing appearance rebuild the body.
+struct SaberDuel {
+    std::shared_ptr<TestCreature> duelist;
+    std::shared_ptr<Item> saber;
+
+    scene::ModelSceneNode *heldSaber() const {
+        return modelNodeOf(duelist)->getAttachment("rhand");
+    }
+
+    // An indirect start leaves out the battle cry, which looks for the leader
+    // in an area these tests lack.
+    void enterCombat() const {
+        duelist->setCombatState(true, CombatActivation::Indirect);
+    }
+};
+
+SaberDuel makeSaberDuel(Game &game, TestEngine &engine, DialogAnimScene &scene) {
+    // Base item 8 is a lightsaber for either hand (slot mask 48) that powers
+    // up, with model w_lghtsbr_001.
+    TwoDA::Builder baseItems;
+    baseItems.columns({"equipableslots", "itemclass", "powereditem"});
+    for (int i = 0; i < 8; ++i) {
+        baseItems.row({"", "", ""});
+    }
+    baseItems.row({"48", "w_lghtsbr", "1"});
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+    auto saberModel = makeModel(
+        "w_lghtsbr_001",
+        {makeAnimation("off"), makeAnimation("powerup"), makeAnimation("powered"), makeAnimation("powerdown")},
+        graphics::MdlClassification::lightsaber);
+    EXPECT_CALL(engine.resourceModule().models(), get("w_lghtsbr_001"))
+        .WillRepeatedly(Return(saberModel));
+    auto makeBody = [](std::string name) {
+        auto root = std::make_shared<graphics::ModelNode>(
+            0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+        root->addChild(std::make_shared<graphics::ModelNode>(
+            1, "rhand", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get()));
+        return std::make_shared<graphics::Model>(
+            std::move(name),
+            graphics::MdlClassification::character,
+            root,
+            std::vector<std::shared_ptr<graphics::Animation>> {},
+            "",
+            1.0f);
+    };
+
+    auto body = makeBody("body_a");
+    auto duelist = scene.newCreature(game, engine, 1, "duelist", body);
+    expectBodySwap(engine, makeBody("body_b"));
+    // Equipping rebuilds the body it has.
+    EXPECT_CALL(engine.resourceModule().models(), get("body_a"))
+        .WillRepeatedly(Return(body));
+    return {duelist, makeItem(game, "g_w_lghtsbr01", 8, 1)};
+}
+
+// A body that looks different shows the hand items lit in combat and out
+// otherwise.
+TEST(Creature, should_put_out_a_lit_lightsaber_on_a_new_body_outside_combat) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    const auto held = duel.heldSaber()->weak_from_this();
+    duel.duelist->setLightsabersPowered(true, false);
+    ASSERT_TRUE(duel.saber->isPowered());
+
+    duel.duelist->changeAppearance(1);
+
+    EXPECT_FALSE(duel.saber->isPowered());
+    EXPECT_TRUE(held.expired());
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "off");
+}
+
+// A script's override of exactly TRUE holds the sabers out through combat.
+TEST(Creature, should_keep_a_held_lightsaber_out_across_a_model_swap_in_combat) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+    duel.duelist->overrideLightsabers(1, false, false);
+    duel.enterCombat();
+    ASSERT_FALSE(duel.saber->isPowered());
+
+    duel.duelist->changeAppearance(1);
+
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "off");
+}
+
+// The new blade is built out, and the equip powers it up with its clip and hum.
+TEST(Creature, should_power_up_a_lightsaber_equipped_in_combat) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+    auto duel = makeSaberDuel(game, engine, scene);
+    // The body is shown before the fight, so the equip does not give it a new
+    // look.
+    duel.duelist->changeAppearance(1);
+    duel.enterCombat();
+
+    // The equipment operation lights what it puts in a hand.
+    ASSERT_TRUE(duel.duelist->equip(InventorySlots::rightWeapon, duel.saber));
+    duel.duelist->lightItemPutInHand(InventorySlots::rightWeapon, true);
+
+    EXPECT_TRUE(duel.saber->isPowered());
+    ASSERT_NE(duel.heldSaber(), nullptr);
+    EXPECT_EQ(duel.heldSaber()->activeAnimationName(), "powerup");
+}
+
+// A prop's own model lacks its stunt clips, and here its default loop too.
+TEST(DialogGUI, should_play_a_stunt_placeable_from_its_stunt_model_and_put_it_back_after) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    DialogAnimScene scene(engine);
+
+    auto stuntClip = makeAnimation("cut001w");
+    auto stuntModel = makeModel("prop_stunt", {stuntClip});
+    auto prop = game.newObject<TestPlaceable>("prop", game, engine.services());
+    auto node = scene.graph.newModel(makeModel("plc_prop", {}), scene::ModelUsage::Placeable);
+    prop->setSceneNode(node);
+    prop->setPosition(glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_CALL(engine.resourceModule().models(), get("prop_stunt"))
+        .WillOnce(Return(stuntModel));
+
+    auto dialog = std::make_shared<Dialog>();
+    dialog->animatedCutscene = true;
+    dialog->stunts.push_back({"OWNER", "prop_stunt"});
+    DialogGUI gui(game, engine.services());
+    MixedStuntTestAccess::setOwner(gui, prop);
+    MixedStuntTestAccess::loadParticipants(gui, dialog);
+    ASSERT_EQ(MixedStuntTestAccess::participantCount(gui), 1);
+    ShownConversation shown(game, gui);
+    Dialog::EntryReply entry;
+    entry.animations.push_back({"OWNER", 1200});
+    MixedStuntTestAccess::updateAnimationsForEntry(gui, entry);
+
+    ASSERT_EQ(node->animationChannels().size(), 1);
+    EXPECT_EQ(node->animationChannels().front().anim, stuntClip);
+    EXPECT_TRUE(prop->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 0.0f, 1e-5);
+    node->update(0.4f);
+
+    MixedStuntTestAccess::finish(gui);
+
+    EXPECT_TRUE(node->animationChannels().empty());
+    EXPECT_FALSE(prop->isStuntMode());
+    EXPECT_NEAR(node->localTransform()[3].x, 1.0f, 1e-5);
+    EXPECT_NEAR(node->localTransform()[3].y, 2.0f, 1e-5);
+    EXPECT_NEAR(node->localTransform()[3].z, 3.0f, 1e-5);
 }
 
 TEST(Object, should_convert_credits_to_party_gold_when_looted_by_party_member) {
@@ -2233,8 +3054,185 @@ TEST(Object, should_convert_credits_to_gold_for_any_creature) {
 
     EXPECT_EQ(game.party().gold(), 0);
     ASSERT_EQ(thug->items().size(), 0);
-    EXPECT_EQ(thug->gold(), 5);
+    EXPECT_EQ(thug->heldCount(HeldCount::Credits), 5);
     EXPECT_TRUE(footlocker->items().empty());
+}
+
+// Loot given to an enemy that carries the same item for its own use.
+TEST(Object, should_keep_dropped_items_apart_outside_the_party) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                          .columns({"itemclass", "stacking"})
+                                                          .row({"I_Medpac", "99"})
+                                                          .build())));
+    EXPECT_CALL(engine.resourceModule().textures(), get("ii_medpac_001", _))
+        .Times(AnyNumber());
+
+    auto thug = game.newCreature();
+    thug->setPC(false);
+    auto own = makeItem(game, "g_i_medeqpmnt01", 0, 1);
+    own->setDropable(false);
+    thug->addItem(own);
+    auto loot = makeItem(game, "g_i_medeqpmnt01", 0, 1);
+    thug->addItem(loot);
+
+    EXPECT_EQ(thug->items().size(), 2);
+    EXPECT_EQ(thug->dropableItems(), std::vector<std::shared_ptr<Item>> {loot});
+}
+
+// A TSL enemy's components and chemicals are counts, not items, and go into its
+// body bag as stacks beside its credits.
+TEST(Object, should_leave_an_enemys_components_and_chemicals_in_its_body_bag) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    const std::vector<std::pair<HeldCount, int>> itemTypes {
+        {HeldCount::Credits, Item::kCreditsItemType},
+        {HeldCount::Components, Item::kComponentsItemType},
+        {HeldCount::Chemicals, Item::kChemicalsItemType}};
+    TwoDA::Builder baseItems;
+    baseItems.columns({"itemclass", "itemtype"});
+    for (const auto &[count, itemType] : itemTypes) {
+        baseItems.row({"I_Stack", std::to_string(itemType)});
+    }
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("baseitems")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(baseItems.build())));
+    const std::vector<std::string> templates {Item::kCreditsResRef, Item::kComponentsResRef, Item::kChemicalsResRef};
+    for (int row = 0; row < static_cast<int>(templates.size()); ++row) {
+        auto stack = Gff::Builder().field(Gff::Field::newInt("BaseItem", row)).build();
+        ON_CALL(engine.resourceModule().gffs(), get(templates[row], ResType::Uti))
+            .WillByDefault(Return(stack));
+    }
+
+    // Any one count is loot enough for a bag.
+    for (const auto &[count, itemType] : itemTypes) {
+        auto thug = game.newCreature();
+        thug->setPC(false);
+        ASSERT_FALSE(thug->leavesLoot());
+        thug->setHeldCount(count, 1);
+        EXPECT_TRUE(thug->leavesLoot()) << "item type " << itemType;
+    }
+
+    auto thug = game.newCreature();
+    thug->setPC(false);
+    thug->setHeldCount(HeldCount::Credits, 5);
+    thug->setHeldCount(HeldCount::Components, 4);
+    thug->setHeldCount(HeldCount::Chemicals, 7);
+    auto bag = game.newPlaceable();
+    bag->fillBodyBag(*thug, false, std::nullopt);
+
+    std::map<int, int> stacks;
+    for (const auto &item : bag->items()) {
+        stacks[item->itemType()] += item->stackSize();
+    }
+    EXPECT_EQ((std::map<int, int> {{Item::kCreditsItemType, 5}, {Item::kComponentsItemType, 4}, {Item::kChemicalsItemType, 7}}), stacks);
+    EXPECT_FALSE(thug->leavesLoot());
+}
+
+TEST(Store, should_stock_and_price_what_it_takes_in) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                          .columns({"itemclass", "stacking"})
+                                                          .row({"I_Blaster", "1"})
+                                                          .build())));
+    EXPECT_CALL(engine.resourceModule().textures(), get("ii_blaster_001", _))
+        .Times(AnyNumber());
+    const auto makeStock = [&game](std::string tag, uint32_t cost, uint8_t charges) {
+        auto gff = Gff::Builder()
+                       .field(Gff::Field::newCExoString("Tag", std::move(tag)))
+                       .field(Gff::Field::newInt("BaseItem", 0))
+                       .field(Gff::Field::newWord("StackSize", 1))
+                       .field(Gff::Field::newDword("AddCost", cost))
+                       .field(Gff::Field::newByte("Charges", charges))
+                       .build();
+        auto item = game.newItem();
+        item->deserialize(*gff, SerializedIdentityContext::templateResource());
+        return item;
+    };
+    auto store = game.newStore();
+    auto dear = makeStock("rifle", 200, 1);
+    auto plain = makeStock("blaster", 100, 1);
+    auto changed = makeStock("blaster", 100, 2);
+    auto cheap = makeStock("scrap", 1, 1);
+    for (const auto &item : {dear, plain, changed, cheap}) {
+        EXPECT_EQ(store->acquireItem(item), item);
+    }
+
+    // It joins the one like it, behind another with the same tag.
+    EXPECT_FALSE(store->acquireItem(makeStock("blaster", 100, 1)));
+    EXPECT_EQ(store->items(), (std::vector<std::shared_ptr<Item>> {dear, changed, plain, cheap}));
+    EXPECT_EQ(plain->stackSize(), 2);
+    EXPECT_EQ(changed->stackSize(), 1);
+
+    store->setBonusMarks(-50, 0);
+    EXPECT_EQ(store->buyPrice(*dear), 100);
+    EXPECT_EQ(store->buyPrice(*cheap), 1);
+
+    game.party().setItemCostMultiplier("blaster", 3.0f);
+    EXPECT_EQ(store->sellPrice(*plain), 300);
+    EXPECT_EQ(store->sellPrice(*dear), 200);
+}
+
+// A door record holding more current hit points than its maximum, as the
+// Peragus door templates do.
+static std::shared_ptr<Gff> makeOverfullDoorRecord() {
+    return Gff::Builder()
+        .field(Gff::Field::newByte("GenericType", 1))
+        .field(Gff::Field::newShort("HP", 15))
+        .field(Gff::Field::newShort("CurrentHP", 45))
+        .build();
+}
+
+static void expectDoorResources(TestEngine &engine) {
+    testSceneGraph(engine);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("genericdoors"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeGenericDoorsTable()));
+    EXPECT_CALL(engine.resourceModule().models(), get(_))
+        .Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().walkmeshes(), get(_, ResType::Dwk))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeDoorWalkmesh()));
+}
+
+TEST(DoorHitPoints, should_cap_current_hit_points_at_the_maximum_for_a_door_made_from_its_template) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    expectDoorResources(engine);
+    EXPECT_CALL(engine.resourceModule().gffs(), get("overfull", ResType::Utd))
+        .WillRepeatedly(Return(makeOverfullDoorRecord()));
+    auto entry = Gff::Builder()
+                     .field(Gff::Field::newResRef("TemplateResRef", "overfull"))
+                     .build();
+
+    auto door = game.newDoor();
+    door->deserialize(*entry, SerializedIdentityContext::templateResource());
+
+    EXPECT_EQ(door->hitPoints(), 15);
+    EXPECT_EQ(door->currentHitPoints(), 15);
+}
+
+TEST(DoorHitPoints, should_keep_the_current_hit_points_a_saved_door_records) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    expectDoorResources(engine);
+
+    auto door = game.newDoor();
+    door->deserialize(*makeOverfullDoorRecord(), SerializedIdentityContext::moduleGraph("save"));
+
+    EXPECT_EQ(door->hitPoints(), 15);
+    EXPECT_EQ(door->currentHitPoints(), 45);
 }
 
 TEST(UnlockObjectAction, should_unlock_and_open_plot_nonlockable_door_unlocking_itself) {
@@ -2242,6 +3240,8 @@ TEST(UnlockObjectAction, should_unlock_and_open_plot_nonlockable_door_unlocking_
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
 
+    // The door is told it was unlocked through the module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
     auto door = game.newDoor();
     door->setLocked(true);
     door->setPlotFlag(true);
@@ -2259,6 +3259,7 @@ TEST(UnlockObjectAction, should_unlock_plot_nonlockable_placeable_without_openin
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
 
+    TestGameModule::setActiveModuleArea(game, game.newArea());
     auto placeable = game.newPlaceable();
     placeable->setLocked(true);
     placeable->setPlotFlag(true);
@@ -2269,6 +3270,31 @@ TEST(UnlockObjectAction, should_unlock_plot_nonlockable_placeable_without_openin
     EXPECT_FALSE(placeable->isLocked());
     EXPECT_FALSE(placeable->isOpen());
     EXPECT_TRUE(action->isCompleted());
+}
+
+TEST(Door, mine_set_on_its_lock_blows_it_open) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto setter = game.newCreature();
+    auto door = game.newDoor();
+    door->setLocked(true);
+
+    // The bonus takes the blast's check past the standard lock on any difficulty.
+    door->armMine(0, 0, 0, 0, nullptr, setter, 10, true);
+    TestGameModule::advanceWorldTime(game, 3.0f);
+    game.module()->dispatchDueSavedEvents();
+
+    EXPECT_FALSE(door->isTrapped());
+    EXPECT_FALSE(door->isOpen());
+
+    TestGameModule::advanceWorldTime(game, 1.0f);
+    game.module()->dispatchDueSavedEvents();
+
+    EXPECT_FALSE(door->isLocked());
+    EXPECT_TRUE(door->isOpen());
 }
 
 TEST(UnlockObjectAction, should_be_idempotent_for_unlocked_supported_targets) {
@@ -2431,7 +3457,7 @@ TEST(TransitionPresentationLayout, should_top_anchor_and_horizontally_center_aut
     // The game-GUI base applies the scaled-mode default first; the
     // transition presentation then overrides it with its own anchoring.
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::Scaled));
-    EXPECT_CALL(gui, setResolution(640, 480));
+    EXPECT_CALL(gui, setResolution(800, 600));
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::ScaledTopCenter));
 
     presentation.preload(gui);
@@ -2506,7 +3532,6 @@ TEST(GameGUIScalingDefault, should_apply_default_scaling_to_main_menu) {
     NiceMock<gui::MockGUI> gui;
 
     EXPECT_CALL(gui, setScaling(gui::GUI::ScalingMode::Scaled));
-    EXPECT_CALL(gui, setResolution(800, 600));
 
     menu.preload(gui);
 }
@@ -2600,7 +3625,7 @@ TEST(CharGenDescriptionLayout, should_preserve_k1_authored_description_width) {
     remaining.setExtent({20, 20, 200, 40});
     description.setExtent({300, 80, 260, 300});
 
-    styleChargenTitles(game, remaining, description);
+    setUpChargenDescription(game, remaining, description);
 
     EXPECT_EQ(description.extent().left, 300);
     EXPECT_EQ(description.extent().width, 260);
@@ -2616,7 +3641,7 @@ TEST(CharGenDescriptionLayout, should_align_tsl_description_with_remaining_panel
     remaining.setExtent({300, 20, 320, 40});
     description.setExtent({340, 80, 240, 300});
 
-    styleChargenTitles(game, remaining, description);
+    setUpChargenDescription(game, remaining, description);
 
     EXPECT_EQ(description.extent().left, 340);
     EXPECT_EQ(description.extent().width, 280);
@@ -2677,17 +3702,21 @@ TEST(GUIListScale, should_change_row_density_without_changing_the_list_viewport)
 
     EXPECT_EQ(listBox.extent().width, 200);
     EXPECT_EQ(listBox.extent().height, 240);
-    EXPECT_EQ(listBox.protoItem().extent().width, 160);
+    // The rows are laid out inside the list, the padding in from its left
+    // and top, whatever place the prototype is authored at.
+    EXPECT_EQ(listBox.protoItem().extent().left, 44);
+    EXPECT_EQ(listBox.protoItem().extent().top, 64);
+    EXPECT_EQ(listBox.protoItem().extent().width, 192);
     EXPECT_EQ(listBox.protoItem().extent().height, 20);
     // The 50% row density changes row art and pitch, but text follows the
     // regular GUI layout scale and its own text setting.
     EXPECT_FLOAT_EQ(listBox.protoItem().scale(), 1.5f);
     EXPECT_EQ(listBox.protoItem().border().dimension, 2);
-    listBox.handleMouseMotion(listBox.protoItem().extent().left, 110);
+    listBox.handleMouseMotion(listBox.protoItem().extent().left, 170);
     EXPECT_EQ(listBox.selectedItemIndex(), 4);
 }
 
-TEST(GUIExternalRendererGeometry, should_scale_action_icons_to_their_button_rect) {
+TEST(GUIExternalRendererGeometry, should_fit_action_icons_to_their_icon_control) {
     // The throwing uniform callback captures this test's stack. Do not leave it
     // on the shared engine for later loading/fade presentation to invoke.
     TestEngine engine;
@@ -2700,26 +3729,32 @@ TEST(GUIExternalRendererGeometry, should_scale_action_icons_to_their_button_rect
         engine.services().scene.graphs,
         engine.services().graphics,
         engine.services().resource);
-    button->setExtent({900, 360, 72, 72});
+    button->setExtent({900, 360, 72, 120});
+    auto iconControl = std::make_shared<gui::Button>(
+        *gui,
+        engine.services().scene.graphs,
+        engine.services().graphics,
+        engine.services().resource);
+    iconControl->setExtent({906, 390, 60, 60});
     ActionBar actionBar(game, engine.services());
-    ActionBarTestAccess::addAttackAction(actionBar, button);
+    ActionBarTestAccess::addAttackAction(actionBar, button, iconControl);
     auto icon = std::make_shared<graphics::Texture>("action", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
     ON_CALL(engine.resourceModule().textures(), get(_, _)).WillByDefault(Return(icon));
 
     glm::mat4 model;
     ON_CALL(engine.graphicsModule().uniforms(), setLocals(_))
-        .WillByDefault(Invoke([&](const std::function<void(graphics::LocalUniforms &)> &setter) {
+        .WillByDefault(Invoke([&](FunctionRef<void(graphics::LocalUniforms &)> setter) {
             graphics::LocalUniforms locals;
             setter(locals);
             model = locals.model;
             throw std::runtime_error("captured action icon geometry");
         }));
 
-    EXPECT_THROW(actionBar.render(1.8f), std::runtime_error);
-    EXPECT_FLOAT_EQ(model[0][0], 46.8f);
-    EXPECT_FLOAT_EQ(model[1][1], 46.8f);
-    EXPECT_FLOAT_EQ(model[3][0], 912.6f);
-    EXPECT_FLOAT_EQ(model[3][1], 372.6f);
+    EXPECT_THROW(actionBar.render(), std::runtime_error);
+    EXPECT_FLOAT_EQ(model[0][0], 60.0f);
+    EXPECT_FLOAT_EQ(model[1][1], 60.0f);
+    EXPECT_FLOAT_EQ(model[3][0], 906.0f);
+    EXPECT_FLOAT_EQ(model[3][1], 390.0f);
 }
 
 TEST(CameraProjection, should_follow_a_resolution_change_after_all_camera_types_load) {
@@ -2907,7 +3942,11 @@ TEST(TransitionPresentationPortals, should_ignore_non_transitions_and_expose_emp
 
     auto nonTransition = game.newTrigger();
     nonTransition->deserialize(
-        *makeTransitionTriggerGff("", "", "", "Not a transition"),
+        *makeEnterTriggerGff("some_script"),
+        SerializedIdentityContext::templateResource());
+    auto unlinkedTransition = game.newTrigger();
+    unlinkedTransition->deserialize(
+        *makeTransitionTriggerGff("", "", "", "Exit Ebon Hawk"),
         SerializedIdentityContext::templateResource());
     auto emptyDestination = game.newTrigger();
     emptyDestination->deserialize(
@@ -2918,14 +3957,16 @@ TEST(TransitionPresentationPortals, should_ignore_non_transitions_and_expose_emp
         *makeTransitionTriggerGff("missing_module", "missing_waypoint"),
         SerializedIdentityContext::templateResource());
     area->add(nonTransition);
+    area->add(unlinkedTransition);
     area->add(emptyDestination);
     area->add(missingDestination);
 
     auto portals = area->transitionPresentationPortals();
 
-    ASSERT_EQ(portals.size(), 2u);
-    EXPECT_TRUE(portals[0].destination.empty());
+    ASSERT_EQ(portals.size(), 3u);
+    EXPECT_EQ(portals[0].destination, "Exit Ebon Hawk");
     EXPECT_TRUE(portals[1].destination.empty());
+    EXPECT_TRUE(portals[2].destination.empty());
     EXPECT_EQ(scheduledTransition(engine, game), std::make_pair(std::string(), std::string()));
 }
 
@@ -3110,6 +4151,35 @@ TEST_P(ModuleTransitionActivatorFixture, follower_does_not_bounce_the_party_back
     EXPECT_TRUE(area->transitionPending());
 }
 
+// A creature a script puts inside triggers is in them at once, but sets off
+// no transition until it steps into one.
+TEST_P(ModuleTransitionActivatorFixture, creature_put_inside_enters_all_but_the_transition) {
+    auto generic = game.newTrigger();
+    generic->deserialize(*makeEnterTriggerGff(""), SerializedIdentityContext::templateResource());
+    area->add(generic);
+    auto creature = creatureBelowTrigger();
+    creature->setPosition(glm::vec3(0.0f));
+
+    area->noteArrival(creature);
+
+    EXPECT_TRUE(generic->isTenant(creature));
+    EXPECT_FALSE(trigger->isTenant(creature));
+}
+
+// Destroying a door to another module leaves its doorway.
+TEST_P(ModuleTransitionActivatorFixture, destroyed_transition_door_stays_open) {
+    auto door = makeTransitionDoor(game, engine);
+    area->add(door);
+
+    game.postObjectDestruction(*door, script::kObjectInvalid, 0.0f);
+    TestGameModule::dispatchSnapshotEvents(*game.module());
+
+    EXPECT_EQ(door->state(), DoorState::Destroyed);
+    EXPECT_TRUE(door->isOpen());
+    EXPECT_TRUE(area->isObjectResident(*door));
+    EXPECT_FALSE(area->isObjectPendingDestruction(*door));
+}
+
 INSTANTIATE_TEST_SUITE_P(
     BothGames,
     ModuleTransitionActivatorFixture,
@@ -3163,12 +4233,25 @@ TEST(TransitionEntryResolution, matches_odyssey_entry_tags_case_insensitively) {
     EXPECT_EQ(absent.first, defaultPosition);
     EXPECT_FLOAT_EQ(absent.second, defaultFacing);
 
+    // Another kind of object with the tag, though first, is no entry.
+    auto namesake = game.newPlaceable();
+    namesake->setTag("entryfoo");
+    namesake->setPosition(glm::vec3(7.0f, 8.0f, 9.0f));
+    area->add(namesake);
     addEntryWaypoint(game, area, "EntryFoo", {1.0f, 2.0f, 3.0f});
     addEntryWaypoint(game, area, "entryfoo", {4.0f, 5.0f, 6.0f});
 
     auto resolved = TestGameModule::resolveModuleEntry(
         *module, "ENTRYFOO", defaultPosition, defaultFacing);
     EXPECT_EQ(resolved.first, glm::vec3(1.0f, 2.0f, 3.0f));
+
+    // An object of the tag with no waypoint of it is no entry either.
+    auto lone = game.newPlaceable();
+    lone->setTag("loneplaceable");
+    lone->setPosition(glm::vec3(7.0f, 8.0f, 9.0f));
+    area->add(lone);
+    EXPECT_EQ(TestGameModule::resolveModuleEntry(*module, "loneplaceable", defaultPosition, defaultFacing).first,
+              defaultPosition);
 }
 
 TEST(LinkedDoorTransition, should_reject_unlinked_unsupported_or_incomplete_metadata) {
@@ -3188,6 +4271,42 @@ TEST(LinkedDoorTransition, should_reject_unlinked_unsupported_or_incomplete_meta
     unlinkedDoor->open();
 
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Trigger).empty());
+}
+
+// The Dune Sea's border triggers wrap two edges of the map in one outline, and
+// the ground between the arms is no part of them.
+TEST(TriggerOutline, the_ground_between_the_arms_of_a_bent_trigger_is_outside_it) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    testSceneGraph(engine);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("traps"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+    std::vector<std::shared_ptr<Gff>> geometry;
+    for (const auto &point : std::vector<glm::vec2> {
+             {0.0f, 0.0f}, {10.0f, 0.0f}, {10.0f, 1.0f}, {1.0f, 1.0f}, {1.0f, 10.0f}, {0.0f, 10.0f}}) {
+        geometry.push_back(Gff::Builder()
+                               .field(Gff::Field::newFloat("PointX", point.x))
+                               .field(Gff::Field::newFloat("PointY", point.y))
+                               .field(Gff::Field::newFloat("PointZ", 0.0f))
+                               .build());
+    }
+    auto trigger = game.newTrigger();
+    trigger->deserialize(*Gff::Builder()
+                              .field(Gff::Field::newInt("Type", 0))
+                              .field(Gff::Field::newList("Geometry", std::move(geometry)))
+                              .build(),
+                         SerializedIdentityContext::templateResource());
+    const glm::vec3 origin {100.0f, 50.0f, 0.0f};
+    trigger->setPosition(origin);
+
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(8.0f, 0.5f, 0.0f)));
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(0.5f, 8.0f, 0.0f)));
+    EXPECT_TRUE(trigger->isIn(origin + glm::vec3(0.5f, 0.5f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(2.0f, 2.0f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(3.0f, 3.0f, 0.0f)));
+    EXPECT_FALSE(trigger->isIn(origin + glm::vec3(-0.5f, 0.5f, 0.0f)));
 }
 
 TEST(LinkedDoorTransition, should_preserve_reusable_authored_type1_trigger_lifecycle) {
@@ -3390,6 +4509,19 @@ TEST(DoorLifecycle, should_treat_an_unsupported_authored_open_state_as_closed) {
 
     EXPECT_EQ(DoorState::Closed, door->state());
     EXPECT_TRUE(doorwayBlocks(*door));
+}
+
+TEST(DoorLifecycle, an_opening_door_stops_blocking_at_the_event_of_its_swing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto door = makeLifecycleDoor(game, engine, /*openState=*/0);
+    door->open();
+    ASSERT_TRUE(doorwayBlocks(*door));
+
+    door->onEventSignalled("door");
+
+    EXPECT_FALSE(doorwayBlocks(*door));
 }
 
 // B. Keep the closed walkmesh active until the opening animation completes.
@@ -3801,6 +4933,105 @@ TEST(Party, should_keep_non_party_creature_xp_local) {
     EXPECT_TRUE(game.statusSummary().pending().empty());
 }
 
+// A KotOR save does not mark the player character as player-created.
+TEST(Party, player_character_following_a_companion_does_not_level_up_by_itself) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Game::init reads npc.2da's experience shares; these tests skip it.
+    game.party().init();
+    game.setAutoLevelUpNPCs(true);
+    VitalityTestClass soldier(10);
+    auto player = game.newCreature();
+    player->attributes().addClassLevels(soldier.clazz.get(), 1);
+    auto companion = game.newCreature();
+    game.party().setPlayer(player);
+    // The first to join leads.
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+    game.party().addMember(kNpcPlayer, player);
+    player->setCurrentHitPoints(10);
+    player->setXP(1000);
+    ASSERT_EQ(companion, game.party().getLeader());
+    ASSERT_FALSE(player->isPlayerCreated());
+    ASSERT_TRUE(player->isLevelUpPending());
+
+    game.party().levelUpFollowersByThemselves();
+
+    EXPECT_EQ(1, player->attributes().getAggregateLevel());
+}
+
+TEST(Party, tsl_companion_starts_at_its_levels_experience_and_gets_the_mentors_bonus) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    // Game::init reads npc.2da's experience shares; these tests skip it.
+    game.party().init();
+    VitalityTestClass soldier(10);
+    auto player = game.newCreature();
+    auto companion = game.newCreature();
+    companion->attributes().addClassLevels(soldier.clazz.get(), 6);
+    companion->attributes().addFeat(FeatType::Mentor);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    game.party().setXP(10000);
+
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+    EXPECT_EQ(15000, companion->xp());
+
+    // A mentor of level 6 adds 3%.
+    EXPECT_EQ(103, game.party().awardXP(100, XPSource::Plot));
+    // The pool takes the award with the bonus.
+    EXPECT_EQ(10103, game.party().xp());
+    EXPECT_EQ(10103, player->xp());
+    EXPECT_EQ(15103, companion->xp());
+    EXPECT_EQ(103, game.statusSummary().pending().entry(StatusSummaryCategory::PlotXP).amount);
+}
+
+// The companion's own alignment is balanced and its influence starts at 50.
+TEST(Party, tsl_companion_follows_the_player_characters_lasting_charisma) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    ON_CALL(engine.resourceModule().twoDas(), get(std::string("influence")))
+        .WillByDefault(Return(std::shared_ptr<TwoDA>(TwoDA::Builder()
+                                                         .columns({"tag", "baseinfluence"})
+                                                         .row({"atton", "50"})
+                                                         .build())));
+    game.party().init();
+    auto player = game.newCreature();
+    player->setPlayerCreated(true);
+    player->setGoodEvil(50);
+    player->attributes().setAbilityScore(Ability::Charisma, 10);
+    game.party().addMember(kNpcPlayer, player);
+    game.party().setPlayer(player);
+    auto companion = game.newCreature();
+    companion->setTag("atton");
+    game.party().addAvailableMember(0, companion);
+    game.party().addMember(0, companion);
+
+    companion->moveAlignmentTo(50);
+    player->modifyAlignment(25, false);
+    EXPECT_EQ(50, game.party().influence(0));
+    EXPECT_EQ(50, companion->goodEvil());
+
+    // Four of Charisma modifier count as 12 of influence.
+    player->attributes().setAbilityScore(Ability::Charisma, 18);
+    game.party().updateCompanionInfluence();
+    EXPECT_EQ(56, companion->goodEvil());
+
+    // The effect is refused by a character that is down.
+    player->setCurrentHitPoints(10);
+    ASSERT_TRUE(player->applyEffect(game.newEffect<AbilityIncreaseEffect>(Ability::Charisma, 4), DurationType::Temporary, 30.0f));
+    game.party().updateCompanionInfluence();
+    companion->recomputeInfluenceAlignment();
+    EXPECT_EQ(56, companion->goodEvil());
+}
+
 TEST(XPStatusSummary, should_accumulate_each_positive_party_award_once) {
     TestEngine &engine = testEngine();
     StubConsole console;
@@ -4106,13 +5337,10 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     VitalityTestClass sentinel(8, ClassType::JediSentinel);
     VitalityTestClass guardian(10, ClassType::JediGuardian);
     VitalityTestClass weaponMaster(10, ClassType::JediWeaponMaster);
-    VitalityTestClass master(8, ClassType::JediMaster);
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediSentinel))
         .WillOnce(Return(sentinel.clazz));
     EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediWeaponMaster))
         .WillOnce(Return(weaponMaster.clazz));
-    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::JediMaster))
-        .WillOnce(Return(master.clazz));
     auto player = game.newCreature();
     // Neutral creatures: no Pure Good or Evil powers are applied.
     player->setGoodEvil(50);
@@ -4141,7 +5369,7 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
         {script::Variable::ofInt(static_cast<int>(ClassType::JediWeaponMaster)),
          script::Variable::ofObject(player->id())},
         execution);
-    // A third class is added after the other two.
+    // A third class is not taken.
     routines.get(389).invoke(
         {script::Variable::ofInt(static_cast<int>(ClassType::JediMaster)),
          script::Variable::ofObject(player->id())},
@@ -4153,18 +5381,16 @@ TEST(AddMultiClass, tsl_companion_takes_the_experience_alone_and_the_player_coun
     EXPECT_EQ(3000, companion->xp());
     EXPECT_EQ(1700, companion->joiningXP());
     const auto &playerClasses = player->attributes().classLevels();
-    ASSERT_EQ(3u, playerClasses.size());
+    ASSERT_EQ(2u, playerClasses.size());
     EXPECT_EQ(ClassType::JediGuardian, playerClasses[0].first->type());
     EXPECT_EQ(3, playerClasses[0].second);
     EXPECT_EQ(ClassType::JediWeaponMaster, playerClasses[1].first->type());
     EXPECT_EQ(0, playerClasses[1].second);
-    EXPECT_EQ(ClassType::JediMaster, playerClasses[2].first->type());
-    EXPECT_EQ(0, playerClasses[2].second);
     EXPECT_EQ(7000, player->xp());
     EXPECT_EQ(0, game.party().xp());
 }
 
-TEST(AddMultiClass, classes_without_levels_add_no_bonus_but_k1_defense) {
+TEST(AddMultiClass, classes_without_levels_add_no_bonus) {
     VitalityTestClass soldier(10);
     VitalityTestClass scout(8, ClassType::Scout);
     VitalityTestClass guardian(10, ClassType::JediGuardian);
@@ -4177,8 +5403,7 @@ TEST(AddMultiClass, classes_without_levels_add_no_bonus_but_k1_defense) {
     EXPECT_EQ(3u, attributes.classLevels().size());
     EXPECT_EQ(0, attributes.getAggregateLevel());
     EXPECT_EQ(0, attributes.getAggregateAttackBonus());
-    // KotOR adds each class's level 0 defense bonus; TSL adds none.
-    EXPECT_EQ(6, attributes.getAggregateDefenseBonus(false));
+    EXPECT_EQ(0, attributes.getAggregateDefenseBonus(false));
     EXPECT_EQ(0, attributes.getAggregateDefenseBonus(true));
     const SavingThrows saves = attributes.getAggregateSavingThrows();
     EXPECT_EQ(0, saves.fortitude);
@@ -4206,6 +5431,19 @@ TEST(AddMultiClass, a_third_class_casts_a_power_for_a_script) {
 
     ASSERT_TRUE(selection.has_value());
     EXPECT_EQ(2, selection->classIndex);
+}
+
+TEST(SpellProjectileTime, close_projectiles_never_hang_in_the_air) {
+    Spell spell;
+    spell.projectile = true;
+    const auto timeTo = [&spell](float distance) {
+        return spellProjectileTimeMilliseconds(spell, glm::vec3(0.0f), glm::vec3(distance, 0.0f, 0.0f), ProjectilePathType::Default);
+    };
+
+    EXPECT_EQ(1u, timeTo(0.0f));
+    EXPECT_EQ(250u, timeTo(0.5f));
+    EXPECT_EQ(375u, timeTo(0.75f));
+    EXPECT_EQ(500u, timeTo(1.0f));
 }
 
 TEST(XPStatusSummary, should_format_plot_xp_text_and_leave_token_zero_set) {
@@ -4369,8 +5607,6 @@ TEST(Object, should_restore_saved_appearance_after_unequipping_loaded_disguise) 
         .Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_))
         .Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto creatureGff = Gff::Builder()
                            .field(Gff::Field::newWord("Appearance_Type", 2))
@@ -4410,7 +5646,7 @@ TEST(Reputes, should_use_authored_creature_faction_dispositions) {
         .WillByDefault([&reputes](Faction source, Faction target) {
             return reputes.getReputation(source, target);
         });
-    ON_CALL(servicesReputes, state()).WillByDefault(Return(reputes.state()));
+    ON_CALL(servicesReputes, factionCount()).WillByDefault(Return(reputes.factionCount()));
 
     auto friendly1 = game.newCreature();
     friendly1->setFaction(Faction::Friendly1);
@@ -4432,7 +5668,7 @@ TEST(Reputes, should_use_authored_creature_faction_dispositions) {
     // testEngine() is process-global and the default actions above capture
     // this test's table: put the service's default answers back.
     ON_CALL(servicesReputes, getReputation(_, _)).WillByDefault(Return(0));
-    ON_CALL(servicesReputes, state()).WillByDefault(Return(IReputes::State()));
+    ON_CALL(servicesReputes, factionCount()).WillByDefault(Return(0));
 }
 
 TEST(AreaReputationSearch, judges_hostility_by_how_the_candidate_regards_the_creature_searched_around) {
@@ -4703,7 +5939,7 @@ TEST(CreatureBlockedByCreature, a_checked_move_to_an_occupied_spot_ends_against_
 
 // A forced move (ActionForceMoveToObject) that a creature ends short of its
 // target does not end there: it carries on to its deadline and then jumps to
-// the target, as it does when no path reaches it.
+// the target.
 TEST(CreatureBlockedByCreature, a_forced_move_to_an_occupied_spot_runs_to_its_deadline_and_jumps) {
     BlockedDoorFixtureBase fixture;
     testSceneGraph(fixture.engine);
@@ -4735,6 +5971,65 @@ TEST(CreatureBlockedByCreature, a_forced_move_to_an_occupied_spot_runs_to_its_de
     }
     EXPECT_TRUE(move->isCompleted());
     EXPECT_GT(walker->position().x, 4.0f);
+}
+
+// A forced move to a point a creature stands in front of, as
+// ActionForceMoveToLocation queues, also carries on to its deadline and jumps.
+TEST(CreatureBlockedByCreature, a_forced_move_to_a_point_past_a_creature_runs_to_its_deadline_and_jumps) {
+    BlockedDoorFixtureBase fixture;
+    testSceneGraph(fixture.engine);
+    auto walker = fixture.addCreature("");
+    auto blocker = fixture.addCreature("");
+    blocker->setPosition(glm::vec3(4.0f, 0.0f, 0.0f));
+    const glm::vec3 destination {6.0f, 0.0f, 0.0f};
+    // With no way round the blocker, the walker runs its path-failure script.
+    fixture.countScriptRuns("k_def_pathfail01");
+
+    auto move = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(destination, 0.0f), false, true, 30.0f);
+    auto frame = [&]() {
+        if (!TestGameModule::hasAreaRuntimePath(*walker)) {
+            TestGameModule::setAreaRuntimeStraightPath(*walker, fixture.area->pathfinder(), destination);
+        }
+        move->execute(move, *walker, 0.5f);
+        TestGameModule::advanceWorldTime(fixture.game, 0.5f);
+    };
+    // 20 seconds against the blocker, well inside the 30 second deadline.
+    for (int i = 0; i < 40; ++i) {
+        frame();
+    }
+    EXPECT_FALSE(move->isCompleted());
+    EXPECT_LT(walker->position().x, 4.0f);
+
+    for (int i = 0; i < 30 && !move->isCompleted(); ++i) {
+        frame();
+    }
+    EXPECT_TRUE(move->isCompleted());
+    EXPECT_NEAR(walker->position().x, destination.x, 0.1f);
+}
+
+// A forced move to the point the walker already stands on ends at once, even
+// right after an earlier walk was ended by a creature in the way.
+TEST(CreatureBlockedByCreature, a_forced_move_to_where_the_walker_stands_ends_after_a_walk_a_creature_ended) {
+    BlockedDoorFixtureBase fixture;
+    testSceneGraph(fixture.engine);
+    auto walker = fixture.addCreature("");
+    auto blocker = fixture.addCreature("");
+    blocker->setPosition(glm::vec3(4.0f, 0.0f, 0.0f));
+    fixture.countScriptRuns("k_def_pathfail01");
+    const glm::vec3 spot {4.5f, 0.0f, 0.0f};
+    auto walk = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(spot, 0.0f), false);
+    for (int i = 0; i < 40 && !walk->isCompleted(); ++i) {
+        if (!TestGameModule::hasAreaRuntimePath(*walker)) {
+            TestGameModule::setAreaRuntimeStraightPath(*walker, fixture.area->pathfinder(), spot);
+        }
+        walk->execute(walk, *walker, 0.5f);
+    }
+    ASSERT_TRUE(walker->walkEndedAtCreature());
+
+    auto stay = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(walker->position(), 0.0f), false, true, 30.0f);
+    stay->execute(stay, *walker, 0.5f);
+
+    EXPECT_TRUE(stay->isCompleted());
 }
 
 // A checked move that is merely short of its target, with nothing in the way,
@@ -4802,6 +6097,40 @@ TEST(CreatureBlockedByDoor, should_walk_on_once_the_door_no_longer_stops_it) {
     ScopedWalkObstruction obstruction(*fixture.door);
     walkerStep(*fixture.area, *npc, kFarDestination);
     EXPECT_EQ(3, fixture.scriptRuns("k_def_blocked01"));
+}
+
+// A forced move to a point past a closed door, as ActionForceMoveToLocation
+// queues, is held at the door, not ended there. A cutscene can open the door
+// after the walk sets out and rely on the walker carrying on through it.
+TEST(CreatureBlockedByDoor, a_forced_move_past_a_closed_door_walks_through_once_it_opens) {
+    BlockedDoorFixture fixture;
+    auto npc = fixture.addCreature("k_def_blocked01");
+    fixture.countScriptRuns("k_def_blocked01");
+    const glm::vec3 destination {0.0f, 3.0f, 0.0f};
+    auto move = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(destination, 0.0f), false, true, 30.0f);
+    auto frame = [&]() {
+        if (!TestGameModule::hasAreaRuntimePath(*npc)) {
+            TestGameModule::setAreaRuntimeStraightPath(*npc, fixture.area->pathfinder(), destination);
+        }
+        move->execute(move, *npc, 0.1f);
+        TestGameModule::advanceWorldTime(fixture.game, 0.1f);
+    };
+
+    {
+        ScopedWalkObstruction obstruction(*fixture.door);
+        for (int i = 0; i < 10; ++i) {
+            frame();
+        }
+    }
+    EXPECT_FALSE(move->isCompleted()) << "the move ended against the door";
+    EXPECT_EQ(glm::vec3(0.0f), npc->position());
+    EXPECT_EQ(10, fixture.scriptRuns("k_def_blocked01"));
+
+    for (int i = 0; i < 100 && !move->isCompleted(); ++i) {
+        frame();
+    }
+    EXPECT_TRUE(move->isCompleted());
+    EXPECT_NEAR(npc->position().y, destination.y, 0.1f);
 }
 
 // A door keeps filling the doorway for the whole of its opening animation. It
@@ -5013,6 +6342,142 @@ TEST(CreatureNavigationFailure, a_move_to_an_object_in_another_room_no_path_reac
 
     EXPECT_TRUE(npc->navigationFailed());
     EXPECT_TRUE(action->isCompleted());
+}
+
+// An exit waypoint often lies past the edge of the ground. The walk goes as
+// far as the ground does and ends there.
+TEST(CreatureNavigationFailure, a_move_to_a_point_off_the_walkmesh_ends_as_near_it_as_the_ground_goes) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto npc = fixture.addCreature("k_def_blocked01");
+
+    auto action = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(glm::vec3(6.5f, 0.0f, 0.0f), 0.0f), false);
+    npc->addAction(action);
+    for (int i = 0; i < 200 && !action->isCompleted(); ++i) {
+        action->execute(action, *npc, 0.1f);
+    }
+
+    EXPECT_TRUE(action->isCompleted());
+    EXPECT_FALSE(npc->navigationFailed());
+    EXPECT_GT(npc->position().x, 3.0f);
+    EXPECT_LE(npc->position().x, 5.0f);
+}
+
+// A point a script picks may lie well above or below the ground. The walk goes
+// to the ground at that spot.
+TEST(CreatureNavigationFailure, a_move_to_a_point_under_the_ground_walks_to_the_ground_over_it) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto npc = fixture.addCreature("k_def_blocked01");
+
+    auto action = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(glm::vec3(3.0f, 0.0f, -5.0f), 0.0f), false);
+    npc->addAction(action);
+    for (int i = 0; i < 200 && !action->isCompleted(); ++i) {
+        action->execute(action, *npc, 0.1f);
+    }
+
+    EXPECT_TRUE(action->isCompleted());
+    EXPECT_NEAR(3.0f, npc->position().x, 0.1f);
+}
+
+namespace {
+
+// A door whose two action points stand a metre either side of it, south
+// (first) and north (second), at position.
+std::shared_ptr<Door> makeUsePointDoor(Game &game, TestEngine &engine, const glm::vec3 &position) {
+    testSceneGraph(engine);
+    auto walkmesh = makeDoorWalkmesh();
+    walkmesh->relativeUsePositions = {glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)};
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("genericdoors"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeGenericDoorsTable()));
+    EXPECT_CALL(engine.resourceModule().models(), get("testdoor"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(makeDoorModel(DoorAnimations())));
+    // The newest expectation is matched first: the closed walkmesh last.
+    EXPECT_CALL(engine.resourceModule().walkmeshes(), get(_, ResType::Dwk))
+        .Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().walkmeshes(), get("testdoor0", ResType::Dwk))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(walkmesh));
+    auto gff = Gff::Builder()
+                   .field(Gff::Field::newByte("GenericType", 1))
+                   .field(Gff::Field::newByte("Static", 0))
+                   .field(Gff::Field::newFloat("X", position.x))
+                   .field(Gff::Field::newFloat("Y", position.y))
+                   .field(Gff::Field::newFloat("Z", position.z))
+                   .build();
+    auto door = game.newDoor();
+    door->deserialize(*gff, SerializedIdentityContext::templateResource());
+    return door;
+}
+
+// While this lives, the ground north of y = 0 is not walkable (material 1);
+// the shared test scene graph gets its walkable ground back after.
+class ScopedUnwalkableNorth {
+public:
+    explicit ScopedUnwalkableNorth(TestEngine &engine) :
+        _graph(testSceneGraph(engine)) {
+        ON_CALL(_graph, findRoomFace(_, _, _))
+            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
+                return std::optional<scene::RoomFace>(
+                    scene::RoomFace {position.y > 0.0f ? 1u : 0u, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)});
+            }));
+    }
+
+    ~ScopedUnwalkableNorth() {
+        ON_CALL(_graph, findRoomFace(_, _, _))
+            .WillByDefault(Return(std::optional<scene::RoomFace>(scene::RoomFace {0, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)})));
+    }
+
+private:
+    scene::MockSceneGraph &_graph;
+};
+
+} // namespace
+
+// A creature nearer a door's second action point, which is off the
+// walkmesh, uses the door from its first point. The other point was tried
+// only when the first was the nearer, so the use point was the world origin
+// (Kashyyyk's Holder of the Laws door, kas_m23aa, clicked from the walkway).
+TEST(DoorUsePoint, the_farther_point_stands_in_for_a_nearer_one_off_the_walkmesh_either_way) {
+    BlockedDoorFixtureBase fixture;
+    auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
+    fixture.area->add(door);
+    ScopedUnwalkableNorth north(fixture.engine);
+
+    // From the north the second point (y = 1) is nearer, off the walkmesh.
+    const glm::vec3 fromNorth = door->nearestActionPoint(glm::vec3(20.0f, 3.0f, 0.0f), false);
+    EXPECT_NEAR(20.0f, fromNorth.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, fromNorth.y, 1e-4f);
+    // From the south the first point is nearer and walkable, as before.
+    const glm::vec3 fromSouth = door->nearestActionPoint(glm::vec3(20.0f, -3.0f, 0.0f), false);
+    EXPECT_NEAR(20.0f, fromSouth.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, fromSouth.y, 1e-4f);
+}
+
+// The open walks to that point instead of giving up at once: no path reached
+// the world origin, in another room.
+TEST(DoorUsePoint, an_open_door_order_from_the_side_off_the_walkmesh_walks_to_the_other_point) {
+    BlockedDoorFixture fixture;
+    loadTwoRoomWalkmesh(*fixture.area);
+    auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
+    fixture.area->add(door);
+    ScopedUnwalkableNorth north(fixture.engine);
+    auto npc = fixture.addCreature("k_def_blocked01");
+    npc->setPosition(glm::vec3(23.0f, 3.0f, 0.0f));
+
+    const glm::vec3 use = npc->useRange(*door).point;
+    EXPECT_NEAR(20.0f, use.x, 1e-4f);
+    EXPECT_NEAR(-1.0f, use.y, 1e-4f);
+
+    auto action = fixture.game.newAction<OpenDoorAction>(door);
+    npc->addAction(action);
+    action->execute(action, *npc, 0.1f);
+
+    EXPECT_FALSE(npc->navigationFailed());
+    EXPECT_FALSE(action->isCompleted());
+    EXPECT_TRUE(TestGameModule::hasAreaRuntimePath(*npc));
 }
 
 // Give the area a walkmesh of two rooms that a ramp joins: an upper floor at
@@ -5489,6 +6954,19 @@ TEST(BlockingDoorRoutines, bash_follows_shared_eligibility_and_keeps_the_blocked
     EXPECT_EQ(ActionType::CombatDispatch, npc->actions().back()->type());
 }
 
+// A NotBlastable door can still be bashed and still takes damage.
+TEST(DoorNotBlastable, a_not_blastable_door_is_bashed_and_damaged) {
+    BlockedDoorFixtureBase fixture;
+    auto door = makePlainDoor(fixture.game, fixture.engine, /*locked=*/true, "", glm::vec3(0.0f), /*notBlastable=*/true);
+    fixture.area->add(door);
+    door->setCurrentHitPoints(20);
+    ASSERT_TRUE(door->isNotBlastable());
+
+    EXPECT_TRUE(canBashDoor(*door));
+    door->damage(3, nullptr);
+    EXPECT_EQ(17, door->currentHitPoints());
+}
+
 TEST(BlockingDoorRoutines, door_actions_without_their_requirements_report_impossible) {
     BlockedDoorFixture fixture(true);
     auto npc = fixture.addCreature("k_def_blocked01");
@@ -5620,8 +7098,6 @@ void makeHumanoid(TestCreature &creature, TestEngine &engine) {
         .Times(AnyNumber())
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto gff = Gff::Builder()
                    .field(Gff::Field::newDword("Appearance_Type", 3))
@@ -5828,6 +7304,198 @@ TEST(OverlayAnimation, routine_854_plays_the_overlay_on_its_target) {
         {script::Variable::ofObject(placeable->id()), script::Variable::ofInt(123)}, ctx);
     EXPECT_EQ(script::VariableType::Void, result.type);
     EXPECT_EQ("cdiveroll", fixture.node->activeAnimationName());
+}
+
+// A script's one-shot of a world-space cut clip shows the clip's own pose from
+// its first frame, though the clip has a transition time.
+TEST(Creature, should_play_a_world_space_cut_one_shot_at_full_weight) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph("test",
+                            engine.sceneModule().renderPipelineFactory(),
+                            graphicsOptions,
+                            engine.services().graphics,
+                            engine.services().audio,
+                            engine.services().resource);
+    // Each clip moves the root from the origin to (1, 1, 1) over a second. ID
+    // 1200 is cut001w, the first world-space cut clip, and the quarter second
+    // is arbitrary, but longer than a frame so a blend would show.
+    auto node = graph.newModel(makeModel("body", {makeAnimation("pause1"), makeAnimation("cut001w", {}, 0.25f)}),
+                               scene::ModelUsage::Creature);
+    TestCreature creature(1, "test", game, engine.services());
+    makeHumanoid(creature, engine);
+    creature.setSceneNode(node);
+    creature.update(0.0f);
+    node->update(0.5f);
+
+    creature.playFireForgetAnimation("cut001w", AnimationSource {1200});
+    creature.update(0.0f);
+    node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("cut001w", node->activeAnimationName());
+    EXPECT_NEAR(kReferenceFrameTime, scene::NamedNode(*node, "root_node").localTransform()[3].x, 1e-5);
+}
+
+// A creature back from a world-space cut clip shows its pause's own pose from
+// the pause's first frame, since the pose the clip left was shown at the world
+// origin.
+TEST(Creature, should_show_its_pause_at_full_weight_back_from_a_world_space_cut) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph("test",
+                            engine.sceneModule().renderPipelineFactory(),
+                            graphicsOptions,
+                            engine.services().graphics,
+                            engine.services().audio,
+                            engine.services().resource);
+    // Each clip moves the root from the origin to (1, 1, 1) over a second and
+    // blends in over a quarter second. ID 1200 is cut001w, the first
+    // world-space cut clip. The transition time is arbitrary, but longer than
+    // a frame so a blend would show.
+    auto node = graph.newModel(makeModel("body", {makeAnimation("pause1", {}, 0.25f), makeAnimation("cut001w", {}, 0.25f)}),
+                               scene::ModelUsage::Creature);
+    TestCreature creature(1, "test", game, engine.services());
+    makeHumanoid(creature, engine);
+    creature.setSceneNode(node);
+    creature.update(0.0f);
+    creature.playFireForgetAnimation("cut001w", AnimationSource {1200});
+    creature.update(0.0f);
+    node->update(1.0f);
+    node->update(kReferenceFrameTime);
+
+    // Any time past the cut ends the one-shot.
+    creature.cutOneShot();
+    creature.update(0.001f);
+    node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("pause1", node->activeAnimationName());
+    // The cut left the root at (1, 1, 1), and the pause's own pose has it by
+    // the origin. Halfway is arbitrary: a blend from the cut's pose would
+    // leave the root near (1, 1, 1).
+    EXPECT_LT(scene::NamedNode(*node, "root_node").localTransform()[3].x, 0.5f);
+}
+
+namespace {
+
+// A creature with a body model standing in its pause, which can walk and turn
+// in place. Each clip moves the root from the origin to (1, 1, 1) over a
+// second and blends in over a quarter second. The transition time is
+// arbitrary, but longer than a frame so a blend shows.
+struct TurnScene {
+    graphics::GraphicsOptions graphicsOptions;
+    scene::SceneGraph graph;
+    std::shared_ptr<scene::ModelSceneNode> node;
+    TestCreature creature;
+
+    TurnScene(TestEngine &engine, Game &game) :
+        graph("test",
+              engine.sceneModule().renderPipelineFactory(),
+              graphicsOptions,
+              engine.services().graphics,
+              engine.services().audio,
+              engine.services().resource),
+        node(graph.newModel(makeModel("body",
+                                      {makeAnimation("pause1", {}, 0.25f),
+                                       makeAnimation("walk", {}, 0.25f),
+                                       makeAnimation("turnleft", {}, 0.25f),
+                                       makeAnimation("turnright", {}, 0.25f)}),
+                            scene::ModelUsage::Creature)),
+        creature(1, "test", game, engine.services()) {
+        makeHumanoid(creature, engine);
+        creature.setSceneNode(node);
+        creature.update(0.0f);
+    }
+};
+
+} // namespace
+
+// A turn ordered while standing is stepped again by the same frame's update,
+// and still plays a single turn in place.
+TEST(Creature, should_turn_in_place_once_for_a_turn_ordered_while_standing) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
+// The turn a creature takes as it sets off is part of its walk, and leaves no
+// turn in place to play once it stops.
+TEST(Creature, should_not_turn_in_place_after_setting_off_on_a_new_heading) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+
+    scene.creature.setMovementType(Creature::MovementType::Walk);
+    scene.creature.turnAlongStep(glm::vec2(1.0f, 0.0f));
+    scene.creature.update(0.0f);
+    ASSERT_EQ("walk", scene.node->activeAnimationName());
+
+    scene.creature.setMovementType(Creature::MovementType::None);
+    scene.creature.update(0.0f);
+
+    EXPECT_EQ("pause1", scene.node->activeAnimationName());
+}
+
+// The turn's clip runs out before the creature's time for it does, and the
+// pause comes back blending in from where the turn left the body.
+TEST(Creature, should_blend_into_its_pause_from_the_end_of_a_turn) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    scene.creature.turnTo(-glm::half_pi<float>());
+    scene.creature.update(0.0f);
+    ASSERT_EQ("turnright", scene.node->activeAnimationName());
+    scene.node->update(1.0f);
+    scene.node->update(kReferenceFrameTime);
+
+    // Any time past the cut ends the turn's clip.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    ASSERT_EQ("pause1", scene.node->activeAnimationName());
+    // The turn left the root at (1, 1, 1), and the pause has only just begun
+    // to pull it back toward the origin. Halfway is arbitrary: a snap to the
+    // pause would leave the root by the origin.
+    EXPECT_GT(scene::NamedNode(*scene.node, "root_node").localTransform()[3].x, 0.5f);
+}
+
+// A one-shot of the pause's own clip, as some scripted one-shots are, hands
+// back to the looping pause.
+TEST(Creature, should_loop_its_pause_again_after_a_one_shot_of_the_same_clip) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TurnScene scene(engine, game);
+    ASSERT_TRUE(scene.creature.addFireForgetAnimation("pause1"));
+    scene.creature.update(0.0f);
+    scene.node->update(1.0f);
+
+    // Any time past the cut ends the one-shot.
+    scene.creature.cutOneShot();
+    scene.creature.update(0.001f);
+    scene.node->update(kReferenceFrameTime);
+
+    auto base = scene.node->baseAnimationChannel();
+    ASSERT_TRUE(base);
+    EXPECT_EQ("pause1", base->get().anim->name());
+    EXPECT_TRUE(base->get().properties.flags & scene::AnimationFlags::loop);
 }
 
 TEST(SavedRuntimeState, restores_explicit_object_identity_and_allocator_cursors) {
@@ -6080,7 +7748,7 @@ TEST(SavedRuntimeState, restores_swvar_boolean_and_numeric_locals) {
     EXPECT_TRUE(item->getLocalBoolean(31));
     EXPECT_TRUE(item->getLocalBoolean(34));
     EXPECT_FALSE(item->getLocalBoolean(30));
-    EXPECT_EQ(173, item->getLocalNumber(1));
+    EXPECT_EQ(-83, item->getLocalNumber(1));
     EXPECT_EQ(0, item->getLocalNumber(0));
 }
 
@@ -6163,7 +7831,7 @@ TEST(SavedRuntimeState, preserves_and_binds_saved_encounter_runtime_state) {
     EXPECT_EQ(std::vector<uint32_t>({90}), state.areaObjectIds);
     EXPECT_FLOAT_EQ(3.5f, state.areaPoints);
     EXPECT_EQ(2, state.currentSpawns);
-    EXPECT_EQ(17, state.customScriptId);
+    EXPECT_EQ(17, encounter->userDefinedEventNumber());
     EXPECT_TRUE(state.exhausted);
     EXPECT_EQ(4u, state.heartbeatDay);
     EXPECT_EQ(5u, state.heartbeatTime);
@@ -6204,10 +7872,6 @@ TEST(CreatureVitality, restores_full_health_from_base_axis_with_permanent_bonuse
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6219,8 +7883,8 @@ TEST(CreatureVitality, restores_full_health_from_base_axis_with_permanent_bonuse
 
     EXPECT_EQ(30, creature->hitPoints());
     EXPECT_EQ(36, creature->maxHitPoints());
-    EXPECT_EQ(33, creature->currentHitPoints());
-    EXPECT_EQ(27, creature->serializedCurrentHitPoints());
+    EXPECT_EQ(36, creature->currentHitPoints());
+    EXPECT_EQ(30, creature->serializedCurrentHitPoints());
 }
 
 TEST(CreatureVitality, restores_and_serializes_genuine_damage_on_base_axis) {
@@ -6250,10 +7914,6 @@ TEST(CreatureVitality, restores_and_serializes_genuine_damage_on_base_axis) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6263,8 +7923,8 @@ TEST(CreatureVitality, restores_and_serializes_genuine_damage_on_base_axis) {
     auto creature = game.newCreature(*record, testModuleIdentity());
 
     EXPECT_EQ(36, creature->maxHitPoints());
-    EXPECT_EQ(29, creature->currentHitPoints());
-    EXPECT_EQ(23, creature->serializedCurrentHitPoints());
+    EXPECT_EQ(32, creature->currentHitPoints());
+    EXPECT_EQ(26, creature->serializedCurrentHitPoints());
 }
 
 TEST(CreatureVitality, restores_k1_and_k2_companion_witnesses_at_full_health) {
@@ -6295,10 +7955,6 @@ TEST(CreatureVitality, restores_k1_and_k2_companion_witnesses_at_full_health) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto carth = k1.newCreature(
         *vitalityCreatureRecord(40, 40, 44, 12, 4),
@@ -6346,10 +8002,6 @@ TEST(CreatureVitality, temporary_combat_stats_do_not_change_permanent_vitality) 
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6378,7 +8030,7 @@ TEST(CreatureVitality, temporary_combat_stats_do_not_change_permanent_vitality) 
     EXPECT_EQ(12, trask->attributes().getAbilityScore(Ability::Constitution));
     EXPECT_EQ(16, trask->getEffectiveAbilityScore(Ability::Constitution));
     EXPECT_EQ(42, trask->maxHitPoints());
-    EXPECT_EQ(27, trask->serializedCurrentHitPoints());
+    EXPECT_EQ(30, trask->serializedCurrentHitPoints());
     EXPECT_FALSE(carth->attributes().hasFeat(FeatType::MasterToughness));
     EXPECT_TRUE(carth->hasEffectiveFeat(FeatType::MasterToughness));
     EXPECT_EQ(52, carth->maxHitPoints());
@@ -6426,10 +8078,6 @@ TEST(CreatureVitality, permanent_bonus_changes_preserve_damage) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6437,19 +8085,19 @@ TEST(CreatureVitality, permanent_bonus_changes_preserve_damage) {
     auto record = vitalityCreatureRecord(
         30, 26, 36, 12, 3, {FeatType::Toughness});
     auto creature = game.newCreature(*record, testModuleIdentity());
-    ASSERT_EQ(29, creature->currentHitPoints());
+    ASSERT_EQ(32, creature->currentHitPoints());
 
     creature->attributes().setAbilityScore(Ability::Constitution, 14);
     creature->recalculatePermanentVitality();
     EXPECT_EQ(39, creature->maxHitPoints());
-    EXPECT_EQ(32, creature->currentHitPoints());
-    EXPECT_EQ(23, creature->serializedCurrentHitPoints());
+    EXPECT_EQ(35, creature->currentHitPoints());
+    EXPECT_EQ(26, creature->serializedCurrentHitPoints());
 
     creature->attributes().addFeat(FeatType::MasterToughness);
     creature->recalculatePermanentVitality();
     EXPECT_EQ(42, creature->maxHitPoints());
-    EXPECT_EQ(32, creature->currentHitPoints());
-    EXPECT_EQ(20, creature->serializedCurrentHitPoints());
+    EXPECT_EQ(35, creature->currentHitPoints());
+    EXPECT_EQ(23, creature->serializedCurrentHitPoints());
 }
 
 TEST(CreatureVitality, generated_character_starts_at_full_derived_vitality) {
@@ -6513,10 +8161,6 @@ TEST(CreatureVitality, creature_saved_at_zero_hit_points_loads_alive_with_the_re
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6526,8 +8170,8 @@ TEST(CreatureVitality, creature_saved_at_zero_hit_points_loads_alive_with_the_re
     auto creature = game.newCreature(*record, testModuleIdentity());
 
     EXPECT_EQ(36, creature->maxHitPoints());
-    EXPECT_EQ(3, creature->currentHitPoints());
-    EXPECT_EQ(-3, creature->serializedCurrentHitPoints());
+    EXPECT_EQ(6, creature->currentHitPoints());
+    EXPECT_EQ(0, creature->serializedCurrentHitPoints());
     EXPECT_FALSE(creature->isDead());
 }
 
@@ -6539,8 +8183,6 @@ TEST(SavedRuntimeState, restores_saved_creature_death_from_current_hit_points) {
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 82))
@@ -6565,8 +8207,6 @@ TEST(SavedRuntimeState, restores_retail_player_death_threshold_without_clamping_
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto makeSavedPlayer = [](int16_t hitPoints, uint32_t objectId) {
         return Gff::Builder()
@@ -6601,8 +8241,6 @@ TEST(SavedRuntimeState, k1_zero_hp_pc_remains_dead_during_primary_player_publica
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 0x7ffffffe))
@@ -6629,8 +8267,6 @@ TEST(SavedRuntimeState, keeps_min_one_hp_creature_alive_when_saved_at_zero) {
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto saved = Gff::Builder()
                      .field(Gff::Field::newDword("ObjectId", 83))
@@ -6658,8 +8294,6 @@ TEST(SavedRuntimeState, detached_creatures_keep_nested_item_ids_owner_scoped) {
         .WillRepeatedly(Return(makeBaseItemsTable()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto savedItem = Gff::Builder()
                          .type(1u << InventorySlots::body)
@@ -6699,8 +8333,6 @@ TEST(SavedRuntimeState, primary_health_publication_does_not_recover_unrelated_pc
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto makePlayer = [](uint32_t id, int16_t maxHitPoints, bool primary) {
         return Gff::Builder()
@@ -6772,10 +8404,6 @@ TEST(CreatureVitality, primary_player_publication_preserves_saved_damage) {
                 .build())));
     engine.initCombatTables();
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(
-        static_cast<MockPortraits &>(engine.services().game.portraits),
-        getTextureByAppearance(_))
-        .Times(AnyNumber());
     // Creature loading keeps only feats defined in the feat table.
     ON_CALL(static_cast<MockFeats &>(engine.services().game.feats), get(FeatType::Toughness))
         .WillByDefault(Return(std::make_shared<Feat>()));
@@ -6797,6 +8425,271 @@ TEST(CreatureVitality, primary_player_publication_preserves_saved_damage) {
     EXPECT_EQ(32, player->currentHitPoints());
     EXPECT_EQ(26, player->serializedCurrentHitPoints());
 }
+
+// The tables a worn item's Constitution of four points is read from.
+static void expectWornConstitutionTables(TestEngine &engine) {
+    // The other tables are empty.
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .WillRepeatedly(Return(makeAppearanceTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .WillRepeatedly(Return(makeBaseItemsTable()));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("racialtypes"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"stradjust", "dexadjust", "conadjust", "intadjust", "wisadjust", "chaadjust"})
+                .row({"0", "0", "0", "0", "0", "0"})
+                .build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("iprp_costtable"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder().columns({"name"}).row({"iprp_bonuscost"}).build())));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("iprp_bonuscost"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder().columns({"value"}).row({"4"}).build())));
+}
+
+static std::shared_ptr<Gff> wornConstitutionItem() {
+    auto constitution = Gff::Builder()
+                            .field(Gff::Field::newWord("PropertyName", static_cast<uint16_t>(ItemProperty::AbilityBonus)))
+                            .field(Gff::Field::newWord("Subtype", static_cast<uint16_t>(Ability::Constitution)))
+                            .field(Gff::Field::newByte("CostTable", 0))
+                            .field(Gff::Field::newWord("CostValue", 0))
+                            .field(Gff::Field::newByte("ChanceAppear", 100))
+                            .build();
+    return Gff::Builder()
+        .type(1u << InventorySlots::body)
+        .field(Gff::Field::newDword("ObjectId", 218))
+        .field(Gff::Field::newInt("BaseItem", 2))
+        .field(Gff::Field::newList("PropertiesList", {constitution}))
+        .build();
+}
+
+TEST(CreatureVitality, saved_player_wearing_constitution_loads_as_saved) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    VitalityTestClass soldier(10);
+    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+        .WillRepeatedly(Return(soldier.clazz));
+    expectWornConstitutionTables(engine);
+    engine.initCombatTables();
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+
+    // Ten levels of ten, Constitution 12: 110, and 130 with the item's four
+    // points of Constitution. The record leaves the maximum out: 5 of 130,
+    // which without the item is past death. A script held the player in a loop.
+    auto savedPlayer = vitalityCreatureRecord(
+        100, -25, 130, 12, 10, {}, true, std::vector<int>(10, 10));
+    savedPlayer->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
+    savedPlayer->fields().push_back(Gff::Field::newList("EffectList", {}));
+    savedPlayer->fields().push_back(Gff::Field::newInt("Animation", 10156));
+    auto ifo = Gff::Builder()
+                   .field(Gff::Field::newList("Mod_PlayerList", {savedPlayer}))
+                   .build();
+
+    TestGameModule::publishPartyRuntimeState(game, *ifo, nullptr, nullptr);
+    auto player = game.party().actualPlayer();
+    ASSERT_TRUE(player);
+    player->bindSavedRuntimeState();
+    player->publishSavedRuntimeState();
+
+    EXPECT_EQ(130, player->maxHitPoints());
+    EXPECT_EQ(5, player->currentHitPoints());
+    EXPECT_EQ(-25, player->serializedCurrentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_FALSE(player->liesDead());
+    EXPECT_EQ(std::optional<int>(10156), TestGameModule::savedScriptLoop(*player));
+}
+
+TEST(CreatureVitality, creature_kept_at_one_hit_point_wearing_constitution_is_read_as_recorded) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    VitalityTestClass soldier(10);
+    EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+        .WillRepeatedly(Return(soldier.clazz));
+    expectWornConstitutionTables(engine);
+    engine.initCombatTables();
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+
+    // As the saved player's: 5 of 130, and of 110 without the item, where the
+    // creature shows the 1 it is kept at. It has no saved state to wait for.
+    auto record = vitalityCreatureRecord(100, -25, 130, 12, 10);
+    record->fields().push_back(Gff::Field::newByte("Min1HP", 1));
+    record->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
+
+    auto creature = game.newCreature(*record, SerializedIdentityContext::templateResource("worn"));
+
+    EXPECT_EQ(130, creature->maxHitPoints());
+    EXPECT_EQ(5, creature->currentHitPoints());
+}
+
+// A saved temporary effect of four points on Constitution.
+static std::shared_ptr<Gff> savedConstitutionEffect(uint16_t type) {
+    auto integer = [](int value) {
+        return Gff::Builder().type(3).field(Gff::Field::newInt("Value", value)).build();
+    };
+    return Gff::Builder()
+        .type(2)
+        .field(Gff::Field::newDword64("Id", 10))
+        .field(Gff::Field::newWord("Type", type))
+        .field(Gff::Field::newWord("SubType", static_cast<uint16_t>(DurationType::Temporary)))
+        .field(Gff::Field::newFloat("Duration", 60.0f))
+        .field(Gff::Field::newDword("CreatorId", kSavedEffectInvalidObjectId))
+        .field(Gff::Field::newInt("NumIntegers", 2))
+        .field(Gff::Field::newList("IntList", {integer(static_cast<int>(Ability::Constitution)), integer(4)}))
+        .build();
+}
+
+// A TSL game whose soldiers gain ten hit points a level, with the tables a
+// worn item's Constitution is read from. Its creatures have ten levels and
+// Constitution 12: 110 hit points, 130 with four points of Constitution more
+// and 90 with four fewer.
+struct LoadedVitalityFixture {
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::optional<VitalityTestClass> soldier;
+
+    LoadedVitalityFixture() {
+        engine.init();
+        game = std::make_unique<Game>(GameID::TSL, "", engine.options(), engine.services(), console);
+        soldier.emplace(10);
+        EXPECT_CALL(engine.gameModule().classes(), get(ClassType::Soldier))
+            .WillRepeatedly(Return(soldier->clazz));
+        expectWornConstitutionTables(engine);
+        engine.initCombatTables();
+        EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+        EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+    }
+
+    // A record whose saved hit points leave out the \p maximum it was saved with.
+    static std::shared_ptr<Gff> record(int hitPoints, int maximum, bool player, int animation,
+                                       std::vector<std::shared_ptr<Gff>> effects = {}) {
+        auto result = vitalityCreatureRecord(100, hitPoints - maximum + 100, maximum, 12, 10, {}, player,
+                                             player ? std::vector<int>(10, 10) : std::vector<int>());
+        result->fields().push_back(Gff::Field::newList("EffectList", std::move(effects)));
+        result->fields().push_back(Gff::Field::newInt("Animation", animation));
+        return result;
+    }
+
+    // The module's saved player, in the party, once its saved state is published.
+    std::shared_ptr<Creature> loadPlayer(const std::shared_ptr<Gff> &saved) {
+        auto ifo = Gff::Builder()
+                       .field(Gff::Field::newList("Mod_PlayerList", {saved}))
+                       .build();
+        TestGameModule::publishPartyRuntimeState(*game, *ifo, nullptr, nullptr);
+        auto player = game->party().actualPlayer();
+        player->bindSavedRuntimeState();
+        player->publishSavedRuntimeState();
+        return player;
+    }
+
+    // A saved creature outside the party, once its saved state is published.
+    std::shared_ptr<Creature> loadCreature(const Gff &saved) {
+        auto creature = game->newCreature(saved, testModuleIdentity());
+        creature->bindSavedRuntimeState();
+        creature->publishSavedRuntimeState();
+        return creature;
+    }
+};
+
+// The animation IDs of the pause and of the first two dead poses.
+static constexpr int kSavedPause = 10000;
+static constexpr int kSavedDead = 10006;
+static constexpr int kSavedDead1 = 10008;
+
+TEST(CreatureVitality, downed_party_member_loads_downed) {
+    LoadedVitalityFixture fixture;
+
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(-11, 110, true, kSavedDead1));
+
+    EXPECT_EQ(-11, player->currentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_TRUE(player->isTemporarilyDead());
+    EXPECT_TRUE(player->liesDead());
+}
+
+TEST(CreatureVitality, dead_creature_outside_the_party_loads_dead) {
+    LoadedVitalityFixture fixture;
+
+    auto creature = fixture.loadCreature(*LoadedVitalityFixture::record(-11, 110, false, kSavedDead));
+
+    EXPECT_EQ(-11, creature->currentHitPoints());
+    EXPECT_TRUE(creature->isDead());
+    EXPECT_TRUE(creature->liesDead());
+}
+
+TEST(CreatureVitality, saved_constitution_bonus_counts_once_the_effects_are_back) {
+    LoadedVitalityFixture fixture;
+
+    // 5 of 130: of the 110 without the bonus, past death.
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(
+        5, 130, true, kSavedPause, {savedConstitutionEffect(SavedEffectTypes::abilityIncrease)}));
+
+    EXPECT_EQ(130, player->maxHitPoints());
+    EXPECT_EQ(5, player->currentHitPoints());
+    EXPECT_EQ(-25, player->serializedCurrentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_FALSE(player->liesDead());
+}
+
+TEST(CreatureVitality, saved_constitution_penalty_leaves_the_dead_dead_without_dying_again) {
+    LoadedVitalityFixture fixture;
+    TestGameModule::setActiveModule(*fixture.game, true);
+
+    // A corpse at -11 of 90: of the 110 without the penalty, it stands at 9.
+    auto creature = fixture.loadCreature(*LoadedVitalityFixture::record(
+        -11, 90, false, kSavedDead, {savedConstitutionEffect(SavedEffectTypes::abilityDecrease)}));
+
+    EXPECT_EQ(90, creature->maxHitPoints());
+    EXPECT_EQ(-11, creature->currentHitPoints());
+    EXPECT_TRUE(creature->isDead());
+    EXPECT_TRUE(creature->liesDead());
+    // No death is queued for it.
+    EXPECT_EQ(0u, fixture.game->module()->pendingSavedEventCount());
+}
+
+TEST(CreatureVitality, saved_constitution_penalty_leaves_a_downed_party_member_downed_without_dying_again) {
+    LoadedVitalityFixture fixture;
+    TestGameModule::setActiveModule(*fixture.game, true);
+
+    auto player = fixture.loadPlayer(LoadedVitalityFixture::record(
+        -11, 90, true, kSavedDead1, {savedConstitutionEffect(SavedEffectTypes::abilityDecrease)}));
+
+    EXPECT_EQ(90, player->maxHitPoints());
+    EXPECT_EQ(-11, player->currentHitPoints());
+    EXPECT_FALSE(player->isDead());
+    EXPECT_TRUE(player->isTemporarilyDead());
+    EXPECT_TRUE(player->liesDead());
+    EXPECT_EQ(0u, fixture.game->module()->pendingSavedEventCount());
+}
+
+TEST(CreatureVitality, saved_creature_kept_at_one_hit_point_wearing_constitution_loads_the_same_each_time) {
+    // 5 of 130: of the 110 without the item, where it shows the 1 it is kept at.
+    int hitPoints = 5;
+    int maximum = 130;
+    for (int load = 0; load < 3; ++load) {
+        LoadedVitalityFixture fixture;
+        auto saved = LoadedVitalityFixture::record(hitPoints, maximum, false, kSavedPause);
+        saved->fields().push_back(Gff::Field::newByte("Min1HP", 1));
+        saved->fields().push_back(Gff::Field::newList("Equip_ItemList", {wornConstitutionItem()}));
+
+        auto creature = fixture.loadCreature(*saved);
+
+        hitPoints = creature->currentHitPoints();
+        maximum = creature->maxHitPoints();
+        EXPECT_EQ(5, hitPoints);
+        EXPECT_EQ(130, maximum);
+        EXPECT_EQ(-25, creature->serializedCurrentHitPoints());
+    }
+}
+
 TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inventory_local) {
     TestEngine engine;
     engine.init();
@@ -6808,8 +8701,6 @@ TEST(SavedRuntimeState, keeps_module_owned_items_authoritative_and_detached_inve
         .WillRepeatedly(Return(makeBaseItemsTable()));
     EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits), getTextureByAppearance(_))
-        .Times(AnyNumber());
 
     auto savedLongsword = Gff::Builder()
                               .type(1u << InventorySlots::body)
@@ -7090,6 +8981,35 @@ TEST(RemoveHeartbeat, is_not_registered_for_kotor_one) {
     EXPECT_EQ("RemoveHeartbeat", k2.get(kRemoveHeartbeatRoutine).name());
 }
 
+// A placeable keeps its last user, and GetLastUsedBy reports it in a script
+// the placeable runs after its OnUsed. A conversation the use starts tests the
+// user in its conditions: K1's Kashyyyk swoop (k_pkas_check2,
+// GetItemPossessedBy(GetLastUsedBy(), "kas25_datapad")).
+TEST(PlaceableLastUsedBy, get_last_used_by_reports_the_last_user_after_the_use_script) {
+    HeartbeatFixture fixture;
+    serveScript(fixture.engine, "k_plc_used", makeInertScript("k_plc_used"));
+    auto swoop = fixture.addPlaceable("swoop", "", "k_plc_used");
+    auto user = fixture.game.newCreature();
+    fixture.area->add(user);
+    Routines routines(GameID::TSL, &fixture.game, &fixture.engine.services());
+    routines.init();
+    script::Routine &routine = routines.get(routines.getIndexByName("GetLastUsedBy"));
+    auto lastUsedBy = [&]() {
+        script::ExecutionContext ctx;
+        ctx.routines = &routines;
+        ctx.args.emplace_back(script::ArgKind::Caller, script::Variable::ofObject(swoop->id()));
+        return routine.invoke({}, ctx).objectId;
+    };
+    EXPECT_EQ(script::kObjectInvalid, swoop->lastUsedBy());
+    EXPECT_EQ(script::kObjectInvalid, lastUsedBy());
+
+    swoop->runOnUsed(user);
+
+    EXPECT_EQ(1, dispatchesOf("k_plc_used"));
+    EXPECT_EQ(user->id(), swoop->lastUsedBy());
+    EXPECT_EQ(user->id(), lastUsedBy());
+}
+
 
 namespace {
 
@@ -7274,6 +9194,38 @@ struct StopMovementFixture {
 };
 
 } // namespace
+
+// A pause is taken, and let go, as its frame ends; a menu holds the world from
+// the input before its frame, and lets it go there too. Either way the world
+// lives through the time it was not held, and no other.
+TEST(WorldClock, the_world_lives_through_the_time_no_pause_or_menu_held_it) {
+    StopMovementFixture fixture;
+    fixture.bringUpModule();
+    auto &game = fixture.game;
+    game.openInGame();
+    const auto start = game.worldTimeMilliseconds();
+    const auto lived = [&]() { return game.worldTimeMilliseconds() - start; };
+
+    game.setPaused(true);
+    game.update(.125f);
+    EXPECT_EQ(125u, lived());
+    game.update(.5f);
+    game.setPaused(false);
+    game.update(.5f);
+    EXPECT_EQ(125u, lived());
+    game.update(.125f);
+    EXPECT_EQ(250u, lived());
+
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::Container));
+    game.update(.125f);
+    game.update(.5f);
+    EXPECT_EQ(250u, lived());
+    TestGameModule::setCurrentScreen(game, static_cast<int>(Game::Screen::InGame));
+    game.update(.5f);
+    EXPECT_EQ(375u, lived());
+    game.update(.125f);
+    EXPECT_EQ(500u, lived());
+}
 
 TEST(GlobalFadeArrival, module_update_settles_readiness_once_after_initial_occupancy) {
     StopMovementFixture fixture;
@@ -7598,4 +9550,801 @@ TEST(StopMovement, should_halt_the_player_with_a_module) {
     TestGameModule::stopMovement(fixture.game);
 
     EXPECT_FALSE(player.isMovementRequested());
+}
+
+// An item whose variation has no model or icon of its own shows the base
+// item's default ones; one whose variation has them shows its own.
+TEST(Item, should_fall_back_to_the_base_items_default_model_and_icon) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    EXPECT_CALL(engine.resourceModule().twoDas(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("baseitems"))
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
+            TwoDA::Builder()
+                .columns({"itemclass", "defaultmodel", "defaulticon"})
+                .row({"w_blaster", "W_Blaster_Def", "iw_blaster_def"})
+                .build())));
+    // Only the second variation has a model and an icon of its own.
+    EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().models(), get("w_blaster_002"))
+        .WillRepeatedly(Return(makeModel("w_blaster_002", {})));
+    auto ownIcon = std::make_shared<graphics::Texture>("iw_blaster_002", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
+    auto defaultIcon = std::make_shared<graphics::Texture>("iw_blaster_def", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
+    EXPECT_CALL(engine.resourceModule().textures(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.resourceModule().textures(), get("iw_blaster_002", graphics::TextureUsage::GUI))
+        .WillRepeatedly(Return(ownIcon));
+    EXPECT_CALL(engine.resourceModule().textures(), get("iw_blaster_def", graphics::TextureUsage::GUI))
+        .WillRepeatedly(Return(defaultIcon));
+    auto makeBlaster = [&game](int variation) {
+        auto gff = Gff::Builder()
+                       .field(Gff::Field::newInt("BaseItem", 0))
+                       .field(Gff::Field::newByte("ModelVariation", variation))
+                       .build();
+        auto item = game.newItem();
+        item->deserialize(*gff, SerializedIdentityContext::templateResource());
+        return item;
+    };
+
+    auto withoutItsOwn = makeBlaster(1);
+    auto withItsOwn = makeBlaster(2);
+
+    EXPECT_EQ("w_blaster_def", withoutItsOwn->modelResRef());
+    EXPECT_EQ(defaultIcon, withoutItsOwn->icon());
+    EXPECT_EQ("w_blaster_002", withItsOwn->modelResRef());
+    EXPECT_EQ(ownIcon, withItsOwn->icon());
+}
+
+static constexpr int kTestVisual = 7; // arbitrary, not a row that code treats apart
+// Visual programs that hang a model on a body.
+static constexpr int kResistProgram = 1202;
+static constexpr int kMedalProgram = 1700;
+
+// What the game shows on a body for a while, in a scene of its own: the models
+// of visual effects, sparks, and the visuals of casts and special attacks.
+class ShownOnBody : public testing::Test {
+public:
+    explicit ShownOnBody(GameID gameId = GameID::KotOR) {
+        engine.init();
+        game = std::make_unique<Game>(gameId, "", engine.options(), engine.services(), console);
+        scene = std::make_unique<DialogAnimScene>(engine);
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(ReturnRef(scene->graph));
+        EXPECT_CALL(engine.gameModule().visualEffects(), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](uint32_t id) -> std::optional<std::reference_wrapper<const VisualEffectDesc>> {
+                const auto row = rows.find(id);
+                return row != rows.end() ? std::make_optional(std::cref(row->second)) : std::nullopt;
+            }));
+        area = game->newArea();
+        TestGameModule::setActiveModuleArea(*game, area);
+        creature = scene->newCreature(*game, engine, 1, "target", makeBody("body_a", hooks));
+        scene->graph.addRoot(modelNodeOf(creature));
+        creature->setPosition(glm::vec3(0.0f));
+    }
+
+    // A body with these hooks, each at its own place.
+    static std::shared_ptr<graphics::Model> makeBody(std::string name, const std::vector<std::string> &hooks) {
+        std::vector<std::pair<std::string, glm::vec3>> places;
+        for (const auto &hook : hooks) {
+            places.emplace_back(hook, hookPlace(hook));
+        }
+        return scene::makeHookedModel(std::move(name), places);
+    }
+
+    // The heights are arbitrary, and differ so that no hook passes for another.
+    static glm::vec3 hookPlace(const std::string &hook) {
+        static const std::map<std::string, float> heights {{"impact", 1.0f}, {"talkdummy", 1.75f}, {"headconjure", 2.0f}, {"handconjure", 1.25f}, {"rhand", 0.75f}, {"bullethook", 0.25f}, {"medalhook", 1.5f}, {"maskhook", 1.875f}, {"head_g", 1.625f}, {"freelookhook", 1.6875f}, {"camerahook", 1.5625f}};
+        return glm::vec3(0.0f, 0.5f, heights.at(hook));
+    }
+
+    // The nodes of the scene that show the model of that name.
+    std::vector<const scene::ModelSceneNode *> shown(const std::string &name) const {
+        std::vector<const scene::ModelSceneNode *> found;
+        for (const auto *root : scene::standingModels(scene->graph)) {
+            root->forEachModel([&found, &name](const scene::ModelSceneNode &model) {
+                if (model.model().name() == name) {
+                    found.push_back(&model);
+                }
+            });
+        }
+        return found;
+    }
+
+    // Where the one model of that name stands, or none when it isn't in the scene.
+    std::optional<glm::vec3> placeOf(const std::string &name) const {
+        const auto found = shown(name);
+        EXPECT_LE(found.size(), 1u) << name;
+        return found.empty() ? std::nullopt : std::make_optional(found.front()->origin());
+    }
+
+    // The way it faces, along its Y axis.
+    glm::vec3 facingOf(const std::string &name) const {
+        const auto found = shown(name);
+        return found.empty() ? glm::vec3(0.0f) : glm::vec3(found.front()->absoluteTransform()[1]);
+    }
+
+    // A clip that moves nothing, so that where a model stands is its hook's doing.
+    static std::shared_ptr<graphics::Animation> makeStillClip(std::string name, float length) {
+        return graphics::newClip(std::move(name), length, 0.0f, "", nullptr, std::vector<graphics::Animation::Event>());
+    }
+
+    // Builds the creature's body anew, as when it takes up a weapon, from the
+    // model last swapped in.
+    void rebuildBody() {
+        creature->changeAppearance(1);
+    }
+
+    void swapBody(const std::vector<std::string> &newHooks) {
+        serveBodySwap(engine, makeBody("body_b", newHooks));
+        rebuildBody();
+    }
+
+    void serveTable(const std::string &name, TwoDA::Builder &table) {
+        EXPECT_CALL(engine.resourceModule().twoDas(), get(name))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(table.build())));
+    }
+
+    // Serves a model under its own name.
+    void serveModel(const std::shared_ptr<graphics::Model> &model) {
+        EXPECT_CALL(engine.resourceModule().models(), get(model->name())).WillRepeatedly(Return(model));
+    }
+
+    // Puts a weapon with a bullet hook, which fires bolts with a muzzle flash,
+    // in the creature's right hand.
+    std::shared_ptr<Item> armRightHand() {
+        TwoDA::Builder baseItems;
+        baseItems.columns({"equipableslots", "itemclass", "ammunitiontype"});
+        baseItems.row({"48", "w_blaster", "1"}); // either hand
+        serveTable("baseitems", baseItems);
+        TwoDA::Builder ammunition;
+        ammunition.columns({"model", "muzzleflash"});
+        ammunition.row({"", ""});
+        ammunition.row({"fx_bolt", "fx_flash"});
+        serveTable("ammunitiontypes", ammunition);
+        serveModel(makeModel("fx_bolt", {}));
+        serveModel(makeModel("fx_flash", {makeStillClip("impact", 1.0f)}));
+        serveModel(makeBody("w_blaster_001", {"bullethook"}));
+        auto weapon = makeItem(*game, "g_w_blaster", 0, 1);
+        EXPECT_TRUE(creature->equip(InventorySlots::rightWeapon, weapon));
+        return weapon;
+    }
+
+    // Makes the test visual a beam, of one mesh.
+    void serveBeam() {
+        static constexpr int kLightningProgram = 608;
+        rows[kTestVisual].progFXDuration = kLightningProgram;
+        auto beam = makeTexturedModel("v_lightns_dur", "hook", {""});
+        beam->getNodeByName("mesh0")->mesh()->beaming = true;
+        serveModel(beam);
+    }
+
+    bool isBeamDrawn() const {
+        return shown("v_lightns_dur").front()->meshes().front()->shouldRender();
+    }
+
+    void applyVisual(int id, DurationType type, const std::shared_ptr<Object> &source = nullptr) {
+        auto visual = std::make_shared<VisualEffect>(id, false, engine.services());
+        if (source) {
+            visual->setSaveFacingCreator(source);
+        }
+        creature->applyEffect(visual, type);
+    }
+
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<DialogAnimScene> scene; // outlives the game, whose objects stand in it
+    std::unique_ptr<Game> game;
+    std::map<uint32_t, VisualEffectDesc> rows;
+    const std::vector<std::string> hooks {"impact", "talkdummy", "headconjure", "handconjure", "rhand", "medalhook", "maskhook"};
+    std::shared_ptr<Area> area;
+    std::shared_ptr<TestCreature> creature;
+};
+
+TEST_F(ShownOnBody, a_placeables_light_takes_its_colour_from_the_table_and_shows_while_it_is_on) {
+    TwoDA::Builder placeables;
+    placeables.columns({"modelname", "lightcolor"});
+    placeables.row({"plc_lamp", "1"});
+    serveTable("placeables", placeables);
+    TwoDA::Builder sounds;
+    sounds.columns({"armortype"});
+    sounds.row({""});
+    serveTable("placeableobjsnds", sounds);
+    TwoDA::Builder colours;
+    colours.columns({"red", "green", "blue"});
+    colours.row({"1.0", "1.0", "1.0"});
+    colours.row({"0.25", "0.5", "0.75"});
+    serveTable("lightcolor", colours);
+    serveModel(makeBody("plc_lamp", {}));
+    auto lightModel = scene::makeHookedModel("fx_placeable01", {{"bulb", glm::vec3(0.0f)}});
+    lightModel->getNodeByName("bulb")->setLight(std::make_shared<graphics::ModelNode::Light>());
+    serveModel(lightModel);
+
+    auto lamp = game->newPlaceable();
+    lamp->deserialize(*Gff::Builder().field(Gff::Field::newDword("Appearance", 0)).build(), SerializedIdentityContext::templateResource());
+
+    auto *light = static_cast<scene::ModelSceneNode &>(*lamp->sceneNode()).getAttachment("root");
+    ASSERT_NE(nullptr, light);
+    const auto &bulb = static_cast<const scene::LightSceneNode &>(*light->findPart("bulb"));
+    EXPECT_EQ(glm::vec3(0.25f, 0.5f, 0.75f), bulb.color());
+    EXPECT_TRUE(bulb.isEnabled());
+    lamp->setLightState(0);
+    EXPECT_FALSE(bulb.isEnabled());
+    lamp->setLightState(1);
+    EXPECT_TRUE(bulb.isEnabled());
+    lamp->enterDestroyedState();
+    EXPECT_FALSE(bulb.isEnabled());
+}
+
+TEST_F(ShownOnBody, the_models_of_a_visual_go_and_turn_with_the_hooks_they_hang_from) {
+    rows[kTestVisual].rootMediumModel = {.named = true, .model = makeModel("fx_root", {})};
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    EXPECT_EQ(glm::vec3(0.0f), placeOf("fx_root"));
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    EXPECT_EQ(hookPlace("talkdummy"), placeOf("fx_head"));
+
+    // Turned to face along -X, a hook ahead of the body is on that side of it.
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    const auto moved = placeOf("fx_impact");
+    ASSERT_TRUE(moved);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *moved), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(-1.0f, 0.0f, 0.0f), facingOf("fx_impact")), 1e-4f);
+}
+
+TEST_F(ShownOnBody, a_visual_without_orientation_follows_the_place_of_its_hook_alone) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    creature->update(0.0f);
+
+    const auto moved = placeOf("fx_impact");
+    ASSERT_TRUE(moved);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *moved), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(0.0f, 1.0f, 0.0f), facingOf("fx_impact")), 1e-4f);
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_a_visual_back_on_the_hooks_it_has) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto before = shown("fx_impact");
+    ASSERT_EQ(1u, before.size());
+
+    swapBody({"impact"});
+
+    EXPECT_EQ(before, shown("fx_impact")) << "the same one, carrying on where it was";
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    EXPECT_FALSE(placeOf("fx_head")) << "the new body has no such hook";
+
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("talkdummy"), placeOf("fx_head")) << "a later body has it again";
+}
+
+TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_on_a_rebuilt_body_too) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Permanent);
+
+    swapBody({"talkdummy"});
+    EXPECT_FALSE(placeOf("fx_impact"));
+    creature->update(0.0f);
+    EXPECT_FALSE(placeOf("fx_impact"));
+
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    creature->update(0.0f);
+    EXPECT_EQ(away + hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_visual_shown_once_without_orientation_follows_a_body_built_anew) {
+    swapBody(hooks);
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Instant);
+    ASSERT_TRUE(placeOf("fx_impact"));
+
+    rebuildBody();
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->update(0.1f);
+
+    EXPECT_EQ(creature->position() + hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_where_the_pose_of_a_rebuilt_body_has_its_hook) {
+    const glm::vec3 raised(0.0f, 0.0f, 0.25f); // arbitrary, but not at rest
+    auto clipRoot = graphics::makeNode(0, "root", false, nullptr);
+    clipRoot->vectorTracks()[graphics::ControllerTypes::position].add(0.0f, raised);
+    const std::vector<std::shared_ptr<graphics::Animation>> clips {graphics::newClip("cpause1", 1.0f, 0.0f, "root", clipRoot, std::vector<graphics::Animation::Event>())};
+    const auto body = makeBody("body_b", hooks);
+    serveBodySwap(engine, std::make_shared<graphics::Model>(body->name(), body->classification(), body->rootNode(), clips, "", 1.0f));
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kTestVisual].orientationOff = true;
+    applyVisual(kTestVisual, DurationType::Instant);
+
+    rebuildBody();
+
+    EXPECT_EQ(raised + hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_the_visuals_of_a_cast_where_they_were) {
+    swapBody(hooks);
+    Spell spell;
+    spell.conjureVisuals = {"", "fx_hand", ""};
+    spell.castVisuals = {"fx_cast", "", ""};
+    serveModel(makeModel("fx_hand", {makeStillClip("fade", 1.0f)}));
+    serveModel(makeModel("fx_cast", {}));
+    auto &visuals = creature->spellCastVisuals();
+    visuals.showConjure(*creature, spell);
+    visuals.showCast(*creature, spell);
+    const auto cast = shown("fx_cast");
+    modelNodeOf(creature)->update(0.6f);
+    visuals.update(0.6f);
+
+    rebuildBody();
+
+    EXPECT_EQ(cast, shown("fx_cast"));
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_cast"));
+    EXPECT_EQ(hookPlace("handconjure"), placeOf("fx_hand"));
+    modelNodeOf(creature)->update(0.6f);
+    visuals.update(0.6f);
+    EXPECT_FALSE(placeOf("fx_hand")) << "its fade was past half way before";
+
+    swapBody({"talkdummy"});
+    EXPECT_FALSE(placeOf("fx_cast"));
+    swapBody(hooks);
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_cast"));
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_what_is_shown_once) {
+    static constexpr int kGlue = 8;   // arbitrary, as the test visual is
+    static constexpr int kResist = 9; // the same
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("impact", 5.0f)});
+    rows[kGlue].impactModel = makeModel("fx_glue", {makeStillClip("impact", 5.0f)});
+    rows[kGlue].orientationOff = true;
+    rows[kResist].progFXImpact = kResistProgram;
+    serveModel(makeModel("v_fresist_imp", {}));
+    for (int visual : {kTestVisual, kGlue, kResist}) {
+        applyVisual(visual, DurationType::Instant);
+    }
+    const std::vector<std::string> names {"fx_impact", "fx_glue", "v_fresist_imp"};
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+
+    // Another body, as a disguise gives.
+    swapBody(hooks);
+    creature->setPosition(away);
+    creature->update(0.1f);
+    for (const auto &name : names) {
+        EXPECT_EQ(away + hookPlace("impact"), placeOf(name)) << name;
+    }
+
+    swapBody({"talkdummy"});
+    for (const auto &name : names) {
+        EXPECT_FALSE(placeOf(name)) << name << " has no hook";
+    }
+    swapBody(hooks);
+    for (const auto &name : names) {
+        EXPECT_EQ(away + hookPlace("impact"), placeOf(name)) << name;
+    }
+}
+
+TEST_F(ShownOnBody, a_rebuilt_body_takes_back_a_visual_that_is_playing_its_end) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {makeStillClip("cessation", 5.0f)});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    creature->clearAllEffects();
+    const auto before = shown("fx_impact");
+    ASSERT_EQ(1u, before.size());
+
+    swapBody(hooks);
+
+    EXPECT_EQ(before, shown("fx_impact"));
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_impact"));
+}
+
+TEST_F(ShownOnBody, a_visual_leaves_the_scene_when_its_effect_goes) {
+    rows[kTestVisual].impactModel = makeModel("fx_impact", {});
+    rows[kTestVisual].headModel = makeModel("fx_head", {});
+    applyVisual(kTestVisual, DurationType::Permanent);
+    ASSERT_TRUE(placeOf("fx_impact"));
+
+    creature->clearAllEffects();
+    // Without a cessation clip its models go at once or after a hold of a few
+    // seconds.
+    for (int i = 0; i < 10; ++i) {
+        creature->update(1.0f);
+    }
+
+    EXPECT_FALSE(placeOf("fx_impact"));
+    EXPECT_FALSE(placeOf("fx_head"));
+}
+
+TEST_F(ShownOnBody, a_spark_keeps_its_turn_and_follows_its_hook_while_it_plays) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {makeStillClip("impact", 1.0f)});
+    area->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+    const auto facing = facingOf("fx_spark");
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_spark"));
+
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    creature->setFacing(glm::half_pi<float>());
+    TestGameModule::updateReleasedPresentation(*area, 0.5f);
+    const auto followed = placeOf("fx_spark");
+    ASSERT_TRUE(followed);
+    EXPECT_LT(glm::distance(glm::vec3(9.5f, 20.0f, 1.0f), *followed), 1e-4f);
+    EXPECT_LT(glm::distance(facing, facingOf("fx_spark")), 1e-4f);
+
+    // Its clip over, what is left in the air stays there, for a while.
+    TestGameModule::updateReleasedPresentation(*area, 0.75f);
+    creature->setPosition(glm::vec3(0.0f));
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(followed, placeOf("fx_spark"));
+    TestGameModule::updateReleasedPresentation(*area, kImpactModelHold);
+    EXPECT_FALSE(placeOf("fx_spark"));
+}
+
+TEST_F(ShownOnBody, a_spark_stays_where_it_is_when_a_rebuilt_body_lacks_its_hook) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {makeStillClip("impact", 1.0f)});
+    area->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+
+    swapBody({"talkdummy"});
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(hookPlace("impact"), placeOf("fx_spark"));
+
+    swapBody(hooks);
+    TestGameModule::updateReleasedPresentation(*area, 0.25f);
+    EXPECT_EQ(glm::vec3(10.0f, 20.0f, 0.0f) + hookPlace("impact"), placeOf("fx_spark")) << "a later body has it again";
+}
+
+TEST_F(ShownOnBody, what_an_area_shows_leaves_the_scene_with_it) {
+    rows[kTestVisual].impactModel = makeModel("fx_spark", {});
+    rows[kTestVisual].locationModel = makeModel("fx_point", {});
+    auto leaving = std::make_shared<Area>(game->newArea()->id(), "", *game, engine.services());
+    leaving->presentHitSpark(*creature, kTestVisual, glm::vec3(1.0f, 0.0f, 0.0f), "impact");
+    leaving->presentVisualAt(kTestVisual, glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(glm::vec3(1.0f, 2.0f, 3.0f), placeOf("fx_point"));
+    ASSERT_TRUE(placeOf("fx_spark"));
+
+    leaving.reset();
+
+    EXPECT_FALSE(placeOf("fx_point"));
+    EXPECT_FALSE(placeOf("fx_spark"));
+}
+
+TEST_F(ShownOnBody, the_visuals_of_a_cast_hang_from_head_hand_and_root_in_turn) {
+    Spell spell;
+    spell.conjureVisuals = {"fx_head", "fx_hand", ""};
+    spell.castVisuals = {"", "", "fx_cast"};
+    serveModel(makeModel("fx_head", {}));
+    serveModel(makeModel("fx_hand", {makeStillClip("fade", 1.0f)}));
+    serveModel(makeModel("fx_cast", {}));
+    auto &visuals = creature->spellCastVisuals();
+
+    visuals.showConjure(*creature, spell);
+    EXPECT_EQ(hookPlace("headconjure"), placeOf("fx_head"));
+    EXPECT_EQ(hookPlace("handconjure"), placeOf("fx_hand"));
+
+    // The one with a fade goes once it has played, the other after a while.
+    visuals.showCast(*creature, spell);
+    EXPECT_EQ(glm::vec3(0.0f), placeOf("fx_cast"));
+    modelNodeOf(creature)->update(1.5f);
+    visuals.update(0.1f);
+    EXPECT_FALSE(placeOf("fx_hand"));
+    EXPECT_TRUE(placeOf("fx_head"));
+
+    visuals.clear();
+    EXPECT_FALSE(placeOf("fx_head"));
+    EXPECT_FALSE(placeOf("fx_cast"));
+}
+
+TEST_F(ShownOnBody, the_visual_of_a_special_attack_hangs_from_the_weapon_and_goes_with_it) {
+    static constexpr int kImprovedPowerBlastVisual = 4013;
+    rows[kImprovedPowerBlastVisual].impactModel = makeModel("fx_attack", {makeStillClip("impact", 1.0f)});
+    swapBody(hooks);
+    const auto weapon = armRightHand();
+    auto &visuals = creature->specialAttackVisuals();
+    const glm::vec3 grip = hookPlace("rhand");
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, false);
+    EXPECT_EQ(grip, placeOf("fx_attack")) << "the weapon's root";
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    EXPECT_EQ(grip + hookPlace("bullethook"), placeOf("fx_attack")) << "one a weapon, now at its muzzle";
+
+    const auto before = shown("fx_attack");
+    rebuildBody();
+    EXPECT_EQ(before, shown("fx_attack")) << "carried over a rebuilt body";
+    EXPECT_EQ(grip + hookPlace("bullethook"), placeOf("fx_attack"));
+
+    modelNodeOf(creature)->update(1.5f);
+    visuals.update();
+    EXPECT_FALSE(placeOf("fx_attack")) << "its clip has played";
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    ASSERT_TRUE(placeOf("fx_attack"));
+    serveModel(makeBody("w_blaster_001", {}));
+    rebuildBody();
+    EXPECT_FALSE(placeOf("fx_attack")) << "the weapon has no muzzle now";
+    serveModel(makeBody("w_blaster_001", {"bullethook"}));
+    rebuildBody();
+    EXPECT_FALSE(placeOf("fx_attack")) << "one that went does not come back";
+
+    visuals.show(*creature, FeatType::ImprovedPowerBlast, true);
+    ASSERT_TRUE(placeOf("fx_attack"));
+    creature->takeEquippedItem(weapon);
+    EXPECT_FALSE(placeOf("fx_attack")) << "the weapon has left the hand";
+}
+
+TEST_F(ShownOnBody, a_bolt_leaves_the_muzzle_and_its_flash_keeps_to_it_while_it_plays) {
+    swapBody(hooks);
+    const auto weapon = armRightHand();
+    const auto target = scene->newCreature(*game, engine, 2, "other", makeBody("body_c", hooks));
+    const glm::vec3 muzzle = hookPlace("rhand") + hookPlace("bullethook");
+    SafeProjectileShot shot;
+    shot.endpoint = muzzle + glm::vec3(0.0f, 16.0f, 0.0f);
+    shot.delayMilliseconds = 2000;
+    TwoDAs twoDas(engine.services().resource.resources); // never read: only discharges look anything up
+    Projectiles projectiles(twoDas);
+
+    projectiles.launchSafeProjectile(*creature, *target, *weapon, shot, *game, engine.services());
+    EXPECT_EQ(muzzle, placeOf("fx_bolt"));
+    EXPECT_EQ(muzzle, placeOf("fx_flash"));
+
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    projectiles.update(0.5f, *game, engine.services());
+    EXPECT_EQ(muzzle + glm::vec3(0.0f, 4.0f, 0.0f), placeOf("fx_bolt")) << "a quarter of the way";
+    EXPECT_EQ(away + muzzle, placeOf("fx_flash"));
+
+    // Its clip over, what is left in the air stays there, for a while.
+    projectiles.update(0.75f, *game, engine.services());
+    creature->setPosition(glm::vec3(0.0f));
+    projectiles.update(0.25f, *game, engine.services());
+    EXPECT_EQ(away + muzzle, placeOf("fx_flash"));
+    projectiles.update(kImpactModelHold, *game, engine.services());
+    EXPECT_FALSE(placeOf("fx_flash"));
+    EXPECT_FALSE(placeOf("fx_bolt"));
+
+    projectiles.launchSafeProjectile(*creature, *target, *weapon, shot, *game, engine.services());
+    ASSERT_TRUE(placeOf("fx_bolt"));
+    projectiles.clear();
+    EXPECT_FALSE(placeOf("fx_flash"));
+    EXPECT_FALSE(placeOf("fx_bolt"));
+}
+
+TEST_F(ShownOnBody, a_beam_runs_from_its_sources_hand_while_both_have_a_body) {
+    serveBeam();
+    rows[kTestVisual].progFXCessation = kMedalProgram;
+    serveModel(makeModel("v_medal_dur", {}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(glm::vec3(0.0f, -10.0f, 0.0f));
+
+    creature->applyEffect(std::make_shared<BeamEffect>(kTestVisual, source, BodyNode::Hand, false), DurationType::Permanent);
+    EXPECT_EQ(source->position() + hookPlace("handconjure"), placeOf("v_lightns_dur"));
+    EXPECT_TRUE(isBeamDrawn());
+
+    source->setPosition(glm::vec3(5.0f, -10.0f, 0.0f));
+    creature->update(0.0f);
+    EXPECT_EQ(source->position() + hookPlace("handconjure"), placeOf("v_lightns_dur"));
+
+    // With no body at an end, it has nowhere to run from or to.
+    for (const auto &end : {creature, source}) {
+        const auto body = modelNodeOf(end);
+        end->setSceneNode(nullptr);
+        creature->update(0.0f);
+        EXPECT_FALSE(isBeamDrawn());
+        swapBody(hooks);
+        EXPECT_FALSE(isBeamDrawn()) << "a rebuild does not give it the end it lacks";
+        end->setSceneNode(body);
+        creature->update(0.0f);
+        EXPECT_TRUE(isBeamDrawn());
+    }
+    // A body built anew takes it at once, as the game may be paused.
+    swapBody(hooks);
+    EXPECT_TRUE(isBeamDrawn());
+    swapBody({"medalhook"});
+    EXPECT_TRUE(isBeamDrawn()) << "a body without the hook still has a root to run to";
+
+    creature->clearAllEffects();
+    EXPECT_TRUE(placeOf("v_medal_dur")) << "the effect shows its end";
+    EXPECT_FALSE(placeOf("v_lightns_dur"));
+}
+
+TEST_F(ShownOnBody, a_missed_beam_runs_to_a_stand_in_and_both_go) {
+    serveBeam();
+    serveModel(makeBody("c_dummy", {"impact"}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(glm::vec3(0.0f, -20.0f, 0.0f));
+
+    creature->applyEffect(std::make_shared<BeamEffect>(kTestVisual, source, BodyNode::Hand, true), DurationType::Temporary, 2.0f);
+    const auto end = placeOf("c_dummy");
+    ASSERT_TRUE(end);
+    EXPECT_NE(creature->position(), *end);
+    EXPECT_LE(glm::distance(creature->position(), *end), 2.0f);
+    EXPECT_TRUE(isBeamDrawn());
+
+    // A body with no node for a beam to run to.
+    serveBodySwap(engine, makeTexturedModel("body_b", "hook", {}));
+    rebuildBody();
+    EXPECT_TRUE(isBeamDrawn()) << "it still runs to the stand-in";
+    creature->setSceneNode(nullptr);
+    creature->update(1.0f);
+    EXPECT_TRUE(isBeamDrawn()) << "the body it missed does not matter";
+
+    creature->update(1.5f);
+    EXPECT_FALSE(placeOf("c_dummy"));
+    EXPECT_FALSE(placeOf("v_lightns_dur"));
+}
+
+TEST_F(ShownOnBody, what_a_program_attaches_hangs_from_its_hook_over_a_rebuilt_body) {
+    rows[kTestVisual].progFXDuration = kMedalProgram;
+    serveModel(makeModel("v_medal_dur", {}));
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto before = shown("v_medal_dur");
+    EXPECT_EQ(hookPlace("medalhook"), placeOf("v_medal_dur"));
+
+    swapBody({"impact"});
+    EXPECT_FALSE(placeOf("v_medal_dur"));
+    swapBody(hooks);
+    EXPECT_EQ(before, shown("v_medal_dur"));
+    EXPECT_EQ(hookPlace("medalhook"), placeOf("v_medal_dur"));
+
+    creature->clearAllEffects();
+    EXPECT_FALSE(placeOf("v_medal_dur"));
+}
+
+TEST_F(ShownOnBody, the_visual_of_a_resisted_power_faces_its_source_and_turns_with_the_body) {
+    rows[kTestVisual].progFXImpact = kResistProgram;
+    serveModel(makeModel("v_fresist_imp", {}));
+    const auto source = scene->newCreature(*game, engine, 2, "source", makeBody("body_c", hooks));
+    source->setPosition(hookPlace("impact") + glm::vec3(10.0f, 0.0f, 0.0f));
+    applyVisual(kTestVisual, DurationType::Instant, source);
+
+    const auto facing = facingOf("v_fresist_imp");
+    EXPECT_EQ(hookPlace("impact"), placeOf("v_fresist_imp"));
+    creature->setFacing(glm::half_pi<float>());
+    EXPECT_LT(glm::distance(glm::vec3(-facing.y, facing.x, 0.0f), facingOf("v_fresist_imp")), 1e-4f) << "a quarter turn on";
+    EXPECT_NEAR(1.0f, std::abs(facing.y), 1e-4f) << "its X axis runs along the line to the source";
+
+    creature->update(1.5f); // the program lasts a second
+    EXPECT_FALSE(placeOf("v_fresist_imp"));
+}
+
+struct ShownOnBodyInTSL : ShownOnBody {
+    ShownOnBodyInTSL() :
+        ShownOnBody(GameID::TSL) {}
+};
+
+TEST_F(ShownOnBodyInTSL, breath_let_go_stays_where_its_hook_was_until_the_area_drops_it) {
+    static constexpr int kBreathProgram = 1703;
+    rows[kTestVisual].progFXDuration = kBreathProgram;
+    const auto breath = makeModel("v_MthMst", {});
+    serveModel(breath);
+    applyVisual(kTestVisual, DurationType::Permanent);
+    creature->setPosition(glm::vec3(10.0f, 20.0f, 0.0f));
+    const auto place = placeOf("v_MthMst");
+    EXPECT_EQ(creature->position() + hookPlace("maskhook"), place);
+
+    creature->clearAllEffects();
+    creature->setPosition(glm::vec3(0.0f));
+    EXPECT_EQ(place, placeOf("v_MthMst"));
+
+    TestGameModule::updateReleasedPresentation(*area, 0.1f);
+    EXPECT_FALSE(placeOf("v_MthMst")) << "it has no emitter that still has particles";
+
+    applyVisual(kTestVisual, DurationType::Permanent);
+    swapBody({"impact"});
+    creature->clearAllEffects();
+    EXPECT_FALSE(placeOf("v_MthMst")) << "one that its body has no hook for is nowhere to stay";
+}
+
+// The body dies with a creature that is destroyed without a fade.
+TEST_F(ShownOnBodyInTSL, breath_stays_where_it_was_when_its_creature_is_destroyed_at_once) {
+    static constexpr int kBreathProgram = 1703;
+    rows[kTestVisual].progFXDuration = kBreathProgram;
+    auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    scene::addEmitterNode(*root, 1, "OmenEmitter01", graphics::ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    serveModel(std::make_shared<graphics::Model>("v_MthMst", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f));
+    applyVisual(kTestVisual, DurationType::Permanent);
+    const auto place = placeOf("v_MthMst");
+    ASSERT_TRUE(place);
+    modelNodeOf(creature)->update(0.1f); // a puff in the air, for which the area keeps the breath
+    area->add(creature);
+
+    creature->setDeleteNoFade(true);
+    area->destroyObject(*creature);
+    creature.reset();
+    area->update(0.0f);
+
+    EXPECT_FALSE(placeOf("body_a"));
+    EXPECT_EQ(place, placeOf("v_MthMst"));
+}
+
+TEST_F(ShownOnBody, a_cast_goes_on_when_a_rebuilt_body_lacks_its_hooks) {
+    Spell spell;
+    spell.conjureVisuals = {"fx_head", "", ""};
+    serveModel(makeModel("fx_head", {}));
+    creature->spellCastVisuals().showConjure(*creature, spell);
+    ASSERT_TRUE(placeOf("fx_head"));
+
+    swapBody({"impact"});
+    EXPECT_FALSE(placeOf("fx_head"));
+    creature->spellCastVisuals().clear();
+}
+
+TEST_F(ShownOnBody, a_projectile_runs_between_hooks_or_heights_above_the_feet) {
+    TwoDAs twoDas(engine.services().resource.resources); // never read: only discharges look anything up
+    const auto hooked = scene->newCreature(*game, engine, 2, "hooked", makeBody("body_c", hooks));
+    const auto bare = scene->newCreature(*game, engine, 3, "bare", makeBody("body_d", {}));
+    hooked->setPosition(glm::vec3(0.0f, 10.0f, 0.0f));
+    bare->setPosition(glm::vec3(0.0f, 20.0f, 0.0f));
+    const glm::vec3 impact(0.0f, 0.0f, 1.25f); // the height it aims at without a hook
+    const auto referenceTo = [this](const Object &object) {
+        auto reference = SavedObjectReference::fromRuntimeId(object.id());
+        game->bindSavedObjectReference(reference);
+        return reference;
+    };
+    // The way between two objects, as the projectile sets out.
+    const auto way = [&](ProjectileKind kind, const Object &caster, const Object &source, const Object &target) {
+        SavedProjectile saved;
+        saved.kind = kind;
+        saved.caster = referenceTo(caster);
+        saved.released = kind != ProjectileKind::LightsaberRoute;
+        saved.legs.push_back({.source = referenceTo(source), .target = referenceTo(target), .duration = 1.0f, .targetHook = "impact", .ownsTargetHook = true});
+        Projectiles projectiles(twoDas);
+        projectiles.restorePresentations({saved}, *game, engine.services());
+        projectiles.update(0.0f, *game, engine.services());
+        const auto leg = projectiles.savePresentations().front().legs.front();
+        return std::make_pair(leg.origin, leg.destination);
+    };
+
+    // A thrown lightsaber leaves the hand and comes back to it, and strikes
+    // at the same height whatever the body.
+    const auto thrown = ProjectileKind::LightsaberRoute;
+    EXPECT_EQ(std::make_pair(hookPlace("rhand"), hooked->position() + impact), way(thrown, *creature, *creature, *hooked));
+    EXPECT_EQ(std::make_pair(hooked->position() + hookPlace("impact"), hookPlace("rhand")), way(thrown, *creature, *hooked, *creature));
+    EXPECT_EQ(std::make_pair(bare->position(), creature->position() + impact), way(thrown, *bare, *bare, *creature));
+    EXPECT_EQ(std::make_pair(creature->position() + hookPlace("impact"), bare->position() + impact), way(thrown, *bare, *creature, *bare));
+    EXPECT_EQ(bare->position() + impact, way(thrown, *creature, *bare, *creature).first);
+
+    for (auto kind : {ProjectileKind::AttackBolt, ProjectileKind::Spell}) {
+        EXPECT_EQ(hooked->position() + hookPlace("impact"), way(kind, *creature, *creature, *hooked).second);
+        EXPECT_EQ(bare->position() + impact, way(kind, *creature, *creature, *bare).second);
+    }
+
+    Spell spell;
+    spell.projectile = true;
+    spell.projModel = makeModel("fx_ball", {});
+    spell.projectileSpawn = "hand";
+    Projectiles projectiles(twoDas);
+    for (const auto &caster : {creature, bare}) {
+        projectiles.beginSpell(*caster, *hooked, hooked->position(), spell, ProjectilePathType::Homing, *game, engine.services());
+    }
+    const auto readied = projectiles.savePresentations();
+    EXPECT_EQ(hookPlace("handconjure"), readied[0].position);
+    EXPECT_EQ(bare->position() + glm::vec3(0.0f, 0.0f, 1.0f), readied[1].position);
+}
+
+TEST_F(ShownOnBody, a_creature_is_marked_and_looked_at_by_the_hooks_of_its_body) {
+    const glm::vec3 away(10.0f, 20.0f, 0.0f);
+    creature->setPosition(away);
+    EXPECT_EQ(away + hookPlace("talkdummy"), creature->getSelectablePosition());
+    EXPECT_EQ(away + glm::vec3(0.0f, 0.0f, 2.0f), creature->freeLookPoint()) << "without either hook";
+
+    swapBody({"head_g", "camerahook"});
+    EXPECT_FLOAT_EQ(hookPlace("head_g").z, creature->headHeight());
+    EXPECT_EQ(away + hookPlace("camerahook"), creature->freeLookPoint());
+
+    swapBody({"freelookhook", "camerahook"});
+    EXPECT_EQ(away + hookPlace("freelookhook"), creature->freeLookPoint());
 }

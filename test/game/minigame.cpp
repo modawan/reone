@@ -31,7 +31,6 @@ ARE makeEbonHawkTurretARE() {
     are.MiniGame.Near_Clip = 0.1f;
     are.MiniGame.Far_Clip = 2000.0f;
     are.MiniGame.Bump_Plane = 3;
-    are.MiniGame.DOF = 5;
     are.MiniGame.MovementPerSec = 100.0f;
     are.MiniGame.LateralAccel = 1200.0f;
     are.MiniGame.Music = "mus_bat_sithbs";
@@ -393,7 +392,6 @@ TEST(MinigameSpec, gff_area_level_fields_and_music_are_parsed) {
     EXPECT_EQ(spec->type, MinigameType::SwoopRace);
     EXPECT_EQ(spec->bumpPlane, 4u);
     EXPECT_FLOAT_EQ(spec->cameraViewAngle, 70.0f);
-    EXPECT_EQ(spec->depthOfField, 6u);
     EXPECT_TRUE(spec->doBumping);
     EXPECT_FLOAT_EQ(spec->farClip, 5000.0f);
     EXPECT_FLOAT_EQ(spec->lateralAccel, 60.0f);
@@ -507,11 +505,16 @@ TEST(MinigameSpec, gff_obstacle_has_all_five_script_slots) {
 }
 
 TEST(MinigameSpec, gff_missing_fields_take_defaults) {
-    // Only the type is set. The enemy and the obstacle are empty structs, and
-    // the Player, Mouse, Scripts and Sounds structs are absent.
+    // Only the type is set. The obstacle is an empty struct, and the Player,
+    // Mouse, Scripts and Sounds structs are absent. An enemy needs a track, and
+    // the empty one is left out.
+    auto racer = Gff::Builder()
+                     .field(Gff::Field::newList("Models", {makeModelGff("en_bike", 1)}))
+                     .field(Gff::Field::newResRef("Track", "en_track"))
+                     .build();
     auto miniGame = Gff::Builder()
                         .field(Gff::Field::newDword("Type", 1))
-                        .field(Gff::Field::newList("Enemies", {Gff::Builder().build()}))
+                        .field(Gff::Field::newList("Enemies", {Gff::Builder().build(), racer}))
                         .field(Gff::Field::newList("Obstacles", {Gff::Builder().build()}))
                         .build();
     auto root = Gff::Builder().field(Gff::Field::newStruct("MiniGame", miniGame)).build();
@@ -524,17 +527,17 @@ TEST(MinigameSpec, gff_missing_fields_take_defaults) {
     EXPECT_FLOAT_EQ(spec->movementPerSec, 0.0f);
     EXPECT_FALSE(spec->useInertia);
     EXPECT_FALSE(spec->mouse.flipAxisX);
-    EXPECT_TRUE(spec->trackResRefs.empty());
+    EXPECT_EQ(spec->trackResRefs, std::vector<std::string> {"en_track"});
 
     const auto &player = spec->player;
     EXPECT_TRUE(player.trackResRef.empty());
     EXPECT_TRUE(player.models.empty());
     EXPECT_TRUE(player.gunBanks.empty());
     EXPECT_TRUE(player.sounds.engine.empty());
-    EXPECT_FLOAT_EQ(player.minimumSpeed, 0.0f);
-    EXPECT_FLOAT_EQ(player.maximumSpeed, 0.0f);
-    EXPECT_FLOAT_EQ(player.accelSecs, 0.0f);
-    EXPECT_FLOAT_EQ(player.accelPerSecond, 0.0f);
+    EXPECT_FLOAT_EQ(player.minimumSpeed, -1.0f);
+    EXPECT_FLOAT_EQ(player.maximumSpeed, 100.0f);
+    EXPECT_FLOAT_EQ(player.accelSecs, -1.0f);
+    EXPECT_FLOAT_EQ(player.accelPerSecond, -1.0f);
     EXPECT_EQ(player.hitPoints, 0u);
     EXPECT_EQ(player.numLoops, 0);
     EXPECT_EQ(player.startOffset, glm::vec3(0.0f));
@@ -543,7 +546,7 @@ TEST(MinigameSpec, gff_missing_fields_take_defaults) {
 
     ASSERT_EQ(spec->enemies.size(), 1u);
     const auto &enemy = spec->enemies.front();
-    EXPECT_TRUE(enemy.trackResRef.empty());
+    EXPECT_EQ(enemy.trackResRef, "en_track");
     EXPECT_FALSE(enemy.trigger);
     EXPECT_EQ(enemy.numLoops, 0);
     EXPECT_EQ(followerScripts(enemy.scripts), std::vector<std::string>(13));
@@ -568,5 +571,5 @@ TEST(MinigameSpec, gff_accel_secs_sets_the_acceleration_per_second) {
     EXPECT_FLOAT_EQ(parseWithAccelSecs(4.0f), 25.0f); // the range over the seconds
     EXPECT_FLOAT_EQ(parseWithAccelSecs(0.5f), 200.0f);
     EXPECT_FLOAT_EQ(parseWithAccelSecs(0.0f), 100.0f); // the whole range in one second
-    EXPECT_FLOAT_EQ(parseWithAccelSecs(-2.0f), 1.0f); // negative leaves it at 1
+    EXPECT_FLOAT_EQ(parseWithAccelSecs(-2.0f), -1.0f); // negative gives -1
 }

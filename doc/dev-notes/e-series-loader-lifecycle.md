@@ -351,8 +351,8 @@ prepare destination L plan and validate IFO/ARE/GIT/LYT
        records, and discard the destination's delete group (§11.7)
     -> capture supported Party action/delay continuation against source incarnations
     -> if re-entering the same module, reprepare against that snapshot
-    -> write the entry autosave when the destination calls for one (§11.7)
     -> prepare loading-screen presentation
+    -> write the entry autosave when the destination calls for one (§11.7)
     -> COMMIT STARTS
     -> retire source Area runtime and ordinary source runtime objects
     -> retire source saved graph and Module
@@ -465,7 +465,7 @@ The module save table (`modulesave.2da`) decides how each module takes part in s
 |---|---|
 | `IncludeInSave` | Whether the module's state is stored when it is left and restored when it is entered. A module left out is never stored, so it is always entered afresh. A save made inside it stores nothing for it: it is written in the template-world shape (§11.3) and a load builds the module from its templates, starting the party at its entry. |
 | `SaveGroup` / `DeleteSaveGroupOnEnter` | Entering a module discards the saved state of every module whose `SaveGroup` is the entered module's `DeleteSaveGroupOnEnter`. The discard is made in the transition's candidate working state, so it is adopted only when the destination is published. |
-| `AutoSaveOnEnter` | `force`, or no value: autosave on every entry. `no`: never. `yes`: when the player's autosave option is on and fifteen minutes of played time have passed since the last save, load or new game. Any other value: when that interval has passed. There is no autosave option setting yet, so it counts as on. |
+| `AutoSaveOnEnter` | `force`, or no value: autosave on every entry. `no`: never. `yes`: when the player's autosave option is on and fifteen minutes of played time have passed since the last save, load or new game. Any other value: when that interval has passed. |
 
 The entry autosave is taken from a loaded module only: after the source `OnExit`, the source snapshot and the group discard, and before the destination exists. It is a template-world save of the destination — its working state is the transition's candidate, its player record the controlled creature as it leaves — so loading it enters the destination again. A failed autosave is reported and does not stop the transition, and the session does not adopt the autosave slot as its own.
 
@@ -660,6 +660,29 @@ The following are intentionally separate from E correctness:
 - Prepared plans carry selected source identities and decoded core GFFs rather than immutable copies of every later resource. External source mutation between preparation and commit follows the documented terminal policy.
 - Source `OnExit` mutation is not rolled back if later snapshot or same-module repreparation fails.
 - Actual async execution, replication/network identity, and deeper multiplayer authority remain later architectures.
+
+### Open save-compatibility observations
+
+Found by comparing saves the game wrote with saves written here (a game started here, and a game's save loaded and saved again), for both titles. None of the saves written here has been loaded in the game yet; that is what would settle the open ones.
+
+Differences that need no change:
+
+- A record with no earlier save record is written from its template plus the modelled state, so it lacks fields the game's saves always carry. For these the absence changes nothing, because the game's saves hold the value a missing field takes, or the field is a derived value that is worked out again on load. On creatures: `Age`, `Appearance_Head`, `ArmorClass`, `Color_Hair`, `Color_Skin`, `Color_Tattoo1`, `Color_Tattoo2`, `CombatInfo`, `DuplicatingHead`, `FortSaveThrow`, `RefSaveThrow`, `WillSaveThrow`, `MClassLevUpIn`, `PregameCurrent`, `StartingPackage`, `Tail`, `Wings`. On items: `DELETING`, and position and orientation on an item that is carried. On a placeable that is not a body bag: `DieWhenEmpty`, `GroundPile`, `IsBodyBag`, `IsBodyBagVisible`, `IsCorpse`, `OnDialog`. On doors: `OnDialog`, `SecretDoorDC`. On every kind of record: `VarTable`, which is empty in every save of the game's checked. In the module IFO: `Mod_IsNWMFile`, `Mod_Transition`. In the party table: `PT_LAST_GUI_PNL`. In K2's `pc.utc`: `ItemList`, which is always empty there (the shared inventory is in `inventory.res`).
+- A roster creature that is not standing in the area is written with the invalid object as its `AreaId`. The game writes the same for a creature taken out of its area, and gives a creature its area again when it places it.
+- A roster slot with no live creature keeps its earlier record byte for byte, so after a module change that record's `AreaId` can name an area that is gone. The game also leaves the file of a companion it has no live creature for untouched, and a companion is given its area when it is placed.
+- A detached record is written only for a roster slot the party table marks available. The game's saves usually still hold the `availnpc` file of a slot that is no longer available, but that file is left over: the game does not place a companion from a slot that is not available, and making the companion available again writes the file anew. Loading and saving such a save here drops the leftover file.
+
+Still open:
+
+- A kept `CombatInfo` is the game's own derived summary (attack counts, modifiers, the attack list). Only its wielded-weapon identities are rewritten; the rest stays as loaded and may no longer match the creature until it next equips something.
+- The saved area takes its running identity, so its `ObjectId` is not the constant 1 of the game's saves. The records that refer to it do so consistently.
+- The world clock is restored from `Mod_PauseDay` and `Mod_PauseTime`. In 3 of the 771 saves checked, two of them autosaves, the calendar fields of the module the party is in are ahead of that pair, by up to about a minute.
+- A queued action that is not modelled is not written back, so a creature's saved `ActionList` can come back shorter.
+- Fields written here that the game's saves do not have, among them `TemplateResRef`, `Comment`, `PaletteID`, `UseTemplates` as 0, `Mod_PartyObjIds`, `PT_ITEM_COST_LST` and `ProjectileState`, rely on the game ignoring labels it does not read.
+- K2 keeps whether the map and regeneration are disabled in the last entry of `PT_COST_MULT_LIS`, and the forfeit conditions in the last entry of `PT_PAZSIDELIST`, never on the party table itself. The loaded multipliers scale prices and are written back into their entries, which keep their other fields; what `ChangeItemCost` sets while playing is saved by item tag in a list of our own, `PT_ITEM_COST_LST`. The last multiplier also takes the pending status reports, about twenty fields (`DISPLAYSPENDING`, `CREDITS`, `XP`, `LEVELUPSOUND` and the like), nearly always 0; they and the switches are read back on load. A list for a game started here has a multiplier of 1.0 for each base item.
+- A save written here before the switches and forfeits moved held them on the party table. Loading it reads them from the lists, so forfeit conditions kept only on the table are lost; such saves are not migrated.
+- A level the player character gains here is written into `LvlStatList` with only its hit die and Force points. The game's entries also carry the class, the skill points left, the skills and feats gained and, in K2, the powers gained and any ability raised. Levels that came from a loaded save keep those.
+- A save written here before creature records carried `AreaId` gets it per module, the next time that module is entered and saved, and per roster slot, the next time that companion is in the party when saving.
 
 These are bounded roadmap items, not reasons to enlarge E into a component refactor, immutable content store, or whole-world transaction.
 

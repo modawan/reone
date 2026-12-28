@@ -65,6 +65,7 @@ public:
     void attach(const std::shared_ptr<Creature> &creature, const CameraStyle &style);
     void detach();
     bool isAttached() const;
+    bool isAttachedTo(const Creature &creature) const;
 
 private:
     enum class MovementDirection {

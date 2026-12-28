@@ -22,8 +22,9 @@
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
+#include "reone/scene/node/grass.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/modelnode.h"
 
 #include "reone/game/object.h"
 
@@ -83,32 +84,27 @@ void Room::markStaticParts() {
     if (!_model) {
         return;
     }
-    // Nodes outside the animation root, a node named for the model with an
-    // "a" after it, are static.
+    // What is outside the animation root, a node named for the model with an "a"
+    // after it, doesn't move. A room can have several.
     const std::string animationRootName {_model->model().name() + "a"};
-    std::stack<std::reference_wrapper<const ModelNode>> nodes;
-    nodes.push(*_model->model().rootNode());
-    while (!nodes.empty()) {
-        const ModelNode &node = nodes.top();
-        nodes.pop();
-        if (node.name() == animationRootName) {
-            continue;
+    for (auto *mesh : _model->meshes()) {
+        const ModelNode *node = &mesh->modelNode();
+        while (node && node->name() != animationRootName) {
+            node = node->parent();
         }
-        if (auto *sceneNode = _model->getNodeByName(node.name())) {
-            sceneNode->setStatic(true);
-        }
-        for (const auto &child : node.children()) {
-            nodes.push(*child);
-        }
+        mesh->setStatic(!node);
     }
-    SceneNode *part = _model->getNodeByName(animationRootName);
-    _animationRoot = part != nullptr;
+    const auto animationRoot = _model->model().getNodeByName(animationRootName);
+    _animationRoot = animationRoot != nullptr;
+    if (!animationRoot) {
+        return;
+    }
     // The animation root's ancestors stay shown with it, so the static part is
     // everything else under them.
-    for (; part && part != _model.get(); part = part->parent()) {
-        for (SceneNode *sibling : part->parent()->children()) {
-            if (sibling != part) {
-                _staticParts.push_back(sibling);
+    for (const ModelNode *node = animationRoot.get(); node->parent(); node = node->parent()) {
+        for (const auto &sibling : node->parent()->children()) {
+            if (sibling.get() != node) {
+                _staticNodes.push_back(sibling->index());
             }
         }
     }
@@ -119,9 +115,7 @@ void Room::setVisible(bool visible) {
         return;
     }
     if (_animationRoot) {
-        for (SceneNode *part : _staticParts) {
-            part->setEnabled(visible);
-        }
+        _model->showNodes(_staticNodes, visible);
     } else if (_model) {
         _model->setEnabled(visible);
     }

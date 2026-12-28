@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <chrono>
+
 #include "types.h"
 
 namespace reone {
@@ -33,6 +35,16 @@ struct ObstructionLowpass {
 
 /** The low-pass for \p obstruction, from 0 for nothing in the way to 1 for fully blocked. */
 ObstructionLowpass obstructionLowpass(float obstruction);
+
+/** The fullest reverb the device renders, which decides how much of an environment is heard. */
+enum class ReverbTier {
+    /** No effects extension or no auxiliary send: every sound is dry. */
+    None,
+    /** EFX's standard reverb, which carries EAX 2's properties. */
+    Reverb,
+    /** EFX's EAX reverb, which carries EAX 3's properties. */
+    EaxReverb
+};
 
 class IContext {
 public:
@@ -54,6 +66,13 @@ public:
      * preset's EAX 2 properties. Does nothing without a reverb.
      */
     virtual void setEnvironment(Environment environment) = 0;
+    /**
+     * Renders the rooms' environments, or with \p on false none at all: the
+     * reverb leaves its slot, which then costs nothing, and every send to it
+     * is skipped. An environment set while off is heard once it is on again.
+     * Does nothing without a reverb.
+     */
+    virtual void setReverbOn(bool on) = 0;
 
     /**
      * Sends \p gain, from 0 to 1, of \p source to the reverb; 0 detaches it.
@@ -84,16 +103,9 @@ public:
      * extension, or before the source is inited.
      */
     virtual void setAirAbsorption(AudioSource &source, float factor) = 0;
-};
 
-/** The fullest reverb the device renders, which decides how much of an environment is heard. */
-enum class ReverbTier {
-    /** No effects extension or no auxiliary send: every sound is dry. */
-    None,
-    /** EFX's standard reverb, which carries EAX 2's properties. */
-    Reverb,
-    /** EFX's EAX reverb, which carries EAX 3's properties. */
-    EaxReverb
+    /** The fullest reverb the device renders. */
+    virtual ReverbTier reverbTier() const = 0;
 };
 
 class Context : public IContext, boost::noncopyable {
@@ -105,11 +117,20 @@ public:
      * the obstruction filter and the reverb slot at the fullest tier the
      * device takes.
      *
+     * With \p stepped it opens a device that is heard by nobody and plays on
+     * only as advance() says. Only OpenAL Soft has one; any other OpenAL opens
+     * the default device.
+     *
      * Throws std::runtime_error when the device or context cannot be opened.
      * A device without effects is not an error: its tier is ReverbTier::None.
      */
-    void init();
+    void init(bool stepped = false);
     void deinit();
+
+    /** Plays every sound on by \p seconds on a stepped device. Does nothing on any other. */
+    void advance(float seconds);
+    /** The time the device plays by: what a stepped one has been advanced, and the system's clock for any other. */
+    std::chrono::steady_clock::time_point now() const;
 
     glm::vec3 listenerPosition() const override { return _listenerPosition; }
 
@@ -118,9 +139,10 @@ public:
     void setListenerOrientation(glm::vec3 forward, glm::vec3 up) override;
     void setListenerGain(float gain) override;
 
-    ReverbTier reverbTier() const { return _reverbTier; }
+    ReverbTier reverbTier() const override { return _reverbTier; }
 
     void setEnvironment(Environment environment) override;
+    void setReverbOn(bool on) override;
     void setReverbSend(AudioSource &source, float gain) override;
     void stopDistanceAttenuation(AudioSource &source) override;
     bool rendersObstruction() const override { return _obstructionFilter != 0; }
@@ -134,8 +156,16 @@ private:
      */
     void *_device {nullptr};
     void *_context {nullptr};
+    /** The device plays on only as advance() says. */
+    bool _stepped {false};
+    /** The seconds a stepped device has been advanced. */
+    double _advanced {0.0};
+    /** Takes what a stepped device renders. */
+    std::vector<uint8_t> _rendered;
 
     ReverbTier _reverbTier {ReverbTier::None};
+    /** See setReverbOn. */
+    bool _reverbOn {true};
     /** The reverb effect and the slot that renders it; 0 at ReverbTier::None. */
     uint32_t _reverbEffect {0};
     uint32_t _reverbSlot {0};

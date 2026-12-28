@@ -25,6 +25,8 @@
 
 #include <glm/vec3.hpp>
 
+#include "reone/scene/shownmodel.h"
+
 #include "savedruntime.h"
 #include "types.h"
 
@@ -32,8 +34,7 @@ namespace reone {
 
 namespace scene {
 class ModelSceneNode;
-class ISceneGraph;
-} // namespace scene
+}
 
 namespace game {
 
@@ -127,6 +128,8 @@ private:
  * creator's, for the area's spell.
  */
 int queryCasterLevel(const Object &object);
+/** Whether \p user wears a wrist launcher on either arm. */
+bool wearsWristLauncher(const Creature &user);
 /** The spell an item property casts for \p actor: in TSL, a wrist launcher launches grenades. */
 SpellType itemSpellForActor(const Object &actor, SpellType propertySpell);
 /** Whether a grenade's \p spell is thrown by hand: one before the spells a wrist launcher fires. */
@@ -198,11 +201,11 @@ bool queueSpellImpact(Game &game, const Spell &spell, Object &caster,
 /**
  * Use an item at once, as the inventory does: its first cast-spell property,
  * whether or not an upgrade gates it, takes effect on the user after the
- * user's last measured spell flight, with no action or animation (the release
- * still shows its cast sound and cast visuals, and is announced), spends one
- * use (an exhausted item is destroyed), and, in combat, holds back the next
- * item use. A party member's use breaks the forfeit condition that forbids
- * items.
+ * spell's own flight to where the user stands, with no action or animation
+ * (the release still shows its cast sound and cast visuals, and is announced),
+ * spends one use (an exhausted item is destroyed), and, in combat, holds back
+ * the next item use. It counts against a party member's forfeit conditions as
+ * any use of the item does.
  */
 void useItemAtOnce(Game &game, Creature &user, const std::shared_ptr<Item> &item);
 
@@ -248,7 +251,7 @@ public:
 
     /**
      * Where the cast is: each phase is waited for, then entered for one
-     * update.
+     * update. A wait that is already over takes no update of its own.
      */
     enum State {
         WaitConjure,
@@ -272,6 +275,8 @@ public:
      * the state reached.
      */
     State update(bool canStart, float dt);
+    /** The cast, starting in this update, started \p lead seconds ago. */
+    void startEarlier(float lead) { _time = lead; }
     /** Sets how long the conjure, the cast and the catch last, in seconds. */
     void setDurations(float conjTime, float castTime, float catchTime) {
         _conjTime = conjTime;
@@ -334,8 +339,6 @@ struct ItemUsePresentation {
  */
 class SpellCastVisuals {
 public:
-    ~SpellCastVisuals();
-
     /** Shows the spell's conjure visuals on \p caster and plays its conjure sounds. */
     void showConjure(Creature &caster, const Spell &spell);
     /** Shows the spell's cast visuals on \p caster and fades the conjure visuals out. */
@@ -344,22 +347,23 @@ public:
     void clear();
     /** Advances the fading visuals by \p dt seconds. */
     void update(float dt);
+    /**
+     * \p body, the caster's rebuilt body, takes back every visual on the same
+     * nodes as before, carrying on where it was. One whose node it lacks is
+     * not shown.
+     */
+    void reattachToBody(scene::ModelSceneNode &body);
 
 private:
-    /** A model shown on a node of the caster's body. */
+    /** A model hanging from a node of the caster's body. */
     struct Attached {
-        std::weak_ptr<scene::ModelSceneNode> body;
-        /** The name of the body node the model hangs from. */
-        std::string hook;
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
         bool fading {false};
     };
     using Set = std::array<Attached, 3>;
 
     static void attach(Set &set, Creature &caster, const std::array<std::string, 3> &models,
                        const std::string &animation);
-    static void detach(Attached &attached);
-    static void detach(Set &set);
 
     Set _conjure;
     Set _cast;
@@ -370,8 +374,8 @@ private:
 
 /**
  * An entangled caster's paid cast fails: the caster shows its combat-ready
- * pose, in combat or not, its orientation is released, and a controlled caster
- * reads the failure line. Returns whether the cast was interrupted.
+ * pose, in combat or not, and its orientation is released. Returns whether the
+ * cast was interrupted.
  */
 bool interruptEntangledCast(Creature &caster);
 
@@ -394,6 +398,9 @@ public:
                 const glm::vec3 &targetPosition, const SpellSchedule &schedule, SpellSchedule::State state);
     /** Shows again what a restored cast was showing. */
     void restore(Creature &caster, const Spell &spell, const SpellSchedule &schedule);
+    /** Shows again what a restored item use was showing. */
+    void restoreItem(Creature &user, const Spell &spell, int itemType, std::optional<std::reference_wrapper<Creature>> targetCreature,
+                     const glm::vec3 &targetPosition, const SpellSchedule &schedule);
 
 private:
     std::optional<ItemUsePresentation> _item;

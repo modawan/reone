@@ -16,7 +16,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(reone)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CLANG_FORMAT_PATH ${CMAKE_SOURCE_DIR}/.clang-format)
 
 # Options
@@ -31,7 +32,8 @@ option(BUILD_NCSRUN "build ncsrun application" ON)
 
 option(ENABLE_MOVIE "enable movie playback" ON)
 option(ENABLE_ASAN "enable address sanitizer" OFF)
-option(ENABLE_THROW_SITE_TRACES "log where fatal exceptions are thrown" ON)
+option(ENABLE_THROW_SITE_TRACES "log where caught and fatal exceptions are thrown" ON)
+option(ENABLE_TRACY "build with the Tracy profiler's client" OFF)
 
 # END Options
 
@@ -60,11 +62,28 @@ find_package(Boost REQUIRED COMPONENTS program_options exception json)
 find_package(OpenGL REQUIRED)
 find_package(MAD REQUIRED)
 find_package(OpenAL REQUIRED)
+# libFLAC decodes 32-bit samples from 1.4.0 on. Before 1.4.3, where frames
+# are missing it gives the block after them as silence.
 if(MSVC)
     find_package(SDL3 CONFIG REQUIRED)
+    find_package(FLAC 1.4.3 CONFIG REQUIRED)
+    set(FLAC_TARGET FLAC::FLAC)
+    find_package(Ogg CONFIG REQUIRED)
+    set(OGG_TARGET Ogg::ogg)
+    find_package(Vorbis CONFIG REQUIRED)
+    set(VORBIS_TARGET Vorbis::vorbis)
+    set(VORBISENC_TARGET Vorbis::vorbisenc)
 else()
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(SDL3 REQUIRED sdl3)
+    pkg_check_modules(FLAC REQUIRED IMPORTED_TARGET flac>=1.4.3)
+    set(FLAC_TARGET PkgConfig::FLAC)
+    pkg_check_modules(OGG REQUIRED IMPORTED_TARGET ogg)
+    set(OGG_TARGET PkgConfig::OGG)
+    pkg_check_modules(VORBIS REQUIRED IMPORTED_TARGET vorbis>=1.3.6)
+    set(VORBIS_TARGET PkgConfig::VORBIS)
+    pkg_check_modules(VORBISENC REQUIRED IMPORTED_TARGET vorbisenc)
+    set(VORBISENC_TARGET PkgConfig::VORBISENC)
     find_package(Threads REQUIRED)
 endif()
 
@@ -100,18 +119,38 @@ add_compile_definitions(GLM_ENABLE_EXPERIMENTAL)
 
 if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    # MSVC reads a source without a byte order mark in the system code page.
+    add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8>")
 endif()
 
 if(NOT MSVC)
     add_subdirectory(cmake/libbacktrace ${CMAKE_BINARY_DIR}/extern/libbacktrace) # backtrace static library
 endif()
 
+if(ENABLE_TRACY)
+    add_subdirectory(cmake/tracy ${CMAKE_BINARY_DIR}/extern/tracy) # tracy static library
+    # reone's libraries don't all link each other, and a file that misses
+    # Tracy's definitions drops its zones without an error. So every target
+    # added below links the client.
+    link_libraries(tracy)
+    # Tracy's sampling follows frame pointers to find who called a function.
+    if(NOT MSVC)
+        add_compile_options(-fno-omit-frame-pointer)
+    endif()
+endif()
+
 if(ENABLE_THROW_SITE_TRACES)
-    find_package(Boost QUIET OPTIONAL_COMPONENTS stacktrace_from_exception)
-    if(TARGET Boost::stacktrace_from_exception)
-        message(STATUS "Throw-site traces: on")
+    # Boost reads a recorded throw site back only in ELF binaries and MSVC
+    # builds. On macOS its library still records one at every throw.
+    if(APPLE OR (WIN32 AND NOT MSVC))
+        message(STATUS "Throw-site traces: off, Boost can't read them back on this platform")
     else()
-        message(STATUS "Throw-site traces: off, Boost doesn't provide them")
+        find_package(Boost QUIET OPTIONAL_COMPONENTS stacktrace_from_exception)
+        if(TARGET Boost::stacktrace_from_exception)
+            message(STATUS "Throw-site traces: on")
+        else()
+            message(STATUS "Throw-site traces: off, Boost doesn't provide them")
+        endif()
     endif()
 endif()
 
@@ -128,11 +167,40 @@ if(ENABLE_ASAN)
     endif()
 endif()
 
+# Windows releases are RelWithDebInfo builds, so with MSVC that config inlines
+# as much as Release does and links the way a release ships: unreferenced
+# functions dropped, identical ones folded, and no incremental padding.
+if(MSVC)
+    foreach(lang C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+    string(REGEX REPLACE "/INCREMENTAL( |$)" "/INCREMENTAL:NO\\1"
+           CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO}")
+    add_link_options("$<$<CONFIG:RelWithDebInfo>:/OPT:REF;/OPT:ICF>")
+endif()
+
 # Clang stamps a precompiled header with the mtimes of the headers it includes,
 # so without this a fresh checkout or a branch switch misses ccache everywhere.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -fno-pch-timestamp>")
 endif()
+
+# Clang and MSVC refuse a precompiled header that another version of them made,
+# GCC skips it and compiles without, and nothing tells the build that the
+# headers depend on the compiler. So pch.h includes a header holding the
+# compiler's version, which every build rewrites when the version has changed,
+# rebuilding the precompiled headers. Configure writes it first, so it exists
+# before any build.
+set(COMPILER_VERSION_HEADER ${CMAKE_BINARY_DIR}/generated/compilerversion.h)
+set(COMPILER_VERSION_COMMAND
+    ${CMAKE_COMMAND}
+    -DCOMPILER=${CMAKE_CXX_COMPILER}
+    -DCOMPILER_ID=${CMAKE_CXX_COMPILER_ID}
+    -DOUTPUT=${COMPILER_VERSION_HEADER}
+    -P ${CMAKE_SOURCE_DIR}/cmake/CompilerVersion.cmake)
+execute_process(COMMAND ${COMPILER_VERSION_COMMAND})
+add_custom_target(compiler_version COMMAND ${COMPILER_VERSION_COMMAND} BYPRODUCTS ${COMPILER_VERSION_HEADER} VERBATIM)
+include_directories(${CMAKE_BINARY_DIR}/generated)
 
 # END Compile options
 
@@ -186,6 +254,23 @@ if(BUILD_TESTS)
     enable_testing()
     add_subdirectory(test) # tests executable
 endif()
+
+# Ninja runs the version check because a precompiled header includes its output.
+# Make and Visual Studio have to be told, so every compiled target waits for it.
+function(depend_on_compiler_version directory)
+    get_property(targets DIRECTORY ${directory} PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(target IN LISTS targets)
+        get_property(type TARGET ${target} PROPERTY TYPE)
+        if(type MATCHES "^(EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY|MODULE_LIBRARY|OBJECT_LIBRARY)$")
+            add_dependencies(${target} compiler_version)
+        endif()
+    endforeach()
+    get_property(subdirectories DIRECTORY ${directory} PROPERTY SUBDIRECTORIES)
+    foreach(subdirectory IN LISTS subdirectories)
+        depend_on_compiler_version(${subdirectory})
+    endforeach()
+endfunction()
+depend_on_compiler_version(${CMAKE_SOURCE_DIR})
 
 # END Applications
 

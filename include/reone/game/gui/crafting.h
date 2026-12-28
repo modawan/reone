@@ -378,7 +378,7 @@ private:
     /**
      * The table of items the breakdown leaves out while the panel is open:
      * ChemicalCreate (what the lab station makes), or TutChemCreate when a
-     * script named a table, none when TutChemCreate does not exist.
+     * script named a table and TutChemCreate exists.
      */
     std::shared_ptr<resource::TwoDA> _excludedTable;
     /** Runs when the panel closes, told whether a key closed it. */
@@ -568,9 +568,9 @@ public:
 
     /**
      * Opens for an item taken out of its place. wearer is the creature that
-     * wore it, none when it was carried, which KotOR asks about before an
-     * upgrade it couldn't wear; onClose gets the item as it ends, which may be
-     * another object.
+     * wore it, none when it was carried; an upgrade it couldn't wear the item
+     * with is asked about first. onClose gets the item as it ends, which may
+     * be another object.
      */
     void open(std::shared_ptr<Item> item,
               UpgradableType type,
@@ -796,20 +796,25 @@ private:
     bool wearerRefusesItem() const;
     /** Installs an upgrade from the party inventory in a KotOR slot. */
     void install(int slot, const std::shared_ptr<Item> &upgrade);
+    /** Gives the item an upgrade in a slot by its upgrade.2da row: what the item records and does, not what the slot shows. */
+    void attach(int slot, const Item &upgrade, int row);
+    /** Takes what attach gave the item for a slot and row off it. */
+    void detach(int slot, int row);
     /** Puts the list entry in the open list's slot. */
     void pick(int entry);
+    /**
+     * Moves an entry the item already has attached into the open list's slot,
+     * gives what the slot held back to the party, and closes the list.
+     */
+    void fillSlot(const Candidate &candidate);
     /** Replaces the lightsaber with the template of an upcrystals.2da row's colour, keeping its upgrades. */
     void swapLightsaber(int crystalRow);
     /** The item ceases to exist, leaving the holder it was upgraded in. */
     void destroyItem();
     /** Takes one upgrade off a party stack. */
     std::shared_ptr<Item> take(const std::shared_ptr<Item> &stack);
-    /**
-     * Returns an upgrade to the party inventory.
-     *
-     * @return the stack the upgrade joined, or the upgrade itself
-     */
-    std::shared_ptr<Item> giveBack(const std::shared_ptr<Item> &upgrade);
+    /** Returns an upgrade to the party inventory. */
+    void giveBack(const std::shared_ptr<Item> &upgrade);
     /** Keeps the item as it is now and closes. */
     void assemble();
     /** Restores the item and every upgrade moved, and closes. */

@@ -25,6 +25,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/object.h"
+#include "reone/game/object/creature.h"
 #include "reone/system/randomutil.h"
 
 namespace reone {
@@ -113,6 +114,11 @@ void UseFeatAction::execute(std::shared_ptr<Action> self, Object &actor, float d
     // An attacker engaged by a partner that masters the exchange waits for the
     // partner's swing to start its side.
     if (!unheld && _game.combat().awaitsMaster(attacker, *target)) {
+        return;
+    }
+    // The partner's hits may bring the attacker down, or leave it unable to
+    // attack.
+    if (!unheld && !_game.combat().landPartnerHits(attacker, *target, *self)) {
         return;
     }
     const CombatRound &round = _game.combat().addAction(self, actor);

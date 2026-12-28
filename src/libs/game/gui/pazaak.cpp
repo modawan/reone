@@ -16,8 +16,11 @@
 #include "reone/audio/mixer.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/provider/audioclips.h"
+#include "reone/resource/strings.h"
 #include "reone/system/logutil.h"
 
+#include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -54,7 +57,35 @@ const char *pazaakAudioResRef(PazaakPresentationEventType event) {
     }
 }
 
+// The box that ends a set or the match.
+std::optional<int> pazaakResultStrRef(PazaakPresentationEventType event) {
+    switch (event) {
+    case PazaakPresentationEventType::PlayerSetWon:
+        return 32334;
+    case PazaakPresentationEventType::PlayerSetLost:
+        return 32335;
+    case PazaakPresentationEventType::PlayerMatchWon:
+        return 32336;
+    case PazaakPresentationEventType::PlayerMatchLost:
+        return 32337;
+    case PazaakPresentationEventType::SetTied:
+        return 32338;
+    default:
+        return std::nullopt;
+    }
+}
+
 namespace {
+
+constexpr glm::vec3 kTSLPazaakGold {0.8f, 0.65f, 0.2f};
+// The games' cyan, which End Turn and Stand flash for the player; they flash
+// red for the opponent.
+constexpr glm::vec3 kFlashCyan {0.4f, 1.0f, 1.0f};
+constexpr float kFlashDuration = 0.8f;
+// A flash swings between the dim colour and its own 3.75 times a second.
+constexpr float kFlashRate = 23.561945f;
+// A dimmed card shows its art at two thirds of its brightness.
+constexpr glm::vec3 kDimmedCardColor {0.667f};
 
 std::string signedText(int value) {
     return std::string(value >= 0 ? "+" : "") + std::to_string(value);
@@ -232,10 +263,17 @@ void setCardFace(
     label.setVisible(true);
 }
 
+// The card's art is tinted by its frame colour.
+void setCardDimmed(Control &button, bool dimmed) {
+    button.setBorderColor(dimmed ? kDimmedCardColor : glm::vec3(1.0f));
+}
+
+// A side's board cards dim once it has stood.
 void setBoardSlot(
     Control &button,
     Control &label,
     const PazaakBoardSlot &slot,
+    bool dimmed,
     bool tsl) {
 
     if (!slot.occupied) {
@@ -249,6 +287,24 @@ void setBoardSlot(
         boardCardText(slot),
         false,
         tsl);
+    setCardDimmed(button, dimmed);
+}
+
+glm::vec3 actionColor(bool enabled, bool tsl) {
+    if (tsl) {
+        return enabled ? kTSLPazaakGold : kTSLColorDisabledText;
+    }
+    return enabled ? kK1ColorBlue : kK1ColorDisabledText;
+}
+
+// End Turn, Stand and the side deck's Accept keep their text colour under
+// the pointer. TSL colours their frames too.
+void setActionColor(Button &button, const glm::vec3 &color, bool tsl) {
+    button.setTextColor(color);
+    button.setSelectedTextColor(color);
+    if (tsl) {
+        button.setBorderColor(color);
+    }
 }
 
 } // namespace
@@ -258,9 +314,19 @@ PazaakWagerGUI::PazaakWagerGUI(Game &game, ServicesView &services) :
     _resRef = guiResRef("pazaakwager");
 }
 
+// The stakes, a newline and the player's credits.
+static constexpr int kMaximumWagerStrRef = 32321;
+static constexpr int kCreditsStrRef = 38600;
+// A held arrow first repeats after half a second, then fifteen times a second.
+static constexpr float kWagerRepeatDelay = 0.5f;
+static constexpr float kWagerRepeatInterval = 1.0f / 15.0f;
+
+// The wager is a box drawn over the side deck, whose backdrop shows behind
+// it, so it has none of its own. TSL's layout is a 640x480 screen, centred
+// on the side deck's 800x600 one.
 void PazaakWagerGUI::onGUILoaded() {
-    loadBackground(BackgroundType::Menu);
     _gui->setHilightFollowsKeyboard(true);
+    centerRootInCanvas(_game.isTSL() ? 800 : 640, _game.isTSL() ? 600 : 480);
     auto button = [this](const std::string &tag) {
         auto control = findControl<Button>(tag);
         if (!control) {
@@ -280,43 +346,123 @@ void PazaakWagerGUI::onGUILoaded() {
     _controls.quit = button("BTN_QUIT");
     _controls.wager = button("BTN_WAGER");
     _controls.maximum = label("LBL_MAXIMUM");
-    _controls.title = label("LBL_TITLE");
     _controls.wagerValue = label("LBL_WAGERVAL");
 
-    _controls.less->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            session->decreaseWager();
-            refresh();
-        }
-    });
-    _controls.more->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            session->increaseWager();
-            refresh();
-        }
-    });
+    // No button takes the keyboard. The arrows step the wager as they are
+    // pressed, and again while held.
+    for (const auto &control : {_controls.less, _controls.more, _controls.quit, _controls.wager}) {
+        control->setTakesKeyboardOnHover(false);
+    }
+    for (const auto &step : {_controls.less, _controls.more}) {
+        step->setOnSelectionChanged([this, step](bool selected) {
+            if (selected) {
+                _hoveredStep = step;
+            } else if (_hoveredStep == step) {
+                _hoveredStep.reset();
+            }
+        });
+    }
     _controls.wager->setOnClick([this]() {
         if (auto session = _game.pazaakSession(); session && session->confirmWager()) {
             _game.showPazaakSetup();
         }
     });
     _controls.quit->setOnClick([this]() {
-        _game.cancelPazaak();
+        _game.queryPazaakQuit();
     });
-    _controls.title->setTextMessage("Pazaak");
     refresh();
 }
 
+void PazaakWagerGUI::stepWager(bool more) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    const int before = session->wager();
+    if (more) {
+        session->increaseWager();
+    } else {
+        session->decreaseWager();
+    }
+    if (session->wager() != before) {
+        _services.game.guiSounds.play(_services.game.guiSounds.getOnEnter());
+        refresh();
+    }
+}
+
+// The arrow keys step the wager, Up and Right raising it; Return wagers and
+// Escape asks whether to quit.
+bool PazaakWagerGUI::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown) {
+        switch (event.key.code) {
+        case input::KeyCode::Left:
+        case input::KeyCode::Down:
+            stepWager(false);
+            return true;
+        case input::KeyCode::Right:
+        case input::KeyCode::Up:
+            stepWager(true);
+            return true;
+        case input::KeyCode::Return:
+        case input::KeyCode::KeypadEnter:
+            if (!event.key.repeat) {
+                _heldStep.reset();
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+                if (auto session = _game.pazaakSession(); session && session->confirmWager()) {
+                    _game.showPazaakSetup();
+                }
+            }
+            return true;
+        case input::KeyCode::Escape:
+            if (!event.key.repeat) {
+                _heldStep.reset();
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+                _game.queryPazaakQuit();
+            }
+            return true;
+        default:
+            break;
+        }
+    }
+    // The pointer's control is taken afresh at the press: a box that was up
+    // took the pointer's moves.
+    if (event.type == input::EventType::MouseButtonDown && event.button.button == input::MouseButton::Left) {
+        hoverOnOpening({event.button.x, event.button.y});
+    }
+    if (event.type == input::EventType::MouseButtonDown && event.button.button == input::MouseButton::Left &&
+        _hoveredStep) {
+        _heldStep = _hoveredStep;
+        _stepRepeatIn = kWagerRepeatDelay;
+        stepWager(_heldStep == _controls.more);
+    } else if (event.type == input::EventType::MouseButtonUp && event.button.button == input::MouseButton::Left) {
+        _heldStep.reset();
+    }
+    return GameGUI::handle(event);
+}
+
+void PazaakWagerGUI::update(float dt) {
+    GameGUI::update(dt);
+    if (!_heldStep) {
+        return;
+    }
+    _stepRepeatIn -= dt;
+    while (_heldStep && _stepRepeatIn < 0.0f) {
+        _stepRepeatIn += kWagerRepeatInterval;
+        stepWager(_heldStep == _controls.more);
+    }
+}
+
+// The title is the layout's own.
 void PazaakWagerGUI::refresh() {
     auto session = _game.pazaakSession();
     if (!session) {
         return;
     }
+    auto &strings = _services.resource.strings;
     _controls.wagerValue->setTextMessage(std::to_string(session->wager()));
     _controls.maximum->setTextMessage(
-        "Maximum wager " + std::to_string(session->wagerLimit()));
-    _controls.less->setDisabled(session->wager() <= 0);
-    _controls.more->setDisabled(session->wager() >= session->wagerLimit());
+        strings.getText(kMaximumWagerStrRef) + " " + std::to_string(session->wagerLimit()) + "\n" +
+        strings.getText(kCreditsStrRef) + " " + std::to_string(session->availableCredits()));
 }
 
 PazaakSetupGUI::PazaakSetupGUI(Game &game, ServicesView &services) :
@@ -324,18 +470,61 @@ PazaakSetupGUI::PazaakSetupGUI(Game &game, ServicesView &services) :
     _resRef = guiResRef("pazaaksetup");
 }
 
+// Escape asks whether to quit.
 bool PazaakSetupGUI::handle(const input::Event &event) {
     if (event.type == input::EventType::KeyDown &&
         event.key.code == input::KeyCode::Escape &&
         !event.key.repeat) {
-        _game.cancelPazaak();
+        _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+        _game.queryPazaakQuit();
         return true;
     }
     return GameGUI::handle(event);
 }
 
+static constexpr int kConfirmSideDeckStrRef = 32322;
+
+// The help TSL gives a card type the player owns, when the pointer is over
+// it among the available cards.
+static std::optional<int> cardHelpStrRef(const CardDefinition &card) {
+    switch (card.behavior()) {
+    case CardBehavior::FixedPositive:
+        return 128418;
+    case CardBehavior::FixedNegative:
+        return 128419;
+    case CardBehavior::SignSelectable:
+        return 128420;
+    case CardBehavior::ValueChange:
+        return 128421;
+    case CardBehavior::Double:
+        return 128422;
+    case CardBehavior::Tiebreaker:
+        return 128423;
+    case CardBehavior::FlipTwoFour:
+        return 128424;
+    case CardBehavior::FlipThreeSix:
+        return 128425;
+    default:
+        return std::nullopt;
+    }
+}
+
+// A chosen card, or an available one the player owns none of, clears it.
+void PazaakSetupGUI::describeCard(std::optional<size_t> collectionIndex) {
+    auto session = _game.pazaakSession();
+    if (!_controls.help || !session) {
+        return;
+    }
+    std::optional<int> strRef;
+    const auto &collection = session->collection();
+    if (collectionIndex && *collectionIndex < collection.size() && collection[*collectionIndex].copies > 0) {
+        strRef = cardHelpStrRef(collection[*collectionIndex].definition);
+    }
+    _controls.help->setTextMessage(strRef ? _services.resource.strings.getText(*strRef) : "");
+}
+
 void PazaakSetupGUI::onGUILoaded() {
-    loadBackground(BackgroundType::Menu);
+    loadBackground(BackgroundType::Pazaak);
     _gui->setHilightFollowsKeyboard(true);
     auto button = [this](const std::string &tag) {
         auto control = findControl<Button>(tag);
@@ -357,9 +546,6 @@ void PazaakSetupGUI::onGUILoaded() {
     _controls.cancel = findControl<Button>("BTN_YTEXT");
     _controls.clear = findControl<Button>("BTN_CLEARCARDS");
     _controls.help = findControl<Label>("LBL_HELP");
-    _controls.leftTitle = label("LBL_LTEXT");
-    _controls.rightTitle = label("LBL_RTEXT");
-    _controls.title = label("LBL_TITLE");
     auto session = _game.pazaakSession();
     size_t requiredAvailableSlots = session ? session->collection().size() : 0;
     for (size_t i = 0; i < _controls.availableButtons.size(); ++i) {
@@ -376,6 +562,11 @@ void PazaakSetupGUI::onGUILoaded() {
             }
             break;
         }
+        _controls.availableButtons[i]->setOnSelectionChanged([this, i](bool selected) {
+            if (selected) {
+                describeCard(i);
+            }
+        });
         _controls.availableButtons[i]->setOnClick([this, i]() {
             _selectedAvailable = i;
             if (auto session = _game.pazaakSession()) {
@@ -383,16 +574,29 @@ void PazaakSetupGUI::onGUILoaded() {
             }
             refresh();
         });
+        _controls.availableButtons[i]->setDragCarried({*_controls.availableLabels[i]});
+        _controls.availableButtons[i]->setOnDrop([this, i]() {
+            dropAvailable(i);
+        });
     }
     for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
         std::string suffix(std::to_string(i));
         _controls.chosenButtons[i] = button("BTN_CHOSEN" + suffix);
         _controls.chosenLabels[i] = label("LBL_CHOSEN" + suffix);
+        _controls.chosenButtons[i]->setOnSelectionChanged([this](bool selected) {
+            if (selected) {
+                describeCard(std::nullopt);
+            }
+        });
         _controls.chosenButtons[i]->setOnClick([this, i]() {
             if (auto session = _game.pazaakSession()) {
                 session->removeChosenCard(i);
                 refresh();
             }
+        });
+        _controls.chosenButtons[i]->setDragCarried({*_controls.chosenLabels[i]});
+        _controls.chosenButtons[i]->setOnDrop([this, i]() {
+            dropChosen(i);
         });
     }
     if (_controls.clear) {
@@ -403,9 +607,20 @@ void PazaakSetupGUI::onGUILoaded() {
             }
         });
     }
+    // Accept asks whether to play with the side deck chosen.
     _controls.accept->setOnClick([this]() {
-        if (auto session = _game.pazaakSession(); session && session->confirmSetup()) {
-            _game.showPazaakBoard();
+        auto session = _game.pazaakSession();
+        if (!session || !session->canConfirmSetup()) {
+            return;
+        }
+        auto play = [this]() {
+            if (auto session = _game.pazaakSession(); session && session->confirmSetup()) {
+                _game.showPazaakBoard();
+            }
+        };
+        if (!_game.showConfirmPopup(_services.resource.strings.getText(kConfirmSideDeckStrRef), play, {},
+                                    _game.pazaakPopupColors())) {
+            play();
         }
     });
     if (_controls.cancel) {
@@ -416,17 +631,103 @@ void PazaakSetupGUI::onGUILoaded() {
             }
         });
     }
-    _controls.title->setTextMessage("Choose Sidedeck");
-    _controls.leftTitle->setTextMessage("Available cards");
-    _controls.rightTitle->setTextMessage("Chosen cards");
-    _controls.accept->setTextMessage("Play");
-    if (_controls.cancel) {
-        _controls.cancel->setTextMessage("Add card");
-    }
+    // The titles and buttons keep the layout's text.
     if (_controls.help) {
         _controls.help->setTextMessage("");
     }
+    linkCardMoves();
     refresh();
+}
+
+// The arrows move round the chosen cards in two rows of five, and round the
+// available cards: KotOR's three columns of six, TSL's four rows of six,
+// the last card left out.
+void PazaakSetupGUI::linkCardMoves() {
+    using Direction = Control::MoveDirection;
+    auto link = [](auto &cards, size_t from, Direction direction, size_t to) {
+        if (cards[from] && cards[to]) {
+            cards[from]->setMoveTo(direction, cards[to]->id());
+        }
+    };
+    auto &chosen = _controls.chosenButtons;
+    for (size_t i = 0; i < chosen.size(); ++i) {
+        link(chosen, i, Direction::Left, (i + 9) % 10);
+        link(chosen, i, Direction::Right, (i + 1) % 10);
+        link(chosen, i, Direction::Up, (i + 8) % 10);
+        link(chosen, i, Direction::Down, (i + 2) % 10);
+    }
+    auto &available = _controls.availableButtons;
+    if (_game.isTSL()) {
+        static constexpr size_t kCount = 24;
+        for (size_t i = 0; i < kCount; ++i) {
+            link(available, i, Direction::Up, (i + 18) % kCount);
+            link(available, i, Direction::Down, (i + 6) % kCount);
+            link(available, i, Direction::Left, 6 * (i / 6) + (i + 5) % 6);
+            link(available, i, Direction::Right, 6 * (i / 6) + (i + 1) % 6);
+        }
+        link(available, 17, Direction::Down, 5);
+        link(available, 5, Direction::Up, 17);
+        link(available, 22, Direction::Right, 18);
+        link(available, 18, Direction::Left, 22);
+    } else {
+        static constexpr size_t kCount = 18;
+        for (size_t i = 0; i < kCount; ++i) {
+            link(available, i, Direction::Left, (i + 12) % kCount);
+            link(available, i, Direction::Right, (i + 6) % kCount);
+            link(available, i, Direction::Up, 6 * (i / 6) + (i + 5) % 6);
+            link(available, i, Direction::Down, 6 * (i / 6) + (i + 1) % 6);
+        }
+    }
+}
+
+void PazaakSetupGUI::placeKeyboard() {
+    if (_controls.availableButtons[0]) {
+        _gui->setActiveControl(*_controls.availableButtons[0]);
+    }
+}
+
+std::optional<size_t> PazaakSetupGUI::chosenSlotUnderPointer() const {
+    for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
+        if (_gui->isPointerOver(*_controls.chosenButtons[i])) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+void PazaakSetupGUI::dropAvailable(size_t collectionIndex) {
+    auto session = _game.pazaakSession();
+    auto slot = chosenSlotUnderPointer();
+    if (!session || !slot) {
+        return;
+    }
+    // A filled slot gives its card back; an empty one takes the card as
+    // the next chosen.
+    if (*slot < session->chosenCards().size()) {
+        session->replaceChosenCard(*slot, collectionIndex);
+    } else {
+        session->selectCard(collectionIndex);
+    }
+    refresh();
+}
+
+void PazaakSetupGUI::dropChosen(size_t chosenIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    if (auto slot = chosenSlotUnderPointer()) {
+        session->moveChosenCard(chosenIndex, *slot);
+        refresh();
+        return;
+    }
+    const bool onCollection = std::any_of(
+        _controls.availableButtons.begin(), _controls.availableButtons.end(),
+        [this](const auto &button) { return button && _gui->isPointerOver(*button); });
+    if (onCollection) {
+        session->removeChosenCard(chosenIndex);
+        refresh();
+    }
 }
 
 void PazaakSetupGUI::refresh() {
@@ -458,8 +759,10 @@ void PazaakSetupGUI::refresh() {
             *_controls.availableLabels[i],
             handCardTexture(collection[i].definition, CardSign::Positive, _game.isTSL()),
             text,
-            remaining > 0 && session->chosenCards().size() < kSideDeckSize,
+            remaining > 0,
             _game.isTSL());
+        setCardDimmed(*_controls.availableButtons[i], remaining == 0);
+        _controls.availableButtons[i]->setDraggable(remaining > 0);
         _controls.availableButtons[i]->setSelected(
             _selectedAvailable && *_selectedAvailable == i);
         _controls.availableCounts[i]->setTextMessage(std::to_string(remaining));
@@ -469,6 +772,7 @@ void PazaakSetupGUI::refresh() {
     const auto &chosen = session->chosenCards();
     for (size_t i = 0; i < _controls.chosenButtons.size(); ++i) {
         bool present = i < chosen.size();
+        _controls.chosenButtons[i]->setDraggable(present);
         if (!present) {
             clearCard(*_controls.chosenButtons[i], *_controls.chosenLabels[i]);
             continue;
@@ -482,7 +786,11 @@ void PazaakSetupGUI::refresh() {
             true,
             _game.isTSL());
     }
-    _controls.accept->setDisabled(!session->canConfirmSetup());
+    const bool complete = session->canConfirmSetup();
+    _controls.accept->setDisabled(!complete);
+    // Accept is blue in KotOR, pazaak gold in TSL, once the side deck is
+    // full, and dim until then.
+    setActionColor(*_controls.accept, actionColor(complete, _game.isTSL()), _game.isTSL());
     if (_controls.cancel) {
         _controls.cancel->setDisabled(
             !_selectedAvailable ||
@@ -494,26 +802,45 @@ void PazaakSetupGUI::refresh() {
     }
 }
 
+// The tutorial's questions before the player's actions, and the totals that
+// bring them, the same in both games.
+static constexpr int kTutorialStandHelp = 38640;
+static constexpr int kTutorialEndTurnHelp = 38641;
+static constexpr int kTutorialPlayCardHelp = 38642;
+static constexpr int kPlayCardStrRef = 32330;
+static constexpr int kEndTurnStrRef = 32332;
+static constexpr int kStandStrRef = 32333;
+static constexpr int kTutorialEndTurnMinimum = 16;
+static constexpr int kTutorialStandMaximum = 13;
+static constexpr int kTutorialPlayCardMaximum = 12;
+
 PazaakBoardGUI::PazaakBoardGUI(Game &game, ServicesView &services) :
     GameGUI(game, services) {
     _resRef = guiResRef("pazaakgame");
 }
 
+// A set both sides ended on nine cards is left; otherwise the player is
+// asked whether to forfeit, on either participant's turn while a set is
+// played.
+bool PazaakBoardGUI::leaveOrForfeit() {
+    auto session = _game.pazaakSession();
+    if (session && session->boardProjection().state == PazaakBoardState::UnresolvedBothNine) {
+        _game.abortPazaak();
+        return true;
+    }
+    return _game.queryPazaakForfeit();
+}
+
+// Escape leaves or forfeits as the forfeit button does, clicking when it acts.
 bool PazaakBoardGUI::handle(const input::Event &event) {
     if (event.type == input::EventType::KeyDown &&
         event.key.code == input::KeyCode::Escape &&
         !event.key.repeat) {
-        auto session = _game.pazaakSession();
-        if (!session) {
-            return true;
-        }
-        if (session->boardProjection().forfeitRequested) {
-            if (session->confirmForfeit()) {
-                refresh();
-                _game.completePazaakIfReady();
-            }
-        } else if (session->requestForfeit()) {
-            refresh();
+        // Leaving or forfeiting can put the board away, so the sounds are
+        // taken first.
+        auto &sounds = _services.game.guiSounds;
+        if (leaveOrForfeit()) {
+            sounds.play(sounds.getOnClick());
         }
         return true;
     }
@@ -521,7 +848,7 @@ bool PazaakBoardGUI::handle(const input::Event &event) {
 }
 
 void PazaakBoardGUI::onGUILoaded() {
-    loadBackground(BackgroundType::Menu);
+    loadBackground(BackgroundType::Pazaak);
     _gui->setHilightFollowsKeyboard(true);
     auto button = [this](const std::string &tag) {
         auto control = findControl<Button>(tag);
@@ -556,21 +883,27 @@ void PazaakBoardGUI::onGUILoaded() {
 
         if (_controls.flip[i]) {
             _controls.flip[i]->setOnClick([this, i]() {
-                auto session = _game.pazaakSession();
-                if (!session) {
-                    return;
-                }
-                auto projection = session->boardProjection();
-                CardSign next = projection.playerHand[i].selectedSign == CardSign::Positive
-                                    ? CardSign::Negative
-                                    : CardSign::Positive;
-                session->selectPlayerCardSign(i, next);
-                refresh();
+                flipHandCard(i);
             });
         }
-        _controls.playerHandButtons[i]->setOnClick([this, i]() {
-            if (auto session = _game.pazaakSession()) {
-                refreshAfterCommand(session->playPlayerHandCard(i));
+        auto &hand = *_controls.playerHandButtons[i];
+        hand.setOnClick([this, i]() {
+            playHandCard(i);
+        });
+        // A right click turns the card's sign, as its switch does.
+        hand.setOnRightClick([this, i]() {
+            if (flipHandCard(i)) {
+                _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+            }
+        });
+        // A card dragged onto the player's side of the board is played.
+        hand.setDragCarried({*_controls.playerHandLabels[i]});
+        hand.setOnDrop([this, i]() {
+            const bool onBoard = std::any_of(
+                _controls.playerBoardButtons.begin(), _controls.playerBoardButtons.end(),
+                [this](const auto &slot) { return slot && _gui->isPointerOver(*slot); });
+            if (onBoard) {
+                playHandCard(i);
             }
         });
         _controls.opponentHandButtons[i]->setDisabled(true);
@@ -619,39 +952,98 @@ void PazaakBoardGUI::onGUILoaded() {
         _controls.playerScores[i] = label("LBL_PLRSCORE" + suffix);
     }
 
+    // The tutorial asks before End Turn at 16 or more, and before Stand at
+    // 13 or less.
     _controls.endTurn->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            refreshAfterCommand(session->endPlayerTurn());
+        auto session = _game.pazaakSession();
+        if (!session) {
+            return;
+        }
+        auto endTurn = [this]() {
+            if (auto session = _game.pazaakSession()) {
+                refreshAfterCommand(session->endPlayerTurn());
+            }
+        };
+        const auto projection = session->boardProjection();
+        if (projection.canEndTurn) {
+            startFlash(_endTurnFlash, kFlashCyan);
+        }
+        if (projection.canEndTurn && projection.playerTotal >= kTutorialEndTurnMinimum) {
+            _game.askPazaakTutorial(kTutorialEndTurnHelp, kEndTurnStrRef, endTurn);
+        } else {
+            endTurn();
         }
     });
     _controls.stand->setOnClick([this]() {
-        if (auto session = _game.pazaakSession()) {
-            refreshAfterCommand(session->standPlayer());
+        auto session = _game.pazaakSession();
+        if (!session) {
+            return;
+        }
+        auto stand = [this]() {
+            if (auto session = _game.pazaakSession()) {
+                refreshAfterCommand(session->standPlayer());
+            }
+        };
+        const auto projection = session->boardProjection();
+        if (projection.canStand) {
+            startFlash(_standFlash, kFlashCyan);
+        }
+        if (projection.canStand && projection.playerTotal <= kTutorialStandMaximum) {
+            _game.askPazaakTutorial(kTutorialStandHelp, kStandStrRef, stand);
+        } else {
+            stand();
         }
     });
     if (_controls.forfeit) {
         _controls.forfeit->setOnClick([this]() {
-            auto session = _game.pazaakSession();
-            if (!session) {
-                return;
-            }
-            PazaakBoardProjection projection(session->boardProjection());
-            if (projection.state == PazaakBoardState::UnresolvedBothNine) {
-                _game.abortPazaak();
-            } else if (projection.forfeitRequested) {
-                if (session->confirmForfeit()) {
-                    refresh();
-                    _game.completePazaakIfReady();
-                }
-            } else {
-                session->requestForfeit();
-                refresh();
-            }
+            leaveOrForfeit();
         });
     }
-    _controls.endTurn->setTextMessage("End Turn");
-    _controls.stand->setTextMessage("Stand");
+    // The buttons keep the layout's text.
     refresh();
+}
+
+void PazaakBoardGUI::playHandCard(size_t handIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return;
+    }
+    auto play = [this, handIndex]() {
+        if (auto session = _game.pazaakSession()) {
+            refreshAfterCommand(session->playPlayerHandCard(handIndex));
+        }
+    };
+    // The tutorial asks before a side card is played at 12 or less.
+    const auto projection = session->boardProjection();
+    if (projection.playerHand[handIndex].playable && projection.playerTotal <= kTutorialPlayCardMaximum) {
+        _game.askPazaakTutorial(kTutorialPlayCardHelp, kPlayCardStrRef, play);
+    } else {
+        play();
+    }
+}
+
+// A Value Change card turns its sign keeping its size.
+bool PazaakBoardGUI::flipHandCard(size_t handIndex) {
+    auto session = _game.pazaakSession();
+    if (!session) {
+        return false;
+    }
+    const auto projection = session->boardProjection();
+    const auto &card = projection.playerHand[handIndex];
+    if (!card.definition) {
+        return false;
+    }
+    bool flipped = false;
+    if (card.definition->isSignSelectable()) {
+        const CardSign next = card.selectedSign == CardSign::Positive ? CardSign::Negative : CardSign::Positive;
+        flipped = session->selectPlayerCardSign(handIndex, next);
+    } else if (card.definition->isValueSelectable()) {
+        flipped = session->selectPlayerCardValue(handIndex, -card.selectedValue);
+    }
+    if (flipped) {
+        refresh();
+    }
+    return flipped;
 }
 
 void PazaakBoardGUI::refreshAfterCommand(ActionError error) {
@@ -676,23 +1068,34 @@ void PazaakBoardGUI::refresh() {
     _controls.playerTotal->setTextMessage(std::to_string(projection.playerTotal));
     _controls.opponentTotal->setTextMessage(std::to_string(projection.opponentTotal));
 
-    _controls.playerTurn->setBorderFill("");
-    _controls.opponentTurn->setBorderFill("");
-    _controls.playerTurn->setTextMessage("");
-    _controls.opponentTurn->setTextMessage("");
-    _controls.playerTurn->setVisible(false);
-    _controls.opponentTurn->setVisible(false);
-
-    // Set and match results are never announced with text. They are conveyed
-    // only through the score markers, the resolved board, the authored set and
-    // match audio, and the automatic set transition / final board close. The
-    // turn light marks the active participant while a set is in progress.
+    // The turn light marks the active participant, and stays on the side
+    // that was last until a turn starts. KotOR hides the other light, TSL
+    // shows it off. Set and match results are shown in a box
+    // (playPendingAudio).
     if (projection.playerActive) {
-        _controls.playerTurn->setVisible(true);
-        _controls.playerTurn->setBorderFill(turnLightTexture(tsl));
+        _playerLit = true;
     } else if (projection.opponentActive) {
-        _controls.opponentTurn->setVisible(true);
-        _controls.opponentTurn->setBorderFill(turnLightTexture(tsl));
+        _playerLit = false;
+    }
+    const std::pair<Label *, bool> lights[] {
+        {_controls.playerTurn.get(), _playerLit == true},
+        {_controls.opponentTurn.get(), _playerLit == false},
+    };
+    for (const auto &[light, lit] : lights) {
+        light->setTextMessage("");
+        light->setVisible(lit || tsl);
+        light->setBorderFill(lit ? turnLightTexture(tsl) : (tsl ? "pz_playerliteoff" : ""));
+    }
+
+    // KotOR gives End Turn the keyboard as each set starts.
+    if (session->match()) {
+        const bool setUnderWay = projection.state == PazaakBoardState::PlayerTurn ||
+                                 projection.state == PazaakBoardState::AwaitingOpponentPolicy;
+        const bool setStarting = !_shownState || *_shownState == PazaakBoardState::SetComplete;
+        if (!tsl && setUnderWay && setStarting) {
+            _gui->setActiveControl(*_controls.endTurn);
+        }
+        _shownState = projection.state;
     }
 
     for (size_t i = 0; i < kBoardSize; ++i) {
@@ -700,11 +1103,13 @@ void PazaakBoardGUI::refresh() {
             *_controls.playerBoardButtons[i],
             *_controls.playerBoardLabels[i],
             projection.playerBoard[i],
+            projection.playerStood,
             tsl);
         setBoardSlot(
             *_controls.opponentBoardButtons[i],
             *_controls.opponentBoardLabels[i],
             projection.opponentBoard[i],
+            projection.opponentStood,
             tsl);
     }
     // Every switch control is hidden and cleared first, then only the controls
@@ -744,16 +1149,20 @@ void PazaakBoardGUI::refresh() {
                 playerText,
                 player.playable,
                 tsl);
+            // The hand dims but while the player may play from it.
+            setCardDimmed(*_controls.playerHandButtons[i], !player.playable);
         } else {
             clearCard(
                 *_controls.playerHandButtons[i],
                 *_controls.playerHandLabels[i]);
         }
+        const bool held = player.occupied && !player.used && player.definition;
+        _controls.playerHandButtons[i]->setDraggable(held);
 
-        bool live = player.occupied && !player.used && player.playable && player.definition;
         // Only a sign-selectable card carries a sign switch; fixed cards and the
         // non-switchable specials (Double, both flips, Tiebreaker) carry none.
-        if (live &&
+        // The switches stay on whoever's turn it is.
+        if (held &&
             player.definition->behavior() == CardBehavior::SignSelectable &&
             _controls.flip[i]) {
             _controls.flip[i]->setVisible(true);
@@ -763,7 +1172,7 @@ void PazaakBoardGUI::refresh() {
             anyFlipShown = true;
         }
         // Only a Value Change card carries a value switch.
-        if (live && player.definition->isValueSelectable() && _controls.change[i]) {
+        if (held && player.definition->isValueSelectable() && _controls.change[i]) {
             _controls.change[i]->setVisible(true);
             _controls.change[i]->setDisabled(false);
             anyChangeShown = true;
@@ -815,20 +1224,57 @@ void PazaakBoardGUI::refresh() {
         _controls.opponentScores[i]->setVisible(true);
     }
 
-    _controls.endTurn->setTextMessage("End Turn");
     _controls.endTurn->setDisabled(!projection.canEndTurn);
     _controls.stand->setDisabled(!projection.canStand);
-    _controls.stand->setTextMessage("Stand");
-    if (_controls.forfeit) {
-        _controls.forfeit->setDisabled(
-            !projection.playerActive &&
-            projection.state != PazaakBoardState::UnresolvedBothNine);
-        _controls.forfeit->setTextMessage(
-            projection.state == PazaakBoardState::UnresolvedBothNine
-                ? "Exit"
-                : (projection.forfeitRequested ? "Confirm Forfeit" : "Forfeit"));
-    }
+    colorActionButton(*_controls.endTurn, _endTurnFlash);
+    colorActionButton(*_controls.stand, _standFlash);
     playPendingAudio();
+}
+
+void PazaakBoardGUI::update(float dt) {
+    GameGUI::update(dt);
+    const std::pair<Button *, Flash *> flashes[] {
+        {_controls.endTurn.get(), &_endTurnFlash},
+        {_controls.stand.get(), &_standFlash},
+    };
+    for (const auto &[button, flash] : flashes) {
+        if (button && flash->remaining >= 0.0f) {
+            flash->remaining -= dt;
+            colorActionButton(*button, *flash);
+        }
+    }
+}
+
+void PazaakBoardGUI::startFlash(Flash &flash, const glm::vec3 &color) {
+    flash.remaining = kFlashDuration;
+    flash.color = color;
+}
+
+// While it flashes, the button's colour swings between the dim colour and
+// the flash's; after, it is the enabled or dim colour.
+void PazaakBoardGUI::colorActionButton(Button &button, const Flash &flash) {
+    const bool tsl = _game.isTSL();
+    if (flash.remaining < 0.0f) {
+        setActionColor(button, actionColor(!button.isDisabled(), tsl), tsl);
+        return;
+    }
+    const float blend = (std::sin(flash.remaining * kFlashRate) + 1.0f) * 0.5f;
+    setActionColor(button, actionColor(false, tsl) * (1.0f - blend) + flash.color * blend, tsl);
+}
+
+// KotOR flashes Stand red when the opponent stands, TSL only clicks. Both
+// flash End Turn red when the opponent ends its turn.
+void PazaakBoardGUI::showOpponentEvent(PazaakOpponentEvent event) {
+    auto &sounds = _services.game.guiSounds;
+    if (event == PazaakOpponentEvent::Stand) {
+        if (!_game.isTSL()) {
+            startFlash(_standFlash, kColorRed);
+        }
+        sounds.play(sounds.getOnClick());
+    } else if (event == PazaakOpponentEvent::EndTurn) {
+        startFlash(_endTurnFlash, kColorRed);
+        sounds.play(sounds.getOnClick());
+    }
 }
 
 void PazaakBoardGUI::playPendingAudio() {
@@ -836,9 +1282,23 @@ void PazaakBoardGUI::playPendingAudio() {
     if (!session) {
         return;
     }
-    for (const PazaakPresentationEvent &event : session->takePresentationEvents()) {
+    const auto events = session->takePresentationEvents();
+    // The tutorial's help comes before a set's result.
+    _game.notePazaakTutorial(events);
+    for (const PazaakPresentationEvent &event : events) {
         if (const char *resRef = pazaakAudioResRef(event.type)) {
             playAudio(resRef);
+        }
+        if (event.bust) {
+            playAudio("mgs_warnbust");
+        }
+        // KotOR flashes Stand as the player's draw makes the player stand.
+        if (event.stood && event.participant == Participant::One && !_game.isTSL()) {
+            startFlash(_standFlash, kFlashCyan);
+            colorActionButton(*_controls.stand, _standFlash);
+        }
+        if (auto strRef = pazaakResultStrRef(event.type)) {
+            _game.showPazaakResult(*strRef);
         }
     }
 }
@@ -847,22 +1307,23 @@ void PazaakBoardGUI::playAudio(const std::string &resRef) {
     try {
         auto clip = _services.resource.audioClips.get(resRef);
         if (!clip) {
-            warn("Pazaak audio cue is unavailable: " + resRef);
+            warn("Pazaak audio cue is unavailable: " + resRef, LogChannel::Resources);
             return;
         }
         auto source = playInterfaceSound(_services.audio.mixer, std::move(clip));
         if (!source) {
-            warn("Pazaak audio cue failed to start: " + resRef);
+            warn("Pazaak audio cue failed to start: " + resRef, LogChannel::Resources);
             return;
         }
         _audioSource = std::move(source);
     } catch (const std::exception &e) {
         warn(
             "Pazaak audio cue failed to load: " +
-            resRef +
-            " (" +
-            e.what() +
-            ")");
+                resRef +
+                " (" +
+                e.what() +
+                ")",
+            LogChannel::Resources);
     }
 }
 

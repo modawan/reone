@@ -17,13 +17,16 @@ Listed alphabetically.
 - Brian Allred
 - Eldbury
 - Fernando Urbano
+- FTD
 - loudbytes
 - Luis Cáceres
 - Martin Hauke
 - McChaffee
-- Mykhailo Moroz
-- Nicholas Hugi
+- Mykhailo Moroz (a.k.a. Misha)
+- Nicholas Hugi (a.k.a. Cortisol
+- SammyVimes
 - ShaolinGhost (a.k.a. CrispyW0nton)
+- stonefletcher
 - Synchro
 - Thomas Gao
 - User Sergey

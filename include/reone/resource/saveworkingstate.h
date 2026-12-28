@@ -68,9 +68,17 @@ public:
     /** Creates an unsaved logical state over an empty stable backing. */
     SaveWorkingState();
     explicit SaveWorkingState(const std::filesystem::path &archivePath);
+    /** Creates a durable state of a SAVEGAME.sav that has been read already. */
+    explicit SaveWorkingState(ByteBuffer archive);
 
     std::optional<Resource> find(const ResourceId &id) const;
     bool contains(const ResourceId &id) const;
+    /**
+     * Whether both states hold the very same entry under the id, or neither
+     * holds one. Decided without reading it, so equal bytes stored twice
+     * count as different entries.
+     */
+    bool holdsSameEntry(const SaveWorkingState &other, const ResourceId &id) const;
 
     const std::unordered_set<ResourceId> &resourceIds() const {
         return _resourceIds;

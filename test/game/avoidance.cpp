@@ -239,7 +239,6 @@ TEST(CreatureAvoidance, a_cast_with_no_clear_line_and_no_path_gives_up) {
     int tick = 0;
     for (; tick < 30 * 30 && !fixture.pc->actions().empty(); ++tick) {
         fixture.pc->update(kTick);
-        fixture.game->combat().update(kTick);
     }
 
     EXPECT_TRUE(fixture.pc->actions().empty()) << "cast still queued after " << tick << " ticks";

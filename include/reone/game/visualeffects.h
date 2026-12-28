@@ -44,7 +44,29 @@ class AudioClips;
 class Models;
 } // namespace resource
 
+namespace scene {
+class ModelSceneNode;
+}
+
 namespace game {
+
+/** Seconds a model shown once stays after its impact animation, for its last particles to go. */
+constexpr float kImpactModelHold = 3.0f;
+
+/**
+ * Plays the impact animation of a model shown once, if it has one.
+ *
+ * @return the seconds until the model goes
+ */
+float playImpact(scene::ModelSceneNode &model);
+
+/**
+ * Whether a model shown once, \p remaining seconds before it goes, still plays
+ * its impact animation, and so keeps to what it was shown at.
+ */
+inline bool isImpactPlaying(float remaining) {
+    return remaining > kImpactModelHold;
+}
 
 /**
  * Whether \p visualId is one of the visual effects that are beams: those of

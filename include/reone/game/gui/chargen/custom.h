@@ -23,6 +23,8 @@
 
 #include "../../gui.h"
 
+#include "panel.h"
+
 namespace reone {
 
 namespace gui {
@@ -36,28 +38,23 @@ namespace game {
 
 class CharacterGeneration;
 
-class CustomCharacterGeneration : public GameGUI {
+class CustomCharacterGeneration : public CharGenStepPanel {
 public:
+    /** The steps, in order. */
+    static constexpr int kPortraitStep = 0;
+    static constexpr int kAbilitiesStep = 1;
+    static constexpr int kSkillsStep = 2;
+    static constexpr int kFeatsStep = 3;
+    static constexpr int kNameStep = 4;
+    static constexpr int kPlayStep = 5;
+
     CustomCharacterGeneration(
         CharacterGeneration &charGen,
         Game &game,
         ServicesView &services) :
-        GameGUI(game, services),
-        _charGen(charGen) {
+        CharGenStepPanel(charGen, game, services, true) {
         _resRef = guiResRef("custpnl");
     }
-
-    void goToNextStep();
-
-    int step() const { return _step; }
-
-    void setStep(int step);
-
-    /**
-     * Shows the current step as current again, its number and name pulsing,
-     * as when the panel returns from one of the steps' screens.
-     */
-    void refreshStep() { doSetStep(_step); }
 
 private:
     struct Controls {
@@ -86,9 +83,6 @@ private:
 
     Controls _controls;
 
-    CharacterGeneration &_charGen;
-    int _step {0};
-
     void onGUILoaded() override;
 
     void bindControls() {
@@ -115,7 +109,12 @@ private:
         _controls.LBL_NUM6 = findControl<gui::Label>("LBL_NUM6");
     }
 
-    void doSetStep(int step);
+    /**
+     * Going back to the abilities step takes back the character's choices.
+     * In TSL, going back to the skills step takes away its feats, so no
+     * chosen feat makes a skill a class skill there.
+     */
+    void onSteppedBack() override;
 };
 
 } // namespace game

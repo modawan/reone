@@ -41,40 +41,56 @@ static constexpr int kStrRefCustomHelpText = 242;
 static const std::unordered_set<std::string> kPanelControls {"BTN_BACK", "CUST_CHAR_BTN", "LBL_RANALOG", "LB_DESC", "QUICK_CHAR_BTN"};
 /** The controls the panel also shows in KotOR. */
 static const std::unordered_set<std::string> kK1PanelControls {"LBL_DECORATION", "LBL_RBG"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void QuickOrCustom::onGUILoaded() {
     bindControls();
     showOnlyNamedControls(kPanelControls, _game.isTSL() ? kNoTitleControls : kK1PanelControls);
+    // The panel is drawn inside its own extent, which KotOR's art overhangs.
+    _gui->setClipToRoot(true);
 
     _controls.LB_DESC->setProtoMatchContent(true);
+    _controls.LB_DESC->setOwnSound(true);
+    // Both buttons pulse their hilight frame.
+    _controls.QUICK_CHAR_BTN->setHilightPulsing(true, false);
+    _controls.CUST_CHAR_BTN->setHilightPulsing(true, false);
 
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.openClassSelection();
     });
 
+    // A button the pointer or keyboard comes onto is described.
     _controls.QUICK_CHAR_BTN->setOnSelectionChanged([this](bool selected) {
-        if (!selected)
-            return;
-        std::string text(_services.resource.strings.getText(kStrRefQuickHelpText));
-        _controls.LB_DESC->clearItems();
-        _controls.LB_DESC->addTextLinesAsItems(text);
+        if (selected) {
+            describe(kStrRefQuickHelpText);
+        }
     });
     _controls.QUICK_CHAR_BTN->setOnClick([this]() {
         _charGen.startQuick();
     });
-
     _controls.CUST_CHAR_BTN->setOnSelectionChanged([this](bool selected) {
-        if (!selected)
-            return;
-        std::string text(_services.resource.strings.getText(kStrRefCustomHelpText));
-        _controls.LB_DESC->clearItems();
-        _controls.LB_DESC->addTextLinesAsItems(text);
+        if (selected) {
+            describe(kStrRefCustomHelpText);
+        }
     });
     _controls.CUST_CHAR_BTN->setOnClick([this]() {
         _charGen.startCustom();
     });
+
+    // Back never takes the keyboard; Quick holds it first.
+    followKeyboard(*_gui, {"BTN_BACK"});
+    _gui->selectActiveControl(*_controls.QUICK_CHAR_BTN);
+}
+
+void QuickOrCustom::open(bool afresh) {
+    auto active = _gui->activeControl();
+    gui::Control &holder = afresh || !active ? *_controls.QUICK_CHAR_BTN : active->get();
+    _gui->clearActiveControl();
+    _gui->selectActiveControl(holder);
+}
+
+void QuickOrCustom::describe(int strRef) {
+    _controls.LB_DESC->clearItems();
+    _controls.LB_DESC->addTextLinesAsItems(_services.resource.strings.getText(strRef));
 }
 
 } // namespace game

@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cmath>
@@ -133,6 +134,8 @@ struct DamageResolution {
     int percentageResistanceBonus {0};
     int improvedToughnessBonus {0};
     int wookieeEnduranceBonus {0};
+    /** What the resistance feats take off the hit. */
+    int resistanceFeatTotal() const { return percentageResistanceBonus + improvedToughnessBonus + wookieeEnduranceBonus; }
     std::optional<int> resistancePoolRemaining;
     int damageAfterResistance {0};
 
@@ -181,7 +184,7 @@ public:
     /**
      * Resolves damage that is not a weapon hit: the target's immunity, its
      * resistance, counting a Power Attack of \p source, and, for physical
-     * damage, its reduction.
+     * damage whose power is not energy, its reduction.
      */
     void resolve(Object &object, std::optional<std::reference_wrapper<const Creature>> source = std::nullopt);
     /**
@@ -264,15 +267,9 @@ inline int getDamageAmountByType(const std::array<int, 15> &amounts, int flags) 
     return slot < amounts.size() ? amounts[slot] : 0;
 }
 
-/** The sum of the damage event slots that hold damage. */
+/** The damage dealt, which the last damage event slot holds; the others hold its parts. */
 inline int getTotalDamageAmounts(const std::array<int, 15> &amounts) {
-    int result = 0;
-    for (int amount : amounts) {
-        if (amount > 0) {
-            result += amount;
-        }
-    }
-    return result;
+    return std::max(0, amounts.back());
 }
 
 class Creature;
@@ -380,11 +377,6 @@ public:
 
     /** Damage already resolved, of \p amount in \p slot, with no reaction. */
     static std::shared_ptr<DamageEffect> fromResolvedAttackAmount(int amount, size_t slot);
-    /**
-     * A damage shield's retaliation: only the shield's typed slot holds the
-     * amount, and the total stays absent, so it resolves to no damage.
-     */
-    static std::shared_ptr<DamageEffect> fromShieldRetaliation(int amount, int shieldFlags);
 
     EffectApplicationResult onApply(Object &object, EffectInstance &instance) override;
 

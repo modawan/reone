@@ -16,6 +16,10 @@
  */
 
 #include "reone/graphics/context.h"
+
+#include <algorithm>
+#include <cmath>
+
 #include "reone/graphics/framebuffer.h"
 #include "reone/graphics/shaderprogram.h"
 #include "reone/graphics/texture.h"
@@ -36,6 +40,55 @@ static constexpr GLenum kColorAttachments[] {
     GL_COLOR_ATTACHMENT5,
     GL_COLOR_ATTACHMENT6,
     GL_COLOR_ATTACHMENT7};
+
+static const char *describeDebugType(GLenum type) {
+    switch (type) {
+    case GL_DEBUG_TYPE_ERROR:
+        return "error";
+    case GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR:
+        return "deprecated";
+    case GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR:
+        return "undefined behaviour";
+    case GL_DEBUG_TYPE_PORTABILITY:
+        return "portability";
+    case GL_DEBUG_TYPE_PERFORMANCE:
+        return "performance";
+    default:
+        return "other";
+    }
+}
+
+static void GLAD_API_PTR onDebugMessage(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei, const GLchar *message, const void *) {
+    const char *format = "GL %s %u: %s";
+    const char *typeName = describeDebugType(type);
+    switch (severity) {
+    case GL_DEBUG_SEVERITY_HIGH:
+        error(LogChannel::Graphics, format, typeName, id, message);
+        break;
+    case GL_DEBUG_SEVERITY_MEDIUM:
+        warn(LogChannel::Graphics, format, typeName, id, message);
+        break;
+    // Low-severity messages are the driver's hints, kept with notifications so
+    // a log at the default level holds only its errors and warnings.
+    case GL_DEBUG_SEVERITY_LOW:
+    case GL_DEBUG_SEVERITY_NOTIFICATION:
+    default:
+        debug(LogChannel::Graphics, format, typeName, id, message);
+        break;
+    }
+}
+
+static void enableDebugOutput() {
+    if (!GLAD_GL_KHR_debug) {
+        warn("No GL debug output: the driver does not support KHR_debug", LogChannel::Graphics);
+        return;
+    }
+    glEnable(GL_DEBUG_OUTPUT);
+    // The callback runs inside the GL call that raised the message, so its
+    // line lands among the ones logged by the work that caused it.
+    glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
+    glDebugMessageCallback(onDebugMessage, nullptr);
+}
 
 void Context::init() {
     if (_inited) {
@@ -60,6 +113,9 @@ void Context::init() {
                                          "  GL_VENDOR: %s\n"
                                          "  Ensure your graphics driver supports OpenGL 4.0 Core Profile.") %
                                      versionStr % rendererStr % vendorStr));
+    }
+    if (_options.debugOutput) {
+        enableDebugOutput();
     }
 
     int maxBuffers;
@@ -219,11 +275,23 @@ std::shared_ptr<Texture> Context::captureScreen(int width, int height) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels->data());
+    // From the viewport's corner.
+    const glm::ivec4 corner = _viewports.empty() ? glm::ivec4(0) : _viewports.top();
+    glReadPixels(corner.x, corner.y, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels->data());
 
     auto texture = std::make_shared<Texture>("screenshot", TextureType::TwoDim, Texture::Properties {});
     texture->setPixels(width, height, PixelFormat::RGB8, Texture::Layer {pixels});
     return texture;
+}
+
+void Context::copyBackBuffer(Texture &destination) {
+    _readFramebuffer.reset();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    glReadBuffer(GL_BACK);
+    bindTexture(destination);
+    // From the viewport's corner.
+    const glm::ivec4 corner = _viewports.empty() ? glm::ivec4(0) : _viewports.top();
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, corner.x, corner.y, destination.width(), destination.height());
 }
 
 void Context::bindUniformBuffer(UniformBuffer &buffer, int index) {
@@ -419,6 +487,25 @@ void Context::withBlendMode(BlendMode mode, const std::function<void()> &block) 
     popBlendMode();
 }
 
+void Context::setScreenPixelSize(glm::ivec2 pixelSize) {
+    if (_viewports.size() != 1 || pixelSize.x <= 0 || pixelSize.y <= 0) {
+        return;
+    }
+    glm::ivec4 viewport {0, 0, pixelSize.x, pixelSize.y};
+    // Unless stretched, the screen keeps its shape: as large as fits,
+    // centred, with black bars beside it or above and below.
+    if (!_options.stretch && _options.width > 0 && _options.height > 0) {
+        const float scale = std::min(
+            pixelSize.x / static_cast<float>(_options.width),
+            pixelSize.y / static_cast<float>(_options.height));
+        const int width = std::min(pixelSize.x, static_cast<int>(std::lround(_options.width * scale)));
+        const int height = std::min(pixelSize.y, static_cast<int>(std::lround(_options.height * scale)));
+        viewport = {(pixelSize.x - width) / 2, (pixelSize.y - height) / 2, width, height};
+    }
+    _viewports.top() = viewport;
+    setViewport(viewport);
+}
+
 void Context::setViewport(glm::ivec4 viewport) {
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 }
@@ -490,6 +577,10 @@ void Context::setBlendMode(BlendMode mode) {
             glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
             glBlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
             break;
+        case BlendMode::Premultiplied:
+            glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
+            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE);
+            break;
         case BlendMode::Normal:
         default:
             glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
@@ -499,8 +590,21 @@ void Context::setBlendMode(BlendMode mode) {
     }
 }
 
-void withScissorRect(IContext &context, int screenHeight, const glm::ivec4 &rect, const std::function<void()> &block, bool clear) {
-    const glm::ivec4 bounds {rect.x, screenHeight - (rect.y + rect.w), rect.z, rect.w};
+glm::vec2 screenPixelScale(const IContext &context, const glm::ivec2 &screenSize) {
+    const glm::ivec4 &viewport = context.viewport();
+    return {
+        screenSize.x > 0 && viewport.z > 0 ? viewport.z / static_cast<float>(screenSize.x) : 1.0f,
+        screenSize.y > 0 && viewport.w > 0 ? viewport.w / static_cast<float>(screenSize.y) : 1.0f};
+}
+
+void withScissorRect(IContext &context, const glm::ivec2 &screenSize, const glm::ivec4 &rect, const std::function<void()> &block, bool clear) {
+    const glm::ivec4 &viewport = context.viewport();
+    const glm::vec2 scale = screenPixelScale(context, screenSize);
+    const int left = viewport.x + static_cast<int>(std::floor(rect.x * scale.x));
+    const int right = viewport.x + static_cast<int>(std::ceil((rect.x + rect.z) * scale.x));
+    const int bottom = viewport.y + static_cast<int>(std::floor((screenSize.y - (rect.y + rect.w)) * scale.y));
+    const int top = viewport.y + static_cast<int>(std::ceil((screenSize.y - rect.y) * scale.y));
+    const glm::ivec4 bounds {left, bottom, std::max(0, right - left), std::max(0, top - bottom)};
     if (clear) {
         context.withScissorTest(bounds, block);
     } else {

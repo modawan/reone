@@ -22,6 +22,7 @@
 #include "SDL3/SDL.h"
 
 #include "reone/system/checkutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 namespace reone {
@@ -51,12 +52,16 @@ DisplayMode Window::desktopMode() {
 }
 
 void Window::init() {
+    R_PROFILE_ZONE("Window::init");
     checkThat(!_inited, "Must not be initialized");
     checkMainThread();
 
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+    if (_options.debugOutput) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
+    }
     int flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (_options.fullscreen) {
         flags |= SDL_WINDOW_FULLSCREEN;
@@ -183,8 +188,17 @@ bool Window::handleKeyDownEvent(const SDL_KeyboardEvent &event) {
 
 // V-Sync follows the option as the options pages change it.
 void Window::swap() {
-    if (_vsync != _options.vsync) {
-        _vsync = _options.vsync;
+    present(_options.vsync);
+}
+
+void Window::swapNow() {
+    present(false);
+}
+
+void Window::present(bool vsync) {
+    R_PROFILE_ZONE("Window::present");
+    if (_vsync != vsync) {
+        _vsync = vsync;
         SDL_GL_SetSwapInterval(_vsync ? 1 : 0);
     }
     SDL_GL_SwapWindow(_window);
@@ -194,8 +208,20 @@ void Window::setRelativeMouseMode(bool isRelative) {
     SDL_SetWindowRelativeMouseMode(_window, isRelative);
 }
 
-void Window::warpMouse(int x, int y) {
-    SDL_WarpMouseInWindow(_window, static_cast<float>(x), static_cast<float>(y));
+glm::ivec2 Window::size() const {
+    glm::ivec2 size {0};
+    SDL_GetWindowSize(_window, &size.x, &size.y);
+    return size;
+}
+
+glm::ivec2 Window::pixelSize() const {
+    glm::ivec2 size {0};
+    SDL_GetWindowSizeInPixels(_window, &size.x, &size.y);
+    return size;
+}
+
+void Window::warpMouse(float x, float y) {
+    SDL_WarpMouseInWindow(_window, x, y);
 }
 
 } // namespace graphics

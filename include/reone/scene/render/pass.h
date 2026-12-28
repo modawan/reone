@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/types.h"
 
 namespace reone {
@@ -34,6 +35,10 @@ class Mesh;
 class Texture;
 
 struct GraphicsOptions;
+struct GrassInstance;
+struct GrassLook;
+struct ParticleInstance;
+struct ParticleLook;
 struct LocalUniforms;
 struct Material;
 
@@ -46,6 +51,11 @@ enum class RenderPassName {
     DirLightShadowsPass,
     PointLightShadows,
     OpaqueGeometry,
+    /**
+     * The blended model meshes, each drawn once over the opaque picture and
+     * writing its depth where it shows, so each hides what is drawn after it.
+     */
+    OrderedBlendedGeometry,
     /** The blended model meshes write their depth, so what they cover stays hidden. */
     BlendedGeometryDepth,
     TransparentGeometry,
@@ -55,22 +65,9 @@ enum class RenderPassName {
 
 enum class ImageAlphaMode {
     Default,
-    Sharpen
-};
-
-struct ParticleInstance {
-    int frame {0};
-    glm::vec3 position {0.0f};
-    glm::vec2 size {0.0f};
-    glm::vec4 color {1.0f};
-    glm::vec3 right {0.0f};
-    glm::vec3 up {0.0f};
-};
-
-struct GrassInstance {
-    int variant {0};
-    glm::vec3 position {0.0f};
-    glm::vec2 lightmapUV {0.0f};
+    Sharpen,
+    /** The image's colours are already multiplied by its alpha, as a 3D view's picture is. */
+    Premultiplied
 };
 
 class IRenderPass {
@@ -106,11 +103,7 @@ public:
                                const glm::mat4 &transformInv,
                                std::optional<float> size) = 0;
 
-    virtual void drawParticles(graphics::Texture &texture,
-                               graphics::FaceCullMode faceCulling,
-                               bool premultipliedAlpha,
-                               const glm::ivec2 &gridSize,
-                               const std::vector<ParticleInstance> &particles) = 0;
+    virtual void drawParticles(const graphics::ParticleLook &look, const std::vector<graphics::ParticleInstance> &instances) = 0;
 
     /** Draws a projected beam's geometry in a flat translucent colour. */
     virtual void drawProjectedBeam(graphics::Mesh &mesh,
@@ -118,11 +111,7 @@ public:
                                    const glm::mat4 &transformInv,
                                    const glm::vec4 &color) = 0;
 
-    virtual void drawGrass(float radius,
-                           float quadSize,
-                           graphics::Texture &texture,
-                           std::optional<std::reference_wrapper<graphics::Texture>> &lightmap,
-                           const std::vector<GrassInstance> &instances) = 0;
+    virtual void drawGrass(const graphics::GrassLook &look, const std::vector<graphics::GrassInstance> &instances) = 0;
 
     virtual void drawAABB(const std::vector<glm::vec4> &corners) = 0;
 
@@ -137,6 +126,19 @@ public:
 
     /** A plain quad in \p color, at \p position, \p scale across. */
     virtual void drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) = 0;
+
+    /**
+     * Draws \p quads in their order, each as drawImage draws an image, all
+     * of \p texture and tinted by \p color, or, with no texture, each as
+     * drawQuad draws a plain quad; the pass may draw them together. Only
+     * ImageAlphaMode::Sharpen changes how they are drawn; an image of
+     * premultiplied colours is drawn with drawImage.
+     */
+    virtual void drawImages(graphics::Texture *texture,
+                            const std::vector<graphics::ImageQuad> &quads,
+                            glm::vec4 color,
+                            ImageAlphaMode alphaMode = ImageAlphaMode::Default,
+                            int frame = 0) = 0;
 
     void drawIcon(graphics::Texture &texture,
                   const glm::ivec2 &position,

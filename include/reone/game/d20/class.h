@@ -78,10 +78,13 @@ public:
     int getAttackBonus(int level) const;
 
     /**
-     * @return defense bonus at the class level, from the defense bonus
-     *         table's row level; 0 for a level without a row
+     * The defense bonus table gives level n's bonus in row n in KotOR and, as
+     * the other level tables do, in row n - 1 in TSL.
+     *
+     * @return defense bonus at the class level; 0 below level 1 and for a
+     *         level without a row
      */
-    int getDefenseBonus(int level) const;
+    int getDefenseBonus(int level, bool tsl) const;
 
     ClassType type() const { return _type; }
 
@@ -102,7 +105,11 @@ public:
     int forcedie() const { return _forcedie; }
     const CreatureAttributes &defaultAttributes() const { return _defaultAttributes; }
     int skillPointBase() const { return _skillPointBase; }
-    /** @return whether the class casts spells: only such a class is recommended powers */
+    /**
+     * @return whether the class casts spells: only such a class is
+     *         recommended powers, and only a level of such a class gains
+     *         powers when a creature levels up by itself
+     */
     bool isSpellCaster() const { return _spellCaster; }
     /** @return the feats gained at the class level (featgain.2da row level - 1); 0 without a row */
     int getFeatGain(int level) const;
@@ -119,6 +126,12 @@ public:
     int getPowerGain(int level) const;
     /** @return the feat's list value; the off-list value, 4, for a feat without a row */
     int getFeatListValue(FeatType feat) const;
+
+    /**
+     * @return whether the feat is in the class's feat table: on any of its
+     *         lists but the off-list value
+     */
+    bool isInFeatTable(FeatType feat) const;
 
     /** @return whether a character of the class can take the feat as one of its normal feats */
     bool isNormalFeat(FeatType feat) const {

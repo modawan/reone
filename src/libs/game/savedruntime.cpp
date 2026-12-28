@@ -1009,7 +1009,6 @@ SavedProjectile SavedProjectile::fromGff(const resource::Gff &g, const Serialize
     p.clockwise = g.getBool(field("Clockwise"));
     p.elapsed = g.getFloat(field("Elapsed"));
     p.position = g.getVector(field("Position"));
-    p.velocity = g.getVector(field("Velocity"));
     p.orientation = g.getOrientation(field("Orientation"));
     p.acceleration = g.getVector(field("Acceleration"));
     p.activationDelay = g.getFloat(field("ActivationDelay"));
@@ -1044,7 +1043,7 @@ std::shared_ptr<resource::Gff> SavedProjectile::toGff() const {
         }
         entries.push_back(std::move(entry));
     }
-    return G::Builder().type(0).field(G::Field::newDword64("Id", id)).field(G::Field::newInt("Kind", static_cast<int>(kind))).field(G::Field::newDword("Caster", caster.id)).field(G::Field::newDword("Weapon", weapon.id)).field(G::Field::newInt("Spell", spellId)).field(G::Field::newInt("Path", path)).field(G::Field::newResRef("Model", model)).field(G::Field::newInt("Leg", leg)).field(G::Field::newByte("Released", released)).field(G::Field::newByte("Clockwise", clockwise)).field(G::Field::newFloat("Elapsed", elapsed)).field(G::Field::newVector("Position", position)).field(G::Field::newVector("Velocity", velocity)).field(G::Field::newVector("Acceleration", acceleration)).field(G::Field::newFloat("ActivationDelay", activationDelay)).field(G::Field::newFloat("TravelRate", travelRate)).field(G::Field::newCExoString("SourceHook", sourceHook)).field(G::Field::newCExoString("TargetHook", targetHook)).field(G::Field::newInt("CombatResult", combatResult)).field(G::Field::newInt("SoundVariant", soundVariant)).field(G::Field::newInt("OrientMode", orientationMode)).field(G::Field::newOrientation("Orientation", orientation)).field(G::Field::newList("Legs", std::move(entries))).build();
+    return G::Builder().type(0).field(G::Field::newDword64("Id", id)).field(G::Field::newInt("Kind", static_cast<int>(kind))).field(G::Field::newDword("Caster", caster.id)).field(G::Field::newDword("Weapon", weapon.id)).field(G::Field::newInt("Spell", spellId)).field(G::Field::newInt("Path", path)).field(G::Field::newResRef("Model", model)).field(G::Field::newInt("Leg", leg)).field(G::Field::newByte("Released", released)).field(G::Field::newByte("Clockwise", clockwise)).field(G::Field::newFloat("Elapsed", elapsed)).field(G::Field::newVector("Position", position)).field(G::Field::newVector("Acceleration", acceleration)).field(G::Field::newFloat("ActivationDelay", activationDelay)).field(G::Field::newFloat("TravelRate", travelRate)).field(G::Field::newCExoString("SourceHook", sourceHook)).field(G::Field::newCExoString("TargetHook", targetHook)).field(G::Field::newInt("CombatResult", combatResult)).field(G::Field::newInt("SoundVariant", soundVariant)).field(G::Field::newInt("OrientMode", orientationMode)).field(G::Field::newOrientation("Orientation", orientation)).field(G::Field::newList("Legs", std::move(entries))).build();
 }
 bool SavedProjectile::bindObjectReferences(const Game &game) {
     const bool live = game.bindSavedObjectReference(caster);
@@ -1117,8 +1116,8 @@ SavedActionRecord SavedActionRecord::fromGff(
         result.parameters.push_back(SavedActionParameter::fromGff(
             *parameter, identityContext));
     }
-    // A conversation pushed back on its way to its partner names the
-    // companion that handed it on by an integer.
+    // A conversation pushed back on its way to its partner names the leader
+    // whose place the player character takes by an integer.
     if (result.type() == SavedActionType::StartConversation && result.parameters.size() == kConversationParameterCount &&
         result.parameters.back().type == static_cast<uint32_t>(SavedActionParameterType::Integer) &&
         std::holds_alternative<int32_t>(result.parameters.back().payload)) {
@@ -1402,9 +1401,9 @@ bool SavedActionRecord::bindObjectReferences(const Game &game) {
     for (size_t index = 0; index < parameters.size(); ++index) {
         auto &parameter = parameters[index];
         // An unequip whose container names no item still runs; it takes
-        // nothing off. A conversation handed on by a companion that is gone
-        // still starts. An item use whose item or target object is gone
-        // still comes back; it fails as it runs.
+        // nothing off. A conversation handed on whose leader is gone still
+        // starts. An item use whose item or target object is gone still comes
+        // back; it fails as it runs.
         if ((type() == SavedActionType::UnequipItem && index == 1) ||
             (type() == SavedActionType::StartConversation && index == 5) ||
             (type() == SavedActionType::ItemCastSpell && (index == 0 || index == 3))) {
@@ -1531,8 +1530,8 @@ SavedExecutionSupport SavedEventRecord::executionSupport() const {
             Signal::UserDefined, Signal::PlayerLevelUp,
             Signal::Entered, Signal::Exited, Signal::ModuleLoaded, Signal::ItemActivated, Signal::ItemAcquired,
             Signal::ItemLost, Signal::EncounterExhausted, Signal::InventoryOpened, Signal::InventoryClosed,
-            Signal::Disarmed, Signal::Used, Signal::InventoryDisturbed, Signal::Locked, Signal::Unlocked, Signal::Clicked,
-            Signal::FailToOpen, Signal::ItemEquipped};
+            Signal::Disarmed, Signal::Used, Signal::MineTriggered, Signal::InventoryDisturbed, Signal::Locked,
+            Signal::Unlocked, Signal::Clicked, Signal::FailToOpen, Signal::ItemEquipped};
         const auto *event = std::get_if<SavedScriptEvent>(&payload);
         if (event && delivered.count(static_cast<Signal>(event->type)) != 0) {
             return SavedExecutionSupport::Executable;

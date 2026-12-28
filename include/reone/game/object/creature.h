@@ -56,229 +56,11 @@ namespace reone {
 namespace resource {
 class Gff;
 class IGffs;
+class ITwoDAs;
 class TwoDA;
 }
 
 namespace game {
-
-/**
- * An armour class effect as the armour class rules read it: its category, an
- * ACBonus, its amount, the race and alignment it answers, the damage it
- * covers, and whether it is a decrease.
- */
-struct ArmorClassEffectData {
-    static constexpr int kDodge = static_cast<int>(ACBonus::Dodge);
-    static constexpr int kArmour = static_cast<int>(ACBonus::ArmourEnchantment);
-    static constexpr int kShield = static_cast<int>(ACBonus::ShieldEnchantment);
-    static constexpr int kDeflection = static_cast<int>(ACBonus::Deflection);
-    static constexpr int kCategoryCount = 5;
-    static constexpr int kAnyRace = static_cast<int>(RacialType::All);
-    /** The selector of an effect against physical damage, as items grant it. */
-    static constexpr int kPhysicalSelector = 0x4007;
-    /** The selector of an effect against every damage type, as scripts grant it. */
-    static constexpr int kAllDamageSelector = 0x2007;
-
-    int category {kDodge};
-    int amount {0};
-    int race {kAnyRace};
-    int lawChaos {0};
-    int goodEvil {0};
-    int selector {kPhysicalSelector};
-    bool decrease {false};
-
-    bool validCategory() const { return category >= kDodge && category < kCategoryCount; }
-    bool unqualified() const { return race == kAnyRace && lawChaos == 0 && goodEvil == 0; }
-
-    /**
-     * Whether the effect counts toward the creature's general armour class.
-     * TSL counts a dodge increase only against physical or every damage type.
-     */
-    bool cached(bool tsl) const {
-        if (!validCategory() || !unqualified()) {
-            return false;
-        }
-        return !tsl || decrease || category != kDodge || selector == kAllDamageSelector || selector == kPhysicalSelector;
-    }
-
-    /**
-     * Whether the effect counts against an attacker of \p attackerRace and
-     * \p attackerAlignment. An effect for every attacker against physical
-     * damage is general, not conditional; the law-chaos qualifier is not
-     * tested. The physical selector matches exactly, and the all-damage
-     * selector matches no single damage type.
-     */
-    bool conditional(int attackerRace, int attackerAlignment, int damageFlags) const {
-        if (race == kAnyRace && goodEvil == 0 && selector == kPhysicalSelector) {
-            return false;
-        }
-        if ((race != kAnyRace && race != attackerRace) ||
-            (goodEvil != 0 && goodEvil != attackerAlignment))
-            return false;
-        return selector == kPhysicalSelector || (selector == 1 && damageFlags == 0) ||
-               (selector == 2 && damageFlags == 1) || (selector == 4 && damageFlags == 2);
-    }
-};
-
-/**
- * Where armour class queries and removals start in the creature's effects:
- * the first armour class increase. It moves only while an increase exists, so
- * it keeps its place once the last increase is gone, and decrease-only scans
- * start there too.
- */
-struct ArmorClassCursor {
-    int position {0};
-
-    template <class ReadType>
-    void update(std::size_t count, ReadType type) {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (type(i) == SavedEffectTypes::acIncrease) {
-                position = static_cast<int>(i);
-                return;
-            }
-        }
-    }
-};
-
-/**
- * The largest amount of \p removed's category that the effects of its kind
- * left from the cursor on still give, \p removed itself excluded. Removing a
- * decrease tests the race alone; removing an increase also tests the
- * alignment. Neither tests the damage selector.
- */
-template <class ReadType, class ReadEffect, class IsRemoved>
-int remainingArmorClassMaximum(const ArmorClassCursor &cursor, std::size_t count,
-                               const ArmorClassEffectData &removed, ReadType type,
-                               ReadEffect effect, IsRemoved isRemoved) {
-    const int kind = removed.decrease ? SavedEffectTypes::acDecrease : SavedEffectTypes::acIncrease;
-    int maximum = 0;
-    for (std::size_t i = cursor.position; i < count; ++i) {
-        // A decrease removal does not skip increases before it either.
-        if (type(i) != kind) {
-            break;
-        }
-        if (isRemoved(i)) {
-            continue;
-        }
-        const auto candidate = effect(i);
-        if (candidate.category == removed.category && candidate.race == ArmorClassEffectData::kAnyRace &&
-            (removed.decrease || candidate.unqualified())) {
-            maximum = std::max(maximum, candidate.amount);
-        }
-    }
-    return maximum;
-}
-
-/**
- * A creature's general armour class from effects, by category, kept as the
- * effects come and go. Dodge amounts add up; any other category keeps its
- * largest amount, and a removal takes what the remaining effects give at that
- * moment. The cache keeps that history, which a maximum taken afresh at query
- * time would not.
- */
-struct ArmorClassCache {
-    std::array<int, ArmorClassEffectData::kCategoryCount> increases {};
-    std::array<int, ArmorClassEffectData::kCategoryCount> decreases {};
-
-    void add(const ArmorClassEffectData &effect, bool tsl) {
-        if (!effect.cached(tsl)) {
-            return;
-        }
-        auto &value = (effect.decrease ? decreases : increases)[effect.category];
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            value += effect.amount;
-        } else if (effect.amount > value) {
-            value = effect.amount;
-        }
-    }
-
-    void remove(const ArmorClassEffectData &effect, bool tsl, int remainingMaximum) {
-        if (!effect.cached(tsl)) {
-            return;
-        }
-        auto &value = (effect.decrease ? decreases : increases)[effect.category];
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            value -= effect.amount;
-        } else {
-            value = remainingMaximum;
-        }
-    }
-
-    /** The dodge bonus, at most 10. */
-    int dodge() const {
-        return std::min(10, increases[ArmorClassEffectData::kDodge] - decreases[ArmorClassEffectData::kDodge]);
-    }
-};
-
-/** The armour class effects that answer one attacker, added to the general ones. */
-struct ConditionalArmorClass {
-    int dodge {0};
-    int deflection {0};
-    int shieldDecrease {0};
-
-    explicit ConditionalArmorClass(const ArmorClassCache &cache) :
-        deflection(cache.increases[ArmorClassEffectData::kDeflection]) {}
-
-    /**
-     * An attacker's armour class leaves out conditional natural, armour and
-     * shield increases. Shield decreases add to the remaining sum; deflection
-     * decreases do not count.
-     */
-    void add(const ArmorClassEffectData &effect, int race, int alignment, int damageFlags) {
-        if (!effect.conditional(race, alignment, damageFlags)) {
-            return;
-        }
-        if (effect.category == ArmorClassEffectData::kDodge) {
-            dodge += effect.decrease ? -effect.amount : effect.amount;
-        }
-        if (!effect.decrease && effect.category == ArmorClassEffectData::kDeflection) {
-            deflection = std::max(deflection, effect.amount);
-        }
-        if (effect.decrease && effect.category == ArmorClassEffectData::kShield) {
-            shieldDecrease = std::max(shieldDecrease, effect.amount);
-        }
-    }
-};
-
-/** The parts of a creature's armour class that effects move. */
-struct ArmorClassParts {
-    int natural {0};
-    int armour {0};
-    int shield {0};
-    int dodgeAndDeflection {0};
-};
-
-/**
- * The armour class parts from the general cache and, \p versus an attacker,
- * the conditional effects. A dodge bonus counts only against a seen attacker.
- * A touch attack ignores natural, worn armour and shield AC and their
- * decreases, but keeps the armour and shield increases.
- */
-inline ArmorClassParts armorClassParts(const ArmorClassCache &cache,
-                                       const ConditionalArmorClass &conditional,
-                                       int natural, int armour, int shield,
-                                       bool versus, bool attackerSeen = true, bool touch = false) {
-    constexpr int kNatural = static_cast<int>(ACBonus::Natural);
-    constexpr int kArmour = ArmorClassEffectData::kArmour;
-    constexpr int kShield = ArmorClassEffectData::kShield;
-    constexpr int kDeflection = ArmorClassEffectData::kDeflection;
-    ArmorClassParts result;
-    if (touch) {
-        result.armour = cache.increases[kArmour];
-        result.shield = cache.increases[kShield];
-    } else {
-        result.natural = natural + cache.increases[kNatural] - cache.decreases[kNatural];
-        result.armour = armour + cache.increases[kArmour] - cache.decreases[kArmour];
-        result.shield = shield + cache.increases[kShield] - cache.decreases[kShield];
-    }
-    if (versus) {
-        result.dodgeAndDeflection = (attackerSeen ? cache.dodge() : 0) + conditional.dodge +
-                                    conditional.deflection + (touch ? 0 : conditional.shieldDecrease);
-    } else {
-        // The general armour class counts both deflection increases and decreases.
-        result.dodgeAndDeflection = cache.dodge() + cache.increases[kDeflection] - cache.decreases[kDeflection];
-    }
-    return result;
-}
 
 struct PowerMenuStatus;
 enum class PowerUnavailableReason;
@@ -295,6 +77,7 @@ class ModuleSnapshotBuilder;
 struct Race;
 struct AttackBonusBreakdown;
 struct DefenseBreakdown;
+struct EffectIconRow;
 struct DeflectionBreakdown;
 struct DamageBreakdown;
 struct PhysicalDamageBonus;
@@ -305,6 +88,18 @@ struct SavingThrowBreakdown {
     int base {0};
     int modifier {0};
     int total() const { return base + modifier; }
+};
+
+/**
+ * A creature's statistics as its character sheet would show them after a
+ * level-up, at the full vitality the level-up restores.
+ */
+struct LevelUpPreview {
+    int maxHitPoints {0};
+    int defense {0};
+    int fortitude {0};
+    int reflex {0};
+    int will {0};
 };
 
 /**
@@ -333,12 +128,35 @@ struct SwingAttack {
     bool killingBlow {false};
 };
 
+/** What a footstep raises from the surface under it. */
+enum class FootstepDisturbance {
+    None,
+    Dust,
+    Splash
+};
+
+/**
+ * A step on dirt raises dust, and one in water, a puddle, swamp or mud a
+ * splash. A creature whose footstep type has wings raises nothing.
+ */
+FootstepDisturbance getFootstepDisturbance(int surfaceMaterial, int footstepType);
+
+/**
+ * The clip a creature turns a bolt aside with: deflection clip \p variant, 1
+ * or 2, of its weapon class, empty when it has none. In TSL only lightsabers,
+ * held in the main hand and in the off hand if any, use the melee classes'
+ * clips, and the rest turn the bolt aside by hand.
+ */
+std::string getBoltDeflectionAnimation(bool tsl, bool creatureModel, CreatureWieldType wield, bool lightsabers, int variant);
+
 class Creature : public Object, public scene::IAnimationEventListener {
 public:
     /** The Fury damage bonus of a creature that is not in a Fury. */
     static constexpr int kNoFuryDamageBonus = -1;
     /** The most experience a creature holds; an addition past it is refused. */
     static constexpr int kMaxExperience = std::numeric_limits<int>::max();
+    /** The experience table's amount for a level no experience reaches. */
+    static constexpr uint32_t kUnreachableExperience = 0xFFFFFFFF;
     /** The SoundSetFile value of a creature record without a voice. */
     static constexpr int kNoSoundSetId = 0xffff;
     /** The node of a character's body model its head is attached at. */
@@ -605,6 +423,8 @@ public:
     void update(float dt) override;
     /** Runs the action queue; with the clock stopped the frame takes no time, so nothing turns. */
     void runActions() override;
+    /** The area's update has yet to come to the creature this frame. */
+    bool isUpdateToCome() const;
     /**
      * The room, by its place in the area's layout, in which the creature's
      * ground was last found; -1 before any.
@@ -630,7 +450,6 @@ public:
      */
     void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction) override;
 
@@ -695,16 +514,11 @@ public:
     void onStateRootApplied(const EffectInstance &pending);
     /**
      * Lays the strongest of the creature's state effects, with \p pending applied or the
-     * effect applied as \p removingOrder going; none restores movement.
+     * effect applied as \p removingOrder going.
      */
     void rebuildStateEffects(std::optional<std::reference_wrapper<const EffectInstance>> pending = std::nullopt, uint64_t removingOrder = 0);
-    /** A holding state stops the creature, remembering how it moved. */
+    /** A holding state stops the creature where it stands. */
     void beginStateImmobilization();
-    /**
-     * A holding state ended: the creature moves again as it did, unless dead or held by
-     * another.
-     */
-    void restoreMovementAfterState();
     /**
      * Lays \p state with its ambient animation state, through the record
      * \p id; the creature's heartbeat becomes due at once.
@@ -735,32 +549,35 @@ public:
     void addEffectIcon(int icon);
     /** Counts one effect showing \p icon fewer. */
     void removeEffectIcon(int icon);
+    /** The creature's effect icons (effecticon.2da rows), by ascending priority and then in the order applied. */
+    std::vector<EffectIconRow> effectIcons() const;
     /** Each damage shield of the creature strikes back at \p attacker. */
     void resolveDamageShields(Creature &attacker);
 
-    /**
-     * Takes \p amount from the whole Force pool, temporary points included, out of the
-     * ordinary points.
-     */
+    /** Takes \p amount from the temporary Force points first, and the rest from the ordinary ones. */
     void damageForcePoints(int amount);
-    /** Heals \p amount Force points against the whole pool, up to the maximum. */
+    /** Heals \p amount ordinary Force points, up to the maximum. */
     void healForcePoints(int amount);
-    /** Adds to the ordinary Force pool without capping it at the maximum. */
-    void addCurrentForcePoints(int amount);
     /** Sets the ordinary Force pool, leaving temporary Force points alone. */
     void setCurrentForcePoints(int amount) { _currentForce = amount; }
     /** The Force point maximum; none for a droid or a creature without a Force-using class. */
     int maxForcePoints() const;
-    void setBodyFuel(bool active) { _bodyFuel = active; }
     void setThrowParryBlocked(bool blocked) { _throwParryBlocked = blocked; }
     bool throwParryBlocked() const { return _throwParryBlocked; }
-    /** Under Body Fuel the Force pool stays full. */
+    /** Under Body Fuel the Force pool is refilled at the end of each round. */
     void refreshBodyFuel();
     /**
      * The Force point cost of \p spell after alignment, Charisma, room and form; \p
      * partyModifiers counts the party terms.
      */
     int adjustedSpellForcePointCost(const Spell &spell, bool partyModifiers) const;
+    /**
+     * The Force point cost the abilities screen shows for \p spell: in TSL
+     * what a cast costs a party member; in KotOR the base cost times the
+     * alignment's multiplier, rounded to the nearest point, which can be a
+     * point more than a cast is charged.
+     */
+    int shownSpellForcePointCost(const Spell &spell) const;
     /** What the Force point cost of \p spell is worked out from; \p partyModifiers counts the party terms. */
     ForcePointCostTerms spellForcePointCostTerms(const Spell &spell, bool partyModifiers) const;
     /** Whether the power menu offers \p spell as ready against \p target, or why not. */
@@ -783,10 +600,7 @@ public:
     void switchImplantMode(int mode);
     /** Whether the creature can pay the cost of \p spell now. */
     bool canPaySpellForcePointCost(const Spell &spell) const;
-    /**
-     * A class of the creature knows the power, and its Force point cost is
-     * within the creature's reach as a query of the power counts it.
-     */
+    /** Whether a class of the creature knows \p spell and the creature can pay its cost now. */
     bool hasAffordableSpell(const Spell &spell) const;
     /**
      * Pays the cost of \p spell, temporary points first, whatever the
@@ -795,12 +609,12 @@ public:
     void paySpellForcePointCost(const Spell &spell);
     /**
      * What a cast of \p spell charges the creature now: its adjusted cost,
-     * shared with vitality under Force Body.
+     * shared with vitality under Force Body and paid in it under Body Fuel.
      */
     ForcePointCharge spellForcePointCharge(const Spell &spell) const;
     /**
      * The Force points a cast of \p spell is recorded as costing: its
-     * adjusted cost, or under Force Body the share of it paid in vitality.
+     * adjusted cost, or under Force Body the share of it paid in Force points.
      */
     int recordedSpellForcePointCost(const Spell &spell) const;
     /** The equipment classes the creature wears, as the Force power equipment masks test them. */
@@ -901,6 +715,11 @@ public:
      * title's maximum, neither dead nor downed.
      */
     bool isLevelUpPending() const;
+    /**
+     * The level the creature's experience reaches by the experience table, up
+     * to the title's maximum, from its own level.
+     */
+    int levelReachedByExperience() const;
     /** The level-up chime may still sound for the creature: from its creation, and again after each level-up. */
     bool isLevelUpChimeArmed() const { return _levelUpChimeArmed; }
     void setLevelUpChimeArmed(bool armed) { _levelUpChimeArmed = armed; }
@@ -915,7 +734,7 @@ public:
     /**
      * The experience table's amount at the creature's level, up to and
      * including the title's maximum level; none past it. The maximum level's
-     * row normally holds 0xFFFFFFFF, the amount no experience reaches.
+     * row normally holds kUnreachableExperience.
      */
     std::optional<uint32_t> getNeededXP() const;
     /**
@@ -1028,17 +847,19 @@ public:
     /** How an object of a faction outside the party regards this creature. */
     int getReputationFrom(Faction sourceFaction) const;
 
-    bool isEncounterCreature() const { return _encounterId != script::kObjectInvalid; }
+    /** The saved reference to the encounter whose wave the creature belongs to. */
+    static constexpr char kSpawnedByReference[] = "SpawnedBy";
+    /** Whether the creature belongs to an encounter's wave. */
+    bool isEncounterCreature() const { return _savedReferences.count(kSpawnedByReference) != 0; }
     /** The creature was spawned by \p encounter. */
     void joinEncounter(const Encounter &encounter);
-    /** The creature no longer counts against its encounter's wave. */
+    /** The creature no longer belongs to its encounter's wave, if it did. */
     void leaveEncounter();
     /**
      * The areas of effect the creature carries join the area it enters,
      * centred on it.
      */
     void placeCarriedAreasOfEffect(Area &area);
-    bool hasLeftEncounter() const { return _leftEncounter; }
 
     /**
      * Keep turning toward an object while standing (kObjectInvalid releases
@@ -1115,16 +936,11 @@ public:
     /** Takes off the effects a death ends. */
     void removeEffectsOnDeath();
 
-    /** An armour class effect was admitted. */
-    void addArmorClassEffect(const EffectInstance &effect);
-    /** An armour class effect is being removed. */
-    void removeArmorClassEffect(const EffectInstance &effect);
-    /** Moves the armour class cursor to the first armour class increase. */
-    void updateArmorClassEffectCursor();
-    void clearArmorClassEffectCache() {
-        _armorClassCache = {};
-        _armorClassCursor = {};
-    }
+    /**
+     * Tells the player that the controlled creature already has an armour
+     * class bonus of the kind that \p effect, about to be applied, gives.
+     */
+    void reportPresentArmorClassBonus(const EffectInstance &effect) const;
 
     /**
      * The pool maximum an ability effect moves: vitality for Constitution,
@@ -1140,6 +956,11 @@ public:
     void followAbilityPool(const EffectInstance &effect, int previousMaximum);
 
     Alignment alignment() const;
+    /**
+     * Whether the creature is in an alignment group (iprp_aligngrp.2da) of an
+     * item property or effect; see Alignment.
+     */
+    bool isInAlignmentGroup(int group) const;
     RacialType racialType() const { return _race; }
     /** The creature's race: its names, ability adjustments and favoured class. */
     const Race &race() const;
@@ -1166,6 +987,12 @@ public:
     bool actsAsPC() const { return _actsAsPC; }
     /** Whether a click to talk leaves the creature facing the way it was. */
     bool isNotReorienting() const { return _notReorienting; }
+    /** A faction modifier holds the creature: a click doesn't talk to it. */
+    bool isConfused() const { return _confused; }
+    /** The object DoDoorAction told the creature to ignore, a door or not: its walls don't stop the creature's walk. */
+    uint32_t ignoredObject() const { return _ignoredObject; }
+    void setIgnoredObject(uint32_t door) { _ignoredObject = door; }
+    void setConfused(bool confused) { _confused = confused; }
     void setNotReorienting(bool notReorienting) { _notReorienting = notReorienting; }
     /** Queues a camera command that sets the facing alone. */
     void queueCameraFacing(float facing);
@@ -1190,10 +1017,7 @@ public:
      * own copy. A creature whose record does not carry IsPC is a player
      * character.
      */
-    void setPC(bool value) {
-        _isPC = value;
-        _actsAsPC = value;
-    }
+    void setPC(bool value);
     /** The appearance's race label, which picks droid discharges. */
     const std::string &appearanceRace() const { return _appearanceRace; }
     /** The appearance's blood colour: R, G, Y or none. */
@@ -1211,11 +1035,20 @@ public:
      */
     void modifyAlignment(int shift, bool dontModifyNPCs);
     /**
+     * Move the good/evil value to \p value. A TSL party NPC's own alignment
+     * becomes the one its influence brings nearest to the value.
+     */
+    void moveAlignmentTo(int value);
+    /**
      * TSL: a party NPC's good/evil follows from its own alignment, its
      * influence with the player character and the player character's
-     * alignment, Charisma and mastery of a side of the Force.
+     * alignment, lasting Charisma and mastery of a side of the Force. Kreia's
+     * is her own, whatever her influence. Influence never set starts here, at
+     * the companion's base influence.
      */
     void recomputeInfluenceAlignment();
+    /** The same for a creature joining the roster, as the NPC \p npc. */
+    void recomputeInfluenceAlignment(int npc);
     int assignedPuppet() const { return _assignedPuppet; }
     bool isPuppet() const { return _puppet; }
     CombatForm currentForm() const { return _currentForm; }
@@ -1248,6 +1081,8 @@ public:
      * game is paused or a menu is open.
      */
     bool requestSwitchWeapons(bool immediate);
+    /** The weapon swap and the flourish share one second of real time between uses. */
+    bool isSwitchWeaponsCoolingDown() const;
     /** An item used in combat holds back the next item use for three seconds of game time. */
     bool isItemUseCoolingDown() const { return _itemUseCooldown > 0.0f; }
     void startItemUseCooldown();
@@ -1274,8 +1109,21 @@ public:
     /** Set the serialized base maximum and preserve the existing damage. */
     void setMaxHitPoints(int baseHitPoints) override;
     int maxHitPoints() const override;
+    /**
+     * The creature's statistics as its character sheet would show them with
+     * \p levelled, its attributes with the level being gained and the choices
+     * made for it, in place of its own: \p addedHitDie is the hit die of that
+     * level. Its effects, items and own bonuses count as they do now.
+     */
+    LevelUpPreview previewLevelUp(const CreatureAttributes &levelled, int addedHitDie) const;
     /** The Constitution modifier the maximum vitality counts for every level. */
     int vitalityConstitutionModifier() const { return _vitalityConstitutionModifier; }
+    /**
+     * The pools of a creature just read follow their maxima again: once what
+     * it wears is live, and once its saved effects are back. A creature read
+     * without saved state is done at the first.
+     */
+    void followLiveMaxima();
     void setCurrentHitPoints(int hitPoints) override;
 
     /**
@@ -1305,6 +1153,8 @@ public:
     void setPuppet(bool puppet) { _puppet = puppet; }
     void setCurrentForm(CombatForm form) { _currentForm = form; }
     bool isStealthed() const { return _stealthMode; }
+    /** Whether the creature is in stealth mode and able to use the skill. */
+    bool hidesByStealth() const;
     /**
      * Whether the creature, following the party's leader, was within 5 m of
      * it at the party's last tick (see Party::runFollowerScripts). It starts
@@ -1320,7 +1170,8 @@ public:
     void setStealthMode(bool enabled, bool quiet = false);
     /**
      * Newly seeing \p seen: when it is the player character or the controlled
-     * creature, the area loses stealth experience in six seconds.
+     * creature, and this creature is its enemy, the area loses stealth
+     * experience in six seconds.
      */
     void startStealthXPTimer(const Creature &seen);
     /**
@@ -1601,12 +1452,21 @@ public:
     void playOverlayAnimation(AnimationType type);
     void playOverlayAnimation(const std::string &clip);
     /**
+     * Turns a bolt about to arrive aside, as a layer, with the deflection clip
+     * of the weapon class.
+     *
+     * @return false when the creature is dead, or busy with a one-shot
+     */
+    bool playBoltDeflection();
+    /**
      * The variant of a melee attack animation, 1 to 5 in a cinematic exchange, never the last
      * one again, else 1 or 2.
      */
     int selectMeleeAttackVariant(bool cinematic);
 
     void updateModelAnimation();
+    /** Sets the pose afresh as a state comes or goes. */
+    void refreshStatePose();
     /**
      * Each frame a standing creature's loop follows its state: the controlled
      * leader acting freely and following party members are held to their
@@ -1644,12 +1504,14 @@ public:
         Object &displacedReceiver);
     /**
      * Remove the equipment ownership edge for immediate transfer or retirement.
-     * Without the presentation update the model keeps showing the item.
+     * Without the presentation update the model keeps showing the item. A lit
+     * lightsaber goes out, without its power-down sound when \p instant.
      */
-    std::shared_ptr<Item> takeEquippedItem(const std::shared_ptr<Item> &item, bool updatePresentation = true);
+    std::shared_ptr<Item> takeEquippedItem(const std::shared_ptr<Item> &item, bool updatePresentation = true, bool instant = false);
     /**
      * Unequip an Item directly into an explicit owning inventory, joining its
-     * stacks or not as Object::addItem does.
+     * stacks or not as Object::addItem does. It leaves its slot as
+     * takeEquippedItem takes it.
      *
      * @return the Item as it lies in \p receiver, itself or the stack it
      *         joined; none when it could not be moved
@@ -1657,7 +1519,8 @@ public:
     std::shared_ptr<Item> moveEquippedItemTo(
         const std::shared_ptr<Item> &item,
         Object &receiver,
-        ItemStacking stacking = ItemStacking::Join);
+        ItemStacking stacking = ItemStacking::Join,
+        bool instant = false);
 
     std::shared_ptr<Item> getEquippedItem(int slot) const;
     /** The first item worn with tag \p tag, in slot order; KotOR has no second weapon set to search. */
@@ -1676,8 +1539,9 @@ public:
     const std::map<int, std::shared_ptr<Item>> &equipment() const { return _equipment; }
     /**
      * Runs \p evaluate while the creature answers as though it wore
-     * \p equipment, then restores its own. Nothing is equipped or unequipped:
-     * effects, ownership and presentation stay as they are.
+     * \p equipment, with the effects that gives, then restores its own.
+     * Nothing is equipped or unequipped: ownership and presentation stay as
+     * they are, and no effect is applied or removed.
      */
     void evaluateWithEquipment(
         std::map<int, std::shared_ptr<Item>> equipment,
@@ -1693,8 +1557,10 @@ public:
     std::optional<int> appearanceBodyBagRow() const { return _appearanceBodyBag; }
     /** The appearance's delay in milliseconds before a destroyed body fades; blank keeps the corpse. */
     std::optional<int> fadeDelayOnDeath() const { return _fadeDelayOnDeath; }
-    /** The items a body leaves in its bag: droppable equipment of the first fourteen slots (sixteen in TSL), then droppable inventory. */
+    /** The items a body leaves in its bag: droppable equipment but natural weapons and hide, then droppable inventory. */
     std::vector<std::shared_ptr<Item>> dropableItems() const;
+    /** Whether a body leaves anything in its bag: an item, credits, components or chemicals. */
+    bool leavesLoot() const;
     /** The body shows no weapons in its hands; its equipment is unchanged. */
     void stripHandWeapons();
     /** The bag made when this creature was destroyed, which its kept corpse passes picks to. */
@@ -1705,17 +1571,18 @@ public:
 
     // Pathfinding
     /**
-     * Walk toward \p dest until within \p distance of it. A creature already
-     * within that distance of it, but without a clear line to it, walks all
-     * the way onto it instead, until that walk ends.
+     * Walk toward \p destination until within \p distance of it. A creature
+     * already within that distance of it, but without a clear line to it,
+     * walks all the way onto it instead, until that walk ends. Toward a
+     * destination off the walkable ground it walks as near as it can get.
      * @param pathTarget the object a planned path is recorded as heading for
      * @param straight a new path is planned along the straight line to the
      *        destination, rather than round what lies between
      */
-    bool navigateTo(const glm::vec3 &dest, bool run, float distance, float dt,
+    bool navigateTo(const glm::vec3 &destination, bool run, float distance, float dt,
                     std::optional<std::reference_wrapper<const Object>> pathTarget = std::nullopt,
                     bool straight = false);
-    /** The last navigateTo found no way to its destination. */
+    /** The last navigateTo found no way to its destination, nor any nearer it. */
     bool navigationFailed() const { return _navigationFailed; }
 
     /** Where the creature goes to use an object, and how near that point it must come. */
@@ -1832,6 +1699,8 @@ public:
      * the point, when there is no walkmesh or when the creature is off it.
      */
     std::optional<glm::vec3> walkablePointBeside(const Object &target, const glm::vec3 &point) const;
+    /** Ends the walk an action gave the creature; a push or leap carrying it goes on. */
+    void stopWalking();
     void clearPath();
     /** Gives the path back to \p pathfinder, the area's pool it was planned from. */
     void clearPath(Pathfinder &pathfinder);
@@ -1890,8 +1759,8 @@ public:
 
     /** Refresh the detection rolls when 20 s of play have passed since the last refresh. */
     void refreshPerceptionRolls();
-    /** Whether this creature spots a creature now, reporting a spotted hider. */
-    bool detectsBySight(const Creature &target, bool invisible) const;
+    /** Whether this creature spots a creature now; with \p report, a spotted hider goes to the message log. */
+    bool detectsBySight(const Creature &target, bool invisible, bool report) const;
     /** Whether this creature hears a creature now, through what lies between them; a silenced one is never heard. */
     bool detectsBySound(const Creature &target, bool invisible) const;
     /** Whether a creature this one attacks is one it has detected. */
@@ -1910,8 +1779,10 @@ public:
     void setScriptAILevel(int level);
     /** Returns to the priority the script changed. */
     void resetScriptAILevel();
-    /** Whether a priority-0 creature is still skipping its full perception pass. */
-    bool throttlesPerceptionPass();
+    /** Seconds a priority-0 creature waits past the interval before a full perception pass. */
+    float perceptionDelay() const { return _aiLevel == 0 ? _perceptionDelay : 0.0f; }
+    /** Draws a priority-0 creature's wait for its next full perception pass. */
+    void drawPerceptionDelay();
 
     float perceptionPassTime() const { return _perceptionPassTime; }
     void setPerceptionPassTime(float time) { _perceptionPassTime = time; }
@@ -1949,15 +1820,12 @@ public:
     void restoreBlindnessCounter(int mask, uint64_t removedApplication);
     /**
      * Takes \p bit off once the effect applied as \p removedApplication goes,
-     * and sets it again while another effect of \p type remains. With
-     * \p trueSeeingGivesUltravision, a remaining True Seeing gives
-     * Ultravision instead.
+     * and sets it again while another effect of \p type remains.
      */
     void restoreVisibilityCounter(
         EffectType type,
         int bit,
-        uint64_t removedApplication,
-        bool trueSeeingGivesUltravision = false);
+        uint64_t removedApplication);
     /**
      * Whether one of \p bits is set. A counter that only equipped effects
      * whose item is gone give is off.
@@ -1976,6 +1844,14 @@ public:
      * and sound when \p animate; nothing changes while a script holds them.
      */
     void setLightsabersPowered(bool powered, bool animate);
+    /**
+     * The item put in a hand in combat state or during a conversation lights
+     * as it is put there, with the power-up clip and sound when \p animate;
+     * one lit during a conversation stays lit until combat comes and goes.
+     * Otherwise the combat hold its equip raises lights it, and the hold's end
+     * puts it out. Nothing changes while a script holds the hand items.
+     */
+    void lightItemPutInHand(int slot, bool animate);
     /** A script powers both hand items on or off, and in KotOR holds them so. */
     void overrideLightsabers(int override, bool powered, bool animate);
     /** The item the equipment screen takes out of a slot goes out at once. */
@@ -1990,11 +1866,7 @@ public:
     void broadcastCombatState(uint32_t opponent);
     /** Ends the ordinary invisibility effects an attack breaks. */
     void removeCombatInvisibilityEffects();
-    /**
-     * In TSL ends the mind trick and droid scramble states, walking the
-     * effect list by position: a record a removal moves into the position it
-     * freed is passed over.
-     */
+    /** In TSL ends the mind trick and droid scramble states. */
     void removeMindTrickEffects();
     /**
      * Damage taken while conjuring a power may break the creature's
@@ -2014,11 +1886,16 @@ public:
     bool isDebilitated(bool meditating = false) const;
     bool isTemporarilyDead() const;
     /**
-     * Whether the creature is dead follows its vitality anew, as it must
-     * once it has joined or left the party: a member never is, anyone else
-     * is at the death threshold.
+     * What depends on being in the party follows once the creature has joined
+     * or left it: the level its vitality and Force points count, which is not
+     * balanced for a member, and whether it is dead, which a member never is.
      */
-    void refreshDeath();
+    void onPartyMembershipChanged();
+    /**
+     * The creature is no longer balanced to the player character's level: its
+     * vitality goes back to what it was before balancing scaled it.
+     */
+    void endBalancing();
     /**
      * The creature lies in a dead pose: from its death, a downed party
      * member's included, until it is raised.
@@ -2032,6 +1909,8 @@ public:
      */
     bool isUnableToReact() const;
     EffectId activePoisonEffectId() const { return _activePoisonEffectId; }
+    /** Whether a poison effect holds the creature. */
+    bool isPoisoned() const { return _activePoisonEffectId != kUnassignedEffectId; }
     void setActivePoisonEffectId(EffectId id) { _activePoisonEffectId = id; }
     void clearActivePoisonEffectId(EffectId id) {
         if (_activePoisonEffectId == id) {
@@ -2062,13 +1941,22 @@ public:
     int forcePoints() const { return _forcePoints; }
     int currentForce() const { return _currentForce + _temporaryForcePoints; }
     int currentForceWithoutTemporary() const { return _currentForce; }
-    /** Regenerates \p amount Force points against the whole pool, up to the maximum. */
-    void regenerateForcePoints(int amount);
+    /** Regenerates \p amount ordinary Force points, up to the maximum; in TSL the log leaves out a \p quiet gain. */
+    void regenerateForcePoints(int amount, bool quiet);
     /**
      * Takes a level of \p clazz with \p attributes, filling vitality and adding the Force
      * points it grants.
      */
     void applyLevelUp(CreatureAttributes attributes, CreatureClass &clazz);
+    /**
+     * Gains every level the creature's experience allows in its last class,
+     * making each level's choices as chooseAutoLevelUp does. A level gained
+     * by the player-created character then moves the companions through
+     * their influence, and with \p showLevel the creature's new level floats
+     * over it. The module hears of each level a player character gains once
+     * all are applied.
+     */
+    void autoLevelUp(bool showLevel);
     /**
      * Gains a class at level 0, after any number already held; a class already
      * held is unchanged. Its Pure Good or Evil powers are applied afresh.
@@ -2096,6 +1984,12 @@ public:
      * arriving, until the next path is planned.
      */
     bool walkEndedAtCreature() const { return _avoidance.walkEnded; }
+    /**
+     * Whether the last navigateTo call ended the walk short of its destination,
+     * against a wall in the way (a door included) or a creature, rather than by
+     * arriving.
+     */
+    bool walkEndedShort() const { return _walkEndedShort; }
     void resetBlockingCreature() {
         _avoidance.blocker.reset();
         _avoidance.blockerPosition = glm::vec3(0.0f);
@@ -2147,15 +2041,17 @@ public:
     int lastForcePowerUsed() const { return _lastForcePowerUsed; }
     FeatType getLastCombatFeat() const { return _lastCombatFeat; }
     AttackResultType getLastAttackResult() const { return _lastAttackResult; }
-    int modifiedAttacks() const { return _modifiedAttacks; }
+    /**
+     * The extra attacks the creature's effects give. Bonuses do not add up:
+     * the highest counts, less every reduction.
+     */
+    int modifiedAttacks() const;
     bool hasAssuredHit() const { return _assuredHit; }
     /** Adds TSL's party leadership terms of an attack on \p target. */
     void addPartyLeadershipTerms(AttackBonusBreakdown &result, std::optional<std::reference_wrapper<const Creature>> target) const;
     /**
      * The attack bonus of an attack with \p weapon on \p target.
      *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
      * @param unarmedGloves the gloves an unarmed attack is made with, whose
      *        base item names the Weapon Focus feat when \p weapon is empty
      */
@@ -2163,30 +2059,21 @@ public:
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
         bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt,
         const std::shared_ptr<Item> &unarmedGloves = nullptr) const;
     int getAttackBonus(bool offHand = false) const;
-    /** The touch-attack bonus: none when the right hand holds the other kind of weapon. */
+    /** The touch-attack bonus: a right-hand weapon of the other kind is left out. */
     int getTouchAttackBonus(bool ranged) const;
     /**
-     * The untargeted attack bonus of the equipped hand for a melee or ranged
-     * attack. A melee attack uses the left-hand weapon for the off hand unless
-     * \p doubleBladed, and has none while that weapon is ranged; a ranged attack
-     * has none while the right hand holds a melee weapon. \p meleeTwoWeapon
-     * keeps the two-weapon terms of a melee attack. The hand-specific
-     * modifiers counted are the queried hand's: the off hand's for a melee
-     * off hand, else the on hand's, except that TSL counts the off hand's for
-     * any off hand and the unarmed ones without a right-hand weapon.
+     * The attack bonus of an attack with the held \p weapon, or of an unarmed
+     * one, as the equip screen shows it: all that counts whatever the target.
      */
-    AttackBonusBreakdown getHandAttackBonusBreakdown(
-        bool ranged,
-        bool offHand,
-        bool doubleBladed,
-        bool meleeTwoWeapon) const;
+    AttackBonusBreakdown getShownAttackBonus(const std::shared_ptr<Item> &weapon, bool offHand) const;
     bool hasEffectImmunity(
         ImmunityType immunityType,
         std::optional<std::reference_wrapper<const Creature>> creator = std::nullopt) const;
     int getAbilityEffectModifier(Ability ability) const;
+    /** The ability's modifier without the effects that run out. */
+    int lastingAbilityModifier(Ability ability) const;
     int getEffectiveAbilityScore(Ability ability) const;
     int getEffectiveAbilityModifier(Ability ability) const;
     /** The race's adjustment to \p ability. */
@@ -2210,6 +2097,8 @@ public:
     DefenseBreakdown getDefenseBreakdown(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags, bool touch = false) const;
     int getDefense(std::optional<std::reference_wrapper<const Creature>> attacker, int damageFlags) const;
     int getDefense() const;
+    /** What effects add to the general Defense. */
+    int getArmorClassEffectTotal() const;
     /** Ordinary ranged defense consumes the same permission as active saber throws. */
     bool canParryRangedWeapon(const Creature &shooter, int damageFlags, bool &canReturn) const;
     /**
@@ -2231,8 +2120,6 @@ public:
     SavingThrowBreakdown getSavingThrowBreakdown(
         SavingThrow save, SavingThrowType type = SavingThrowType::All,
         std::optional<std::reference_wrapper<const Object>> versus = std::nullopt) const;
-    /** The saving throw \p save as the character sheet shows it. */
-    int getSavingThrow(SavingThrow save) const;
     /** Add \p delta to the creature's own bonus to \p save. */
     void modifySavingThrowBonus(SavingThrow save, int delta);
     /**
@@ -2255,9 +2142,9 @@ public:
     /** The factor TSL's autobalance applies to the creature's physical damage, 1 without it. */
     int getPhysicalDamageAutoBalanceFactor() const;
     /**
-     * The caster level spells use: the class levels, less negative levels,
-     * balanced in TSL for a creature neither flagged as a player character
-     * nor in the party. The level is a byte.
+     * The level the creature counts as: the class levels, less negative
+     * levels, balanced in TSL for a creature neither flagged as a player
+     * character nor in the party. The level is a byte.
      */
     int getSpellLevel(bool applyNegativeLevels = true) const;
     ForceResistanceState &forceResistance() { return _forceResistance; }
@@ -2267,27 +2154,19 @@ public:
     void getDamageResistanceFeatBonuses(
         int damage,
         DamageResolution &resolution) const;
-    /**
-     * The damage power of an attack: the low byte of its effect attack bonus.
-     *
-     * @param handType the kind of attack whose hand-specific modifiers count;
-     *        by default that of an attack with \p weapon in the given hand
-     */
+    /** The damage power of an attack: its effect attack bonus, none for a net penalty. */
     DamagePower calculateDamagePower(
         std::optional<std::reference_wrapper<const Creature>> target,
         const std::shared_ptr<Item> &weapon,
-        bool offHand,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        bool offHand) const;
     /**
      * Adds the item and effect damage modifiers of one hit and returns the
-     * miscellaneous amount added to its base damage, which KotOR never adds.
+     * miscellaneous amount added to its base damage.
      * The hand-specific modifiers are added by damage type, uncapped, their
      * dice multiplied by \p criticalMultiplier: on a critical hit the on-hand
      * weapon's multiplier, whichever hand attacks, else 1.
      * \p dice chooses whether the modifier dice are rolled or taken at a
-     * fixed face; the lowest face applies to hand-specific dice only.
-     * \p handType is the kind of attack whose hand-specific modifiers count;
-     * by default that of an attack with \p weapon in the given hand.
+     * fixed face; the lowest face applies to the dice of the increases.
      */
     int addPhysicalDamageModifiers(
         DamagePacket &damage,
@@ -2296,8 +2175,7 @@ public:
         const std::shared_ptr<Item> &weapon,
         bool offHand,
         int criticalMultiplier,
-        DamageDiceRoll dice = DamageDiceRoll::Rolled,
-        std::optional<AttackBonus> handType = std::nullopt) const;
+        DamageDiceRoll dice = DamageDiceRoll::Rolled) const;
     /**
      * Whether the weapon in the given hand would damage \p versus: its highest
      * damage after the target's immunity, resistance and reduction, plus its
@@ -2313,21 +2191,31 @@ public:
      */
     int getMaximumWeaponDamage(std::optional<std::reference_wrapper<Object>> versus, bool offHand) const;
     /**
-     * The highest elemental damage bonus of one hit against \p versus, after
-     * its immunity and resistance.
+     * The highest elemental damage bonus of one hit of the given hand against
+     * \p versus, after its immunity and resistance.
      */
-    int getMaximumElementalDamageBonus(Object &versus) const;
+    int getMaximumElementalDamageBonus(Object &versus, bool offHand) const;
+    /**
+     * The most the modifiers of the given hand's attack alone, such as the
+     * enhancement of its \p weapon, add to one hit against \p versus, if
+     * any, before anything mitigates it; with \p physicalOnly, those of
+     * physical types.
+     */
+    int getMaximumHandDamageBonus(
+        const std::shared_ptr<Item> &weapon,
+        bool offHand,
+        std::optional<std::reference_wrapper<Object>> versus,
+        bool physicalOnly) const;
     /**
      * The weapon's size relative to the creature's, from two smaller to one
      * larger; none outside that span or when either size is invalid.
      */
     std::optional<int> getRelativeWeaponSize(const Item &weapon) const;
     /**
-     * The damage range of one hit with \p weapon (none: unarmed) in the given
-     * hand, as shown to the player: the base dice, the Strength term, weapon
-     * specialization and the damage feats, then, with \p includeModifiers, the
-     * untargeted item and effect damage modifiers of the equipped hand. Each
-     * bound is at least one.
+     * The damage range of one hit with the held \p weapon (none: unarmed) in
+     * the given hand, as shown to the player: the base dice and the hit's
+     * ability, feat and form terms, then, with \p includeModifiers, the
+     * untargeted item and effect damage modifiers. Each bound is at least one.
      */
     void getDamageRange(const std::shared_ptr<Item> &weapon, bool offHand, bool includeModifiers, int &minimum, int &maximum) const;
 
@@ -2351,8 +2239,9 @@ public:
     /** Ends the round's bookkeeping at once: releases its attackers, then records it. */
     void finishCombatRound();
     /**
-     * Records the round as the last one: its attack target as the last hostile
-     * target, its action, feat and power.
+     * Records the round as the last one: the target it attacked, or used a
+     * harmful power or item on, as the last hostile target while it lives, and
+     * its action, feat and power.
      */
     void recordCombatRound();
     /**
@@ -2362,9 +2251,9 @@ public:
     void cancelCombat(int runEndRound = 0);
     /**
      * Gives up the fight: the creature and every creature within 250 m it
-     * regards as hostile leave combat and lose their effects (with
-     * retainOwnEffects, the effects each cast on itself stay); the creature
-     * then joins the neutral faction.
+     * regards as hostile leave combat and lose their effects; with
+     * retainOwnEffects, and on party members always, their own effects stay
+     * (see clearAllEffects). The creature then joins the neutral faction.
      */
     void surrenderToEnemies(bool retainOwnEffects);
     /**
@@ -2381,6 +2270,9 @@ public:
     /** The first creature of the area attacking this one, starting the attacker walk. */
     uint32_t getFirstAttacker();
     uint32_t getNextAttacker() { return _attackerList.next(); }
+    /** The outcome a script last recorded for the creature's Force power, or -1. */
+    int lastForcePowerResult() const { return _lastForcePowerResult; }
+    void setLastForcePowerResult(int result) { _lastForcePowerResult = result; }
     int getLastAttackType() const { return _receivedAttack.scriptType(isInCombat()); }
     int getLastAttackMode() const { return _receivedAttack.scriptMode(isInCombat()); }
     /** An attack by \p attackerId arrived, with its round's record and fields when known. */
@@ -2393,12 +2285,11 @@ public:
     /**
      * A party member enters party combat mode from its own live attempted
      * target and leaves it once nothing keeps it there. \p storedCreature is
-     * the creature stored as this member's last target, \p carriedObject the
-     * object other than a creature last stored by this or an earlier member
-     * in combat mode; the leader also holds while a dead target is held.
-     * Returns true when the member left combat mode.
+     * the creature stored as this member's last target; the leader also holds
+     * while a dead target is held. Returns true when the member left combat
+     * mode.
      */
-    bool updatePartyCombatMode(const Creature *storedCreature, const Object *carriedObject, bool holdDeadTarget);
+    bool updatePartyCombatMode(const Creature *storedCreature, bool holdDeadTarget);
     void clearCurrentAttackTarget() { _combatState.attackTarget.reset(); }
     /**
      * At a round's end the creature forgets its attack and spell targets,
@@ -2418,7 +2309,6 @@ public:
     }
     void clearBlockedAttackSight() { _blockedAttackSight.reset(); }
     void setLastAttackResult(AttackResultType result) { _lastAttackResult = result; }
-    void adjustModifiedAttacks(int amount);
     bool applyAssuredHit();
     void removeAssuredHit() { _assuredHit = false; }
     /** The next shot is deflected, sent back when \p returnDamage; false while one is assured. */
@@ -2429,9 +2319,6 @@ public:
 
     // Gold
 
-    void takeGold(int amount);
-
-    int gold() const { return _gold; }
     /** A count the creature holds itself, which counts while it is outside the party. */
     int heldCount(HeldCount count) const;
     /** Sets a count the creature holds itself. */
@@ -2446,7 +2333,11 @@ public:
 
     // END Gold
 
-    /** Script-driven talent queries. Selection does not spend uses or resources. */
+    /**
+     * Whether the creature has a feat, skill or power to use now. Whatever its
+     * classes, it has the powers it knows, its special abilities and those of
+     * its items.
+     */
     bool hasTalent(TalentType type, int id) const;
     /** Whether the class at \p classIndex can still pay \p spell. */
     bool hasSpellUsesLeft(const Spell &spell, size_t classIndex) const;
@@ -2457,8 +2348,10 @@ public:
      */
     bool canLearnPower(SpellType power, ClassType owner) const;
     /**
-     * A random talent the AI may use, of \p category, ranked by challenge rating unless \p
-     * crMax is -1, and not the excluded one; an invalid talent when there is none.
+     * A random talent the AI may use, of \p category and \p inclusion, and not
+     * the excluded one: among those with the highest challenge rating up to
+     * \p crMax, or among all when that is -1. An invalid talent when there is
+     * none. No use or resource is spent.
      */
     std::shared_ptr<Talent> selectTalent(int category, int crMax, int inclusion,
                                          int excludeType, int excludeId) const;
@@ -2503,8 +2396,10 @@ public:
     std::optional<std::pair<std::shared_ptr<Item>, size_t>> itemForPower(int spellId) const;
     /**
      * The object whose inventory holds the creature's items: the player
-     * character for a party member when \p useParty, and while the inventory
-     * menu shows a character; the creature itself otherwise.
+     * character for a party member when \p useParty; in TSL also for any
+     * creature while the equipment page browses a companion; in KotOR also,
+     * when \p useParty, for the roster companion the equipment page browses.
+     * The creature itself otherwise.
      */
     const Object &itemRepositoryOwner(bool useParty = true) const;
 
@@ -2524,7 +2419,7 @@ public:
     void runEndRoundScript();
     /** In TSL restarts the three seconds to the next end-of-round decision. */
     void refreshCombatDecisionTimer();
-    void runAttackedScript(uint32_t attackerId);
+    void runAttackedScript();
 
     bool spawnScriptFired() const { return _spawnScriptFired; }
 
@@ -2541,11 +2436,6 @@ public:
     void setOnEndDialogue(std::string onEndDialogue) { _onEndDialogue = onEndDialogue; }
     /** Runs the end-of-conversation script. */
     void runEndDialogScript();
-    /**
-     * Runs the disturbed script: \p disturber added \p item to the creature's
-     * inventory or removed it, as \p type says.
-     */
-    void runOnDisturbed(uint32_t disturber, InventoryDisturbType type, uint32_t item);
     void setOnBlocked(std::string onBlocked) { _onBlocked = onBlocked; }
     const std::string &onDialogue() const { return _onDialogue; }
     void setOnDialogue(std::string onDialogue) { _onDialogue = onDialogue; }
@@ -2574,8 +2464,11 @@ public:
 
     int furyDamageBonus() const { return _furyDamageBonus; }
     int furySpellState() const { return _furySpellState; }
-    /** Fury or Wookiee Rage of \p spellId starts, with no damage bonus yet. */
-    void applyFuryState(int spellId);
+    /**
+     * Fury or Wookiee Rage of \p spellId starts, with no damage bonus yet; one
+     * that is \p restoring keeps the bonus loaded with the creature.
+     */
+    void applyFuryState(int spellId, bool restoring);
     /** Fury ends. */
     void clearFuryState();
     /** In TSL a running Fury adds a point of damage, up to six. */
@@ -2689,7 +2582,6 @@ private:
     struct ItemPowerSource {
         std::shared_ptr<Item> item;
         size_t property;
-        bool equipped;
     };
 
     /**
@@ -2773,6 +2665,8 @@ private:
     int _appearanceBeforeDisguise {0};
     bool _disguised {false};
     bool _useBackupHead {false};
+    /** Whether it is shown as a hologram (TSL). */
+    bool _hologram {false};
     Gender _gender {Gender::Male};
     /** The portraits.2da row; none for a portrait named by its resref. */
     std::optional<int> _portraitId;
@@ -2794,6 +2688,8 @@ private:
     std::optional<std::string> _livingName;
     EffectId _activePoisonEffectId {kUnassignedEffectId};
     bool _notReorienting {false};
+    bool _confused {false};
+    uint32_t _ignoredObject {script::kObjectInvalid};
     uint8_t _bodyVariation {0};
     /** The texture variation a creature's look starts from. */
     static constexpr int kFirstTextureVariation = 1;
@@ -2810,8 +2706,6 @@ private:
     bool _partyInteract {false};
     int _walkRate {0};
     uint8_t _naturalAC {0};
-    ArmorClassCache _armorClassCache;
-    ArmorClassCursor _armorClassCursor;
     int _forcePoints {0};
     /**
      * LvlStatList: each level of the player character. Its maxima are
@@ -2833,6 +2727,8 @@ private:
      * admitted or removed.
      */
     int _vitalityConstitutionModifier {0};
+    /** The levels balancing adds to the creature's own in its vitality and Force points, as last counted. */
+    int _poolBalancedLevels {0};
     int _refBonus {0};
     int _willBonus {0};
     int _fortBonus {0};
@@ -2843,8 +2739,6 @@ private:
      */
     int _baseCNPCAlignment {0};
     float _challengeRating {0};
-    uint32_t _encounterId {script::kObjectInvalid};
-    bool _leftEncounter {false};
     uint32_t _orientationLock {script::kObjectInvalid};
     bool _engagedExchange {false};
     int _xp {0};
@@ -2901,7 +2795,7 @@ private:
     std::optional<Portrait> _portraitRow;
     /** The good/evil the body and head were last shown for. */
     int _alignmentGoodEvil {0};
-    /** The good/evil texture the head shows; empty while it shows its own. */
+    /** The good/evil or alternate texture the head shows; empty while it shows its own. */
     std::string _headAlignmentTexture;
     /** The evil texture the body shows; empty while it shows its own. */
     std::string _bodyAlignmentTexture;
@@ -2914,6 +2808,8 @@ private:
      * of 70 and 90 and above; empty for a blank cell.
      */
     std::array<std::string, 6> _headAlignmentTextures;
+    /** The texture the head's row names in place of the model's own, in TSL; empty for none. */
+    std::string _headAlternateTexture;
 
     /**
      * The facing the model shows turns toward the facing wanted standing
@@ -2942,6 +2838,14 @@ private:
     /** The walk \p _path was planned for. The path goes when the walk does. */
     std::weak_ptr<ActionQueueNode> _pathNode;
     bool _navigationFailed {false};
+    /** See walkEndedShort. */
+    bool _walkEndedShort {false};
+    /** A destination off the walkable ground, or not at its height, and the end there or near it that the path leads to instead. */
+    struct MovedWalkEnd {
+        glm::vec3 destination;
+        glm::vec3 end;
+    };
+    std::optional<MovedWalkEnd> _movedWalkEnd;
     /** The path under way walks all the way onto its destination. */
     bool _walksOntoPoint {false};
     /**
@@ -3024,7 +2928,6 @@ private:
     bool _movementRestricted {false};
     float _movementRate {1.0f};
     bool _runLimited {false};
-    std::optional<MovementType> _movementTypeBeforeStateImmobilization;
     int _effectState {0};
     int _effectAmbientState {0};
     /**
@@ -3035,11 +2938,11 @@ private:
      * movement. So it can differ from the effects.
      */
     int _effectAIStateMask {kAIStateUnrestricted};
-    bool _bodyFuel {false};
     bool _throwParryBlocked {false};
     EffectId _internalStateEffectId {0};
     EffectId _activeStateRootId {0};
-    std::map<int, int> _effectIconCounts;
+    /** Each effect icon shown and how many effects hold it, in the order the icons are shown. */
+    std::vector<std::pair<int, int>> _effectIconCounts;
     CombatState _combatState;
     std::weak_ptr<Action> _currentCombatAction;
     bool _partyCombatMode {false};
@@ -3049,6 +2952,7 @@ private:
     /** Where the creature last stood when it could not see its attack target. */
     std::optional<glm::vec3> _blockedAttackSight;
     AttackerList _attackerList;
+    int _lastForcePowerResult {-1};
     AttackHistory _receivedAttack;
     CombatStance _combatStance {CombatStance::None};
     /** The kind of the round action most recently dispatched. */
@@ -3070,7 +2974,6 @@ private:
     FeatType _guardStanceFeat {FeatType::Invalid};
     int _lastForcePowerUsed {-1};
     AttackResultType _lastAttackResult {AttackResultType::Invalid};
-    int _modifiedAttacks {0};
     bool _assuredHit {false};
     bool _assuredDeflection {false};
     bool _assuredReturn {false};
@@ -3095,7 +2998,7 @@ private:
     float _cloakRemovalTime {0.0f};
     int _aiLevel {1};
     int _savedAILevel {-1};
-    int _perceptionThrottle {0};
+    float _perceptionDelay {0.0f};
     /** Heartbeat interval (ms), and whether a level-0 creature passed over its last due heartbeat. */
     int _heartbeatInterval {3000};
     bool _heartbeatSkipped {false};
@@ -3177,14 +3080,19 @@ private:
      * loops while it holds it.
      */
     void updateLoopingSounds();
-    bool _lightsaberIdlePowerDownPending {false};
-    Timer _lightsaberIdlePowerDownTimer;
     PoweredHands _poweredHands;
     /**
      * In KotOR a script can hold the hand items as it set them: nothing else
      * powers them on or off until a script lets go.
      */
     bool _handPowerHeld {false};
+    std::string _shownBodyLook; /**< the appearance, model and texture of the body last shown */
+    /**
+     * Hand items stay as they are through a change of equipment or head. A
+     * body that looks different shows them lit in combat state and out
+     * otherwise, at once, unless a script holds them.
+     */
+    void powerHandsOnNewBody();
 
     // Animation
 
@@ -3227,8 +3135,7 @@ private:
 
     /** The appearance follows the ground while alive. */
     bool _groundTiltAppearance {false};
-    /** The tilt last aimed for and the tilt shown, applied beneath the facing. */
-    glm::quat _groundTiltTarget {1.0f, 0.0f, 0.0f, 0.0f};
+    /** The tilt shown, applied beneath the facing. */
     glm::quat _groundTilt {1.0f, 0.0f, 0.0f, 0.0f};
     /** See groundRoomHint. */
     int _groundRoomHint {-1};
@@ -3269,6 +3176,11 @@ private:
     void updateRollingFootstep();
     /** The footstep group of the controlled creature, or of a creature of the creature's size. */
     int footstepSoundGroup() const;
+    /**
+     * The level the creature's experience reaches by the experience table, up
+     * to the title's maximum, from \p level.
+     */
+    int levelReachedFrom(int level) const;
 
     void runDeathScript();
     void runDamagedScript();
@@ -3291,6 +3203,20 @@ private:
      */
     Avoidance plotPathAroundCreature(const std::shared_ptr<Creature> &blocker, Pathfinder &pf, const glm::vec2 &stepDir,
                                      bool &side);
+    /**
+     * Where a walk toward a destination off the walkable ground, or not at its
+     * height, ends: on the ground at that spot, or as near it as the creature
+     * can walk.
+     */
+    std::optional<glm::vec3> walkEndNear(Area &area, const glm::vec3 &destination) const;
+    /**
+     * Plans the path of a walk that ends within \p distance of a
+     * destination, or in _movedWalkEnd for one off the walkable ground. A
+     * creature off that ground itself is first put on it close by.
+     *
+     * @return whether the creature has a path to walk
+     */
+    bool planPath(Area &area, const glm::vec3 &destination, float distance);
     /** Drop any walk under way and plan one along the straight line to a point. */
     void planStraightPath(const glm::vec3 &point);
     /** Gives the path back once the walk it was planned for has left the queue. */
@@ -3319,12 +3245,6 @@ private:
     void playBattleCry();
     /** Pure Good powers at good/evil 100, Pure Evil powers at 0, neither otherwise. */
     void updatePureGoodEvilPowers();
-    /** Takes off the held Pure Good or Pure Evil powers. */
-    void removePureAlignmentPowers(bool good);
-    /** Held powers of the same kind are taken off and applied afresh. */
-    void addPureAlignmentPowers(bool good);
-    /** The weapon swap and the flourish share one second of real time between uses. */
-    bool isSwitchWeaponsCoolingDown() const;
     void startSwitchWeaponsCooldown();
     void updateExcitement();
     void updateForcedMove(float dt);
@@ -3352,8 +3272,8 @@ private:
 
     // Talent selection
 
-    /** Whether the creature can pay a known power when the AI picks a talent. */
-    bool talentPowerAffordable(const Spell &spell) const;
+    /** What a power of \p cost charges the creature under its Body Fuel or Force Body. */
+    ForcePointCharge forcePointChargeFor(int cost) const;
     /** The item properties through which the creature can use a power. */
     std::vector<ItemPowerSource> talentItemPowers() const;
 
@@ -3384,8 +3304,45 @@ private:
     // Saving throws
 
     int getSavingThrowBase(SavingThrow save) const;
-    int getSavingThrowEffectBonus(SavingThrow save, SavingThrowType type,
-                                  const std::optional<std::reference_wrapper<const Object>> &versus) const;
+    /**
+     * The save's base as the creature would have it with \p attributes, its
+     * ability scores counted with the creature's race and effects, and the
+     * feats \p hasFeat answers for.
+     */
+    int getSavingThrowBase(SavingThrow save, const CreatureAttributes &attributes,
+                           const std::function<bool(FeatType)> &hasFeat) const;
+    /** What effects and TSL's rooms add to the save, with \p survival as TSL's Survival bonus. */
+    int savingThrowModifierAgainst(SavingThrow save, SavingThrowType type,
+                                   const std::optional<std::reference_wrapper<const Object>> &versus, int survival) const;
+
+    /**
+     * The maximum vitality the creature would have with \p attributes, a
+     * level after its recorded ones granting \p addedHitDie, the
+     * Constitution modifier \p constitutionModifier and the vitality feats
+     * \p hasVitalityFeat answers for.
+     */
+    int maxHitPointsWith(const CreatureAttributes &attributes, int addedHitDie, int constitutionModifier,
+                         const std::function<bool(FeatType)> &hasVitalityFeat) const;
+    /** TSL: the creature's NPC slot of the party's roster, whose influence it follows; none outside it. */
+    std::optional<int> influenceSlot() const;
+    /**
+     * TSL: how far influence moves the alignment of the NPC \p npc, above 0
+     * toward the light; none for a creature without influence. Influence never
+     * set starts here.
+     */
+    std::optional<int> influencePull(int npc);
+    /** What the creature's effects give the ability, with or without those that run out. */
+    int abilityEffectModifier(Ability ability, bool temporary) const;
+    /** The ability's score with \p attributes' base score, the creature's race and its effects. */
+    int effectiveAbilityScoreWith(const CreatureAttributes &attributes, Ability ability) const;
+    /** The modifier of that score (effectiveAbilityScoreWith). */
+    int effectiveAbilityModifierWith(const CreatureAttributes &attributes, Ability ability) const;
+    /** TSL: Battle Precognition's bonus to Defense with \p attributes. */
+    int battlePrecognitionBonusWith(const CreatureAttributes &attributes) const;
+    /** The Dexterity modifier \p modifier as the rules use it (getDexterityModifier). */
+    int dexterityModifierWith(int modifier, bool armourCapped) const;
+    /** Whether a live bonus feat effect gives the creature the feat. */
+    bool hasBonusFeatEffect(FeatType feat) const;
 
     // END Saving throws
 
@@ -3403,6 +3360,12 @@ private:
 
     void updateLookAt();
     /**
+     * After a model swap, a running look goes on in each model that kept it
+     * and starts in any other with the appearance's head bone; a look no
+     * model holds ends, so a later one at the same object begins afresh.
+     */
+    void restartLookAt();
+    /**
      * The body model and a separate head model; the look runs in whichever has
      * the bone. The list is rebuilt in a buffer the creature keeps.
      */
@@ -3415,7 +3378,7 @@ private:
     /** After its actions, a creature in an area stands on its ground (see Area::groundCreature). */
     void standOnGround();
     void updateGroundTilt();
-    void updateTransform() override;
+    glm::mat4 sceneNodeTransform() const override;
 
     // END Ground tilt
 
@@ -3423,6 +3386,12 @@ private:
 
     std::shared_ptr<scene::ModelSceneNode> buildModel();
     void finalizeModel(scene::ModelSceneNode &body);
+    /**
+     * The reflection texture \p name names, or null where it names none or
+     * the texture is missing. "default" names the default of the area being
+     * built in.
+     */
+    std::shared_ptr<graphics::Texture> environmentMap(const std::string &name) const;
 
     std::string getBodyModelName() const;
     std::string getBodyTextureName() const;
@@ -3432,13 +3401,14 @@ private:
     int headRow(const resource::TwoDA &appearances) const;
     /** Shows the head headRow() now gives. */
     void refreshHead();
-    /** The head model and its good/evil textures, from the head's heads.2da row. */
+    /** The head model and its good/evil and alternate textures, from the head's heads.2da row. */
     void loadHeadProperties(const resource::TwoDA &appearances);
-    /** The head's texture for the creature's good/evil; empty for its own. */
+    /** The head's texture for the creature's good/evil, or else its alternate one; empty for its own. */
     std::string getHeadAlignmentTextureName() const;
     /** The body's evil texture for the creature's good/evil and armour; empty for its own. */
     std::string getEvilBodyTextureName() const;
-    void applyHeadAlignment(scene::ModelSceneNode &head);
+    /** Shows the head in a texture, unless it is empty, shown already or doesn't exist. */
+    void applyHeadTexture(scene::ModelSceneNode &head, std::string name);
     void applyBodyAlignment(scene::ModelSceneNode &body);
     /** Shows the body and head for a good/evil that has changed. */
     void updateAlignmentTextures();
@@ -3489,6 +3459,8 @@ private:
      */
     void setAnimationSource(AnimationSource source);
     void playTopFireForgetAnimation();
+    /** Whether a one-shot of the animation ID plays or waits in the fire-and-forget queue. */
+    bool isOneShotPlayingOrQueued(int id) const;
     /**
      * Whether a flourish plays as the one-shot or waits in the fire-and-forget
      * queue, or the draw layer a flourish plays while moving is still on.
@@ -3518,6 +3490,10 @@ private:
     void playWeaponSound(int weaponSoundRow, const std::string &column);
     /** Plays the creature's body-fall sound for the surface under it. */
     void playFallSound();
+    /** A lightsaber met in a swing throws metal sparks from the body's lightsaber hook. */
+    void presentLightsaberContact();
+    /** A step raises \p disturbance, as presentation only. */
+    void presentFootstep(Area &area, FootstepDisturbance disturbance);
     /** The shown clip is a parry. */
     bool isShowingParry() const;
     void queueLoopTransition(int newId, int oldId, float speed);
@@ -3568,14 +3544,14 @@ private:
     /**
      * The attack penalty of fighting with two weapons when attacking with
      * \p weapon, if any. A light off-hand weapon eases the main hand's
-     * penalty; \p rangedSheet judges it, as the ranged attack value of the
-     * equip screen does, by the right-hand weapon's size.
+     * penalty.
      */
     TwoWeaponPenalty getTwoWeaponAttackPenalty(
         const std::shared_ptr<Item> &weapon,
-        bool offHand,
-        bool rangedSheet = false) const;
+        bool offHand) const;
     int getDuelingBonus() const;
+    /** The Dueling bonus with the feats \p hasFeat answers for, the hands as they are now. */
+    int duelingBonusWith(const std::function<bool(FeatType)> &hasFeat) const;
 
     // END Animation
 
@@ -3638,8 +3614,8 @@ private:
         const SerializedIdentityContext &identityContext,
         bool placedTemplate);
     /**
-     * Credits, chemicals, components and pazaak cards read into the inventory
-     * are acquired as counts.
+     * Credits, chemicals and components read into the inventory, and for the
+     * party pazaak cards, are acquired as counts.
      *
      * @param partyMember whether the creature's record is read as a party
      *        member's: its counts are then the party's
@@ -3658,6 +3634,12 @@ private:
         const std::optional<std::reference_wrapper<const Item>> &source) const;
     std::deque<EffectInstance> rebuildEquippedItemEffects(
         const std::map<int, std::shared_ptr<Item>> &equipment) const;
+    /**
+     * The creature's effects as they would be with \p equipment worn: without
+     * those of items it leaves out, and with those of items it adds.
+     */
+    std::deque<EffectInstance> effectsWithEquipment(
+        const std::map<int, std::shared_ptr<Item>> &equipment) const;
     void refreshVitalityConstitution();
     void followMaximumHitPoints(int previousMaximum);
     /**
@@ -3665,20 +3647,77 @@ private:
      * at -10 or less for a player character, else at 0 or less.
      */
     bool hitPointsAtDeathThreshold() const;
-    void restoreSerializedVitality();
+    /** Whether the creature is dead follows its vitality anew. */
+    void refreshDeath();
+    /** Counts the levels balancing now adds to the creature's own. */
+    int countBalancedLevels() const;
     /**
-     * Takes \p amount from the creature's vitality. Its dealer, when it is
-     * the controlled creature, is shown \p dealt, the damage before the
-     * difficulty weighs it.
+     * Counts the creature's vitality and Force points at the level it has now,
+     * keeping what it has lost of each; a creature still standing stays so,
+     * and one that is down keeps its vitality.
      */
-    void applyHitPointDamage(int amount, int dealt, const std::shared_ptr<Object> &damager,
-                             std::optional<DamageReaction> reaction = std::nullopt);
+    void recountPoolLevel();
+    /**
+     * The pools and their maxima as a loaded creature has them before it wears
+     * what its record lists. The hit points are those the record gives, which
+     * a creature kept at 1 hit point can show more than.
+     */
+    struct LoadedPools {
+        int hitPoints {0};
+        int maxHitPoints {0};
+        int force {0};
+        int maxForce {0};
+    };
+    LoadedPools loadedPools() const;
+    /**
+     * Rebuilds the pools from the record, and returns them as rebuilt.
+     *
+     * @param partyMember whether the record is a party member's, who is not balanced
+     */
+    LoadedPools restoreSerializedVitality(bool partyMember);
+    /**
+     * Takes the pools up by all that wearing the record's items raised their
+     * maxima. A worn ability score moves a pool as it is put on; a feat an
+     * item grants raises the maximum alone. The record leaves out the whole
+     * maximum, so without this a creature wearing such an item would come
+     * back short by the feat's share on every load.
+     */
+    void followWornMaxima(const LoadedPools &before);
+    /**
+     * Moves current vitality and Force points by the change in their maxima
+     * since \p before. Either may be below zero while a creature loads, until
+     * the effects that raise its maximum are back.
+     */
+    void followPoolMaxima(const LoadedPools &before);
+    /** Counts the pools as recountPoolLevel() does, from the maxima of \p before. */
+    void recountPoolLevel(const LoadedPools &before);
+    /**
+     * Takes off any held Pure Good or Pure Evil powers and applies those
+     * good/evil now calls for; the pools follow the maxima from \p before.
+     */
+    void renewPureAlignmentPowers(const LoadedPools &before);
+    /** The pools as loaded, until followLiveMaxima is done with them. */
+    std::optional<LoadedPools> _poolsAwaitingEffects;
+    /**
+     * Takes \p amount from the creature's vitality. A \p kill takes all of it,
+     * whatever the difficulty settings; a min-1-HP creature is still left at
+     * 1 hit point.
+     */
+    void applyHitPointDamage(int amount, const std::shared_ptr<Object> &damager,
+                             std::optional<DamageReaction> reaction = std::nullopt, bool kill = false);
     /**
      * Whether the difficulty settings keep this creature at 1 hit point: they
      * may for a player character.
      */
     bool difficultyKeepsAtOneHitPoint() const;
     int consumeTemporaryHitPoints(int amount);
+    /** Spends \p amount from the temporary Force points, and returns what is left to spend. */
+    int consumeTemporaryForcePoints(int amount);
+    /**
+     * Takes \p spent off what the effects of \p type granted, in the order
+     * they are kept. Returns those with nothing left of their grant.
+     */
+    std::vector<EffectId> debitTemporaryGrants(EffectType type, int spent);
     void updateDeathFromCurrentHitPoints();
     // END Blueprint
 };

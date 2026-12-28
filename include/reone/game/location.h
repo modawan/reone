@@ -60,6 +60,16 @@ public:
             glm::vec3(std::cos(_facing), std::sin(_facing), 0.0f));
     }
 
+    /** Two locations are equal at the same position, facing the same way. */
+    bool equalForScript(const script::EngineType &other) const override {
+        const auto &location = static_cast<const Location &>(other);
+        return _position == location._position && saveOrientation() == location.saveOrientation();
+    }
+    /** A location variable that was never set is at zero, with no orientation. */
+    bool equalsUnsetForScript() const override {
+        return _position == glm::vec3(0.0f) && saveOrientation() == glm::vec3(0.0f);
+    }
+
     void setPosition(glm::vec3 position) { _position = std::move(position); }
     void setFacing(float facing) {
         _facing = facing;

@@ -19,10 +19,12 @@
 
 #include <gmock/gmock.h>
 
+#include "reone/graphics/animation.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/framebuffer.h"
 #include "reone/graphics/meshregistry.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/graphics/pbrtextures.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/statistic.h"
@@ -53,11 +55,13 @@ public:
     MOCK_METHOD(void, blitFramebuffer, (Framebuffer &, Framebuffer &, const glm::ivec4 &, const glm::ivec4 &, int, int, int, FramebufferBlitFilter), (override));
 
     MOCK_METHOD(std::shared_ptr<Texture>, captureScreen, (int, int), (override));
+    MOCK_METHOD(void, copyBackBuffer, (Texture &), (override));
 
     MOCK_METHOD(void, bindUniformBuffer, (UniformBuffer &, int), (override));
     MOCK_METHOD(void, bindTexture, (Texture &, int), (override));
 
     MOCK_METHOD(const glm::ivec4 &, viewport, (), (const override));
+    MOCK_METHOD(void, setScreenPixelSize, (glm::ivec2), (override));
     MOCK_METHOD(DepthTestMode, depthTestMode, (), (const override));
     MOCK_METHOD(bool, depthMask, (), (const override));
     MOCK_METHOD(PolygonMode, polygonMode, (), (const override));
@@ -86,6 +90,9 @@ public:
     MOCK_METHOD(void, withPolygonMode, (PolygonMode, const std::function<void()> &), (override));
     MOCK_METHOD(void, withFaceCullMode, (FaceCullMode, const std::function<void()> &), (override));
     MOCK_METHOD(void, withBlendMode, (BlendMode, const std::function<void()> &), (override));
+
+private:
+    glm::ivec4 _viewport {0};
 };
 
 class MockMeshRegistry : public IMeshRegistry, boost::noncopyable {
@@ -120,9 +127,11 @@ public:
     MockStatistic();
     ~MockStatistic() override;
 
-    MOCK_METHOD(void, resetDrawCalls, (), (override));
+    MOCK_METHOD(void, reset, (), (override));
     MOCK_METHOD(void, incrementDrawCalls, (), (override));
+    MOCK_METHOD(void, addParticles, (int), (override));
     MOCK_METHOD(int, numDrawCalls, (), (const override));
+    MOCK_METHOD(int, numParticles, (), (const, override));
 };
 
 class MockTextureRegistry : public ITextureRegistry,
@@ -139,16 +148,19 @@ public:
     MockUniforms();
     ~MockUniforms() override;
 
-    MOCK_METHOD(void, setGlobals, (const std::function<void(GlobalUniforms &)> &), (override));
-    MOCK_METHOD(void, setLocals, (const std::function<void(LocalUniforms &)> &), (override));
-    MOCK_METHOD(void, setBones, (const std::function<void(BoneUniforms &)> &), (override));
+    MOCK_METHOD(void, setGlobals, (FunctionRef<void(GlobalUniforms &)>), (override));
+    MOCK_METHOD(void, setLocals, (FunctionRef<void(LocalUniforms &)>), (override));
+    MOCK_METHOD(void, setBones, (FunctionRef<void(BoneUniforms &)>), (override));
     MOCK_METHOD(void, setDangly, (const std::vector<glm::vec4> &), (override));
-    MOCK_METHOD(void, setParticles, (const std::function<void(ParticleUniforms &)> &), (override));
-    MOCK_METHOD(void, setGrass, (const std::function<void(GrassUniforms &)> &), (override));
-    MOCK_METHOD(void, setWalkmesh, (const std::function<void(WalkmeshUniforms &)> &), (override));
-    MOCK_METHOD(void, setText, (const std::function<void(TextUniforms &)> &), (override));
-    MOCK_METHOD(void, setScreenEffect, (const std::function<void(ScreenEffectUniforms &)> &), (override));
+    MOCK_METHOD(void, setParticles, (FunctionRef<void(ParticleUniforms &)>), (override));
+    MOCK_METHOD(void, setGrass, (FunctionRef<void(GrassUniforms &)>), (override));
+    MOCK_METHOD(void, setWalkmesh, (FunctionRef<void(WalkmeshUniforms &)>), (override));
+    MOCK_METHOD(void, setText, (FunctionRef<void(TextUniforms &)>, int), (override));
+    MOCK_METHOD(void, setScreenEffect, (FunctionRef<void(ScreenEffectUniforms &)>), (override));
 };
+
+/** A 2D texture of \p pixels. */
+std::shared_ptr<Texture> makeTexture(int width, int height, PixelFormat format, ByteBuffer pixels);
 
 class TestGraphicsModule : boost::noncopyable {
 public:
@@ -179,6 +191,10 @@ public:
         return *_shaderRegistry;
     }
 
+    MockTextureRegistry &textureRegistry() {
+        return *_textureRegistry;
+    }
+
     MockUniforms &uniforms() {
         return *_uniforms;
     }
@@ -198,6 +214,17 @@ private:
 
     std::unique_ptr<GraphicsServices> _services;
 };
+
+/** A node of a model, or of an animation for newClip, at rest at its parent's place and added to the parent, when given. */
+std::shared_ptr<ModelNode> makeNode(uint16_t number, const std::string &name, bool animated, ModelNode *parent);
+
+/** An animation with the nodes and tracks of a tree of model nodes, or with none. */
+std::shared_ptr<Animation> newClip(std::string name,
+                                   float length,
+                                   float transitionTime,
+                                   std::string root,
+                                   const std::shared_ptr<ModelNode> &rootNode,
+                                   std::vector<Animation::Event> events);
 
 } // namespace graphics
 

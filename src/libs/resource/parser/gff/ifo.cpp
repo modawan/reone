@@ -40,7 +40,7 @@ IFO parseIFO(const Gff &gff) {
     }
     strct.Mod_Creator_ID = gff.getInt("Mod_Creator_ID");
     strct.Mod_DawnHour = gff.getUint("Mod_DawnHour");
-    strct.Mod_Description = std::make_pair(gff.getInt("Mod_Description"), gff.getString("Mod_Description"));
+    strct.Mod_Description = gff.getLocText("Mod_Description");
     strct.Mod_DuskHour = gff.getUint("Mod_DuskHour");
     strct.Mod_Entry_Area = gff.getString("Mod_Entry_Area");
     strct.Mod_Entry_Dir_X = gff.getFloat("Mod_Entry_Dir_X");
@@ -52,7 +52,7 @@ IFO parseIFO(const Gff &gff) {
     strct.Mod_ID = gff.getData("Mod_ID");
     strct.Mod_IsSaveGame = gff.getUint("Mod_IsSaveGame");
     strct.Mod_MinPerHour = gff.getUint("Mod_MinPerHour");
-    strct.Mod_Name = std::make_pair(gff.getInt("Mod_Name"), gff.getString("Mod_Name"));
+    strct.Mod_Name = gff.getLocText("Mod_Name");
     strct.Mod_OnAcquirItem = gff.getString("Mod_OnAcquirItem");
     strct.Mod_OnActvtItem = gff.getString("Mod_OnActvtItem");
     strct.Mod_OnClientEntr = gff.getString("Mod_OnClientEntr");

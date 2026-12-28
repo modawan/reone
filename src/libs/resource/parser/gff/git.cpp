@@ -53,11 +53,11 @@ static GIT_Encounter_List_Geometry parseGIT_Encounter_List_Geometry(const Gff &g
 static GIT_WaypointList parseGIT_WaypointList(const Gff &gff) {
     GIT_WaypointList strct;
     strct.Appearance = gff.getUint("Appearance");
-    strct.Description = std::make_pair(gff.getInt("Description"), gff.getString("Description"));
+    strct.Description = gff.getLocText("Description");
     strct.HasMapNote = gff.getUint("HasMapNote");
     strct.LinkedTo = gff.getString("LinkedTo");
-    strct.LocalizedName = std::make_pair(gff.getInt("LocalizedName"), gff.getString("LocalizedName"));
-    strct.MapNote = std::make_pair(gff.getInt("MapNote"), gff.getString("MapNote"));
+    strct.LocalizedName = gff.getLocText("LocalizedName");
+    strct.MapNote = gff.getLocText("MapNote");
     strct.MapNoteEnabled = gff.getUint("MapNoteEnabled");
     strct.Tag = gff.getString("Tag");
     strct.TemplateResRef = gff.getString("TemplateResRef");
@@ -79,7 +79,7 @@ static GIT_TriggerList parseGIT_TriggerList(const Gff &gff) {
     strct.LinkedToModule = gff.getString("LinkedToModule");
     strct.Tag = gff.getString("Tag");
     strct.TemplateResRef = gff.getString("TemplateResRef");
-    strct.TransitionDestin = std::make_pair(gff.getInt("TransitionDestin"), gff.getString("TransitionDestin"));
+    strct.TransitionDestin = gff.getLocText("TransitionDestin");
     strct.XOrientation = gff.getFloat("XOrientation");
     strct.XPosition = gff.getFloat("XPosition");
     strct.YOrientation = gff.getFloat("YOrientation");
@@ -145,7 +145,7 @@ static GIT_Door_List parseGIT_Door_List(const Gff &gff) {
     strct.LinkedToModule = gff.getString("LinkedToModule");
     strct.Tag = gff.getString("Tag");
     strct.TemplateResRef = gff.getString("TemplateResRef");
-    strct.TransitionDestin = std::make_pair(gff.getInt("TransitionDestin"), gff.getString("TransitionDestin"));
+    strct.TransitionDestin = gff.getLocText("TransitionDestin");
     strct.TweakColor = gff.getUint("TweakColor");
     strct.UseTweakColor = gff.getUint("UseTweakColor");
     strct.X = gff.getFloat("X");

@@ -40,6 +40,7 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
+    bool coversScreen() const override;
 
 protected:
     void onStart() override;

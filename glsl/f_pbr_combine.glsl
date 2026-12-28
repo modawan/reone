@@ -86,12 +86,17 @@ void main() {
     bool envmapped;
     bool shadowsEnabled;
     bool fogEnabled;
-    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled);
+    bool unscaledLights;
+    bool litGlow;
+    unpackGeometryFeatures(lightmapSample.a, envmapped, shadowsEnabled, fogEnabled, unscaledLights, litGlow);
     environment *= int(envmapped);
 
-    float shadow = getShadow(eyePos, fragPosWorld, normal, sShadowMap, sShadowMapCube);
-    shadow = max(shadow, 1.0 - rgbToLuma(lightmapSample.rgb));
-    shadow *= int(shadowsEnabled);
+    float unshadowed = shadowsEnabled
+                           ? 1.0 - getShadow(fragPosWorld, uShadowSoft != 0, sShadowMap, sShadowMapCube)
+                           : 1.0;
+    // The lightmap dims the light that falls on a surface, but not the
+    // surface's own glow.
+    float directShare = min(unshadowed, rgbToLuma(lightmapSample.rgb));
 
     float fog = int(fogEnabled) * getFog(fragPosWorld);
 
@@ -125,7 +130,7 @@ void main() {
                     continue;
                 }
                 float attenuation = lightAttenuationQuadratic(uLights[i], lightDist);
-                vec3 radiance = uLights[i].multiplier * attenuation * gammaToLinear(uLights[i].color.rgb);
+                vec3 radiance = lightScale(uLights[i], unscaledLights) * attenuation * gammaToLinear(uLights[i].color.rgb);
                 if (uLights[i].ambientOnly) {
                     irradiance += radiance;
                 } else {
@@ -144,7 +149,11 @@ void main() {
                     vec3 kD = vec3(1.0) - F;
                     kD *= 1.0 - metallic;
 
-                    directD += kD / PI * radiance * NdotL;
+                    // An unscaled light gives a white surface facing it its
+                    // colour, as in Retro, so its diffuse share is not
+                    // divided by pi; its highlight keeps PBR's scale.
+                    float diffuseScale = unscaledLights ? 1.0 : 1.0 / PI;
+                    directD += kD * diffuseScale * radiance * NdotL;
                     directS += spec * radiance * NdotL;
                 }
             }
@@ -163,21 +172,23 @@ void main() {
     }
 
     vec3 selfillumstep = step(1e-4, selfIllumSample.rgb);
-    float selfillumed = max(selfillumstep.x, max(selfillumstep.y, selfillumstep.z));
+    float selfillumed = int(!litGlow) * max(selfillumstep.x, max(selfillumstep.y, selfillumstep.z));
 
-    vec3 color = min(vec3(1.0), ao * ambientD + (1.0 - shadow) * (max(vec3(0.0), directD) + emission)) * albedo;
+    vec3 color = min(vec3(1.0), ao * ambientD + directShare * max(vec3(0.0), directD) + unshadowed * emission) * albedo;
     if (uForceSight != 0) {
         color = forceSightGrey(linearToGamma(color));
     } else {
         color += ao * ambientS;
-        color += (1.0 - selfillumed) * (1.0 - shadow) * max(vec3(0.0), directS);
+        color += (1.0 - selfillumed) * directShare * max(vec3(0.0), directS);
         color = linearToGamma(color);
     }
     color = mix(color, uFogColor.rgb, fog);
 
-    float alpha = step(0.0001, mainTexSample.a);
     vec3 hilights = selfillumed * step(0.95, color) * color;
 
-    fragColor = vec4(color, alpha);
+    // Every pixel that reaches here has a surface drawn, which covers what
+    // is behind it; an environment-mapped surface's texture alpha is its
+    // reflection mask, not its cover.
+    fragColor = vec4(color, 1.0);
     fragHilights = vec4(hilights, 0.0);
 }

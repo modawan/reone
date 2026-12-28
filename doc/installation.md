@@ -1,26 +1,30 @@
 # Installation
 
 Requirements:
-* Compiler with C++17 support (VS2019, GCC, Clang, etc.)
+* Compiler with C++20 support (VS2022, GCC, Clang, etc.)
 * [CMake](https://cmake.org/) ≥ 3.16
 * pkg-config on Linux and macOS
 * OpenGL 4.0-capable graphics driver
 
 Dependencies:
-* [Boost](https://www.boost.org/) ≥ 1.75 (Boost.JSON was [added in 1.75](https://www.boost.org/library/1.75.0/json/))
+* [Boost](https://www.boost.org/) ≥ 1.76 (Boost.Core's `bit_cast` was [added in 1.76](https://www.boost.org/doc/libs/1_76_0/libs/core/doc/html/core/bit.html))
   * Boost.Algorithm
+  * Boost.Core
   * Boost.Endian
   * Boost.Format
   * Boost.Functional
   * Boost.Exception
   * Boost.JSON
   * Boost.Program_options
+  * Boost.Stacktrace, for the backtraces in crash reports and error lines. With Boost 1.85 or later, its `stacktrace_from_exception` library also lets a crash report, or an error logged while an exception is handled, say where the exception was thrown, on Linux and with MSVC. Without it, and on macOS and MinGW, a crash report leaves that part out and an error line gives the stack it was logged from.
 * [SDL 3](https://www.libsdl.org/)
 * [GLM](https://glm.g-truc.net/) (bundled in `extern/glm`)
 * [glad](https://github.com/Dav1dde/glad) (bundled in `extern/glad`)
 * [Dear ImGui](https://github.com/ocornut/imgui) (bundled in `extern/dearimgui`)
 * [OpenAL](https://github.com/kcat/openal-soft)
 * [MAD](https://www.underbit.com/products/mad/)
+* [libFLAC](https://xiph.org/flac/) 1.4.3 or later
+* [libogg](https://xiph.org/ogg/) and [libvorbis](https://xiph.org/vorbis/) 1.3.6 or later
 * [FFmpeg](https://ffmpeg.org/download.html#releases) (unless `ENABLE_MOVIE=OFF`)
 * [wxWidgets](https://www.wxwidgets.org/downloads/) (for launcher and toolkit; CI uses 3.2 on Linux)
 * [GoogleTest / GoogleMock](https://github.com/google/googletest) (unless `BUILD_TESTS=OFF`)
@@ -31,10 +35,10 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 ## Windows
 
-1. Install Visual Studio 2019 or later
+1. Install Visual Studio 2022 or later
 1. Install CMake
 1. Install [vcpkg](https://github.com/microsoft/vcpkg)
-1. Install dependencies: `./vcpkg install --triplet x64-windows boost-algorithm boost-endian boost-format boost-functional boost-exception boost-program-options boost-json sdl3 openal-soft libmad ffmpeg wxwidgets gtest`
+1. Install dependencies: `./vcpkg install --triplet x64-windows boost-algorithm boost-endian boost-format boost-functional boost-exception boost-program-options boost-json boost-stacktrace sdl3 openal-soft libmad libflac libvorbis ffmpeg wxwidgets gtest`
 1. Generate project files: `cmake -B build -S . -A x64 -DCMAKE_TOOLCHAIN_FILE=[path to vcpkg]\scripts\buildsystems\vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows`
 1. Build: `cmake --build build --config RelWithDebInfo`
 
@@ -44,7 +48,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies: `sudo apt install pkg-config libboost-all-dev libsdl3-dev libgl-dev libopenal-dev libmad0-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libwxgtk3.2-dev libgmock-dev`
+1. Install dependencies: `sudo apt install pkg-config libboost-all-dev libsdl3-dev libgl-dev libopenal-dev libmad0-dev libflac-dev libvorbis-dev libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libwxgtk3.2-dev libgmock-dev`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 
@@ -54,7 +58,7 @@ Bundled dependencies do not need to be installed separately. wxWidgets must incl
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies: `sudo dnf install pkgconf-pkg-config boost-devel SDL3-devel mesa-libGL-devel openal-soft-devel libmad-devel ffmpeg-free-devel wxGTK-devel libatomic gmock-devel`
+1. Install dependencies: `sudo dnf install pkgconf-pkg-config boost-devel SDL3-devel mesa-libGL-devel openal-soft-devel libmad-devel flac-devel libvorbis-devel ffmpeg-free-devel wxGTK-devel libatomic gmock-devel`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 
@@ -66,7 +70,7 @@ From source:
 
 1. Install Clang or GCC
 1. Install CMake
-1. Install dependencies (Tumbleweed): `sudo zypper in pkg-config boost-devel libboost_program_options-devel libboost_json-devel SDL3-devel Mesa-libGL-devel openal-soft-devel libmad-devel wxWidgets-3_2-devel gmock`
+1. Install dependencies (Tumbleweed): `sudo zypper in pkg-config boost-devel libboost_program_options-devel libboost_json-devel SDL3-devel Mesa-libGL-devel openal-soft-devel libmad-devel flac-devel libvorbis-devel wxWidgets-3_2-devel gmock`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo -DENABLE_MOVIE=OFF`
 1. Build: `cmake --build build`
 
@@ -77,7 +81,7 @@ From source:
 1. Install Xcode Command Line Tools
 1. Install Homebrew
 1. Install CMake
-1. Install dependencies: `brew install boost sdl3 openal-soft mad ffmpeg wxwidgets googletest pkg-config`
+1. Install dependencies: `brew install boost sdl3 openal-soft mad flac libvorbis ffmpeg wxwidgets googletest pkg-config`
 1. Generate Makefiles: `cmake -B build -S . -DCMAKE_BUILD_TYPE=RelWithDebInfo`
 1. Build: `cmake --build build`
 
@@ -103,3 +107,4 @@ OpenAL Soft is discovered automatically using `brew --prefix openal-soft`; the s
 |ENABLE_MOVIE|Enable movie playback|ON
 |ENABLE_ASAN|Enable address sanitizer (MSVC, Clang)|OFF|
 |REONE_VERSION|Version the applications report|`git describe` of the source|
+|ENABLE_TRACY|Build with the Tracy profiler's client, see [Profiling](profiling.md)|OFF|

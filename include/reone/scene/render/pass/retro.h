@@ -17,6 +17,11 @@
 
 #pragma once
 
+#include <array>
+
+#include "reone/graphics/material.h"
+#include "reone/system/functionref.h"
+
 #include "../pass.h"
 
 namespace reone {
@@ -76,22 +81,14 @@ public:
                        const glm::mat4 &transformInv,
                        std::optional<float> size) override;
 
-    void drawParticles(graphics::Texture &texture,
-                       graphics::FaceCullMode faceCulling,
-                       bool premultipliedAlpha,
-                       const glm::ivec2 &gridSize,
-                       const std::vector<ParticleInstance> &particles) override;
+    void drawParticles(const graphics::ParticleLook &look, const std::vector<graphics::ParticleInstance> &instances) override;
 
     void drawProjectedBeam(graphics::Mesh &mesh,
                            const glm::mat4 &transform,
                            const glm::mat4 &transformInv,
                            const glm::vec4 &color) override;
 
-    void drawGrass(float radius,
-                   float quadSize,
-                   graphics::Texture &texture,
-                   std::optional<std::reference_wrapper<graphics::Texture>> &lightmap,
-                   const std::vector<GrassInstance> &instances) override;
+    void drawGrass(const graphics::GrassLook &look, const std::vector<graphics::GrassInstance> &instances) override;
 
     void drawAABB(const std::vector<glm::vec4> &corners) override;
 
@@ -105,6 +102,19 @@ public:
 
     void drawQuad(const glm::ivec2 &position, const glm::ivec2 &scale, glm::vec4 color) override;
 
+    /** Draws the quads together (graphics::drawImages). */
+    void drawImages(graphics::Texture *texture,
+                    const std::vector<graphics::ImageQuad> &quads,
+                    glm::vec4 color,
+                    ImageAlphaMode alphaMode,
+                    int frame) override;
+
+    /**
+     * Whether transparent models are drawn over the target where they lie,
+     * rather than gathered for the blend of transparent geometry.
+     */
+    void setCompositing(bool compositing) { _compositing = compositing; }
+
 private:
     graphics::GraphicsOptions &_options;
     graphics::IContext &_context;
@@ -113,12 +123,14 @@ private:
     graphics::IMeshRegistry &_meshRegistry;
     graphics::ITextureRegistry &_textureRegistry;
     graphics::IUniforms &_uniforms;
+    bool _compositing {false};
+    // The program each material type is drawn with, found the first time this pass draws the type.
+    std::array<graphics::ShaderProgram *, graphics::kMaterialTypeCount> _programs {};
 
     void applyMaterialToLocals(const graphics::Material &material, graphics::LocalUniforms &locals);
 
-    int materialFeatureMask(const graphics::Material &material) const;
-
-    void withMaterialAppliedToContext(const graphics::Material &material, std::function<void(graphics::ShaderProgram &)> block);
+    void withMaterialAppliedToContext(const graphics::Material &material, FunctionRef<void(graphics::ShaderProgram &)> block);
+    graphics::ShaderProgram &programFor(graphics::MaterialType type);
 };
 
 } // namespace scene

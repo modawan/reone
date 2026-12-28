@@ -25,28 +25,40 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/checkutil.h
     ${TESTS_SOURCE_DIR}/fixtures/archive.h
     ${TESTS_SOURCE_DIR}/fixtures/audio.h
+    ${TESTS_SOURCE_DIR}/fixtures/flac.h
     ${TESTS_SOURCE_DIR}/fixtures/data.h
     ${TESTS_SOURCE_DIR}/fixtures/engine.h
     ${TESTS_SOURCE_DIR}/fixtures/game.h
     ${TESTS_SOURCE_DIR}/fixtures/graphics.h
     ${TESTS_SOURCE_DIR}/fixtures/gui.h
     ${TESTS_SOURCE_DIR}/fixtures/itempresentation.h
+    ${TESTS_SOURCE_DIR}/fixtures/modelfiles.h
     ${TESTS_SOURCE_DIR}/fixtures/movie.h
     ${TESTS_SOURCE_DIR}/fixtures/resource.h
     ${TESTS_SOURCE_DIR}/fixtures/scene.h
     ${TESTS_SOURCE_DIR}/fixtures/script.h
-    ${TESTS_SOURCE_DIR}/fixtures/system.h)
+    ${TESTS_SOURCE_DIR}/fixtures/system.h
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.h)
 
 set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/arbiter.cpp
+    ${TESTS_SOURCE_DIR}/audio/clip.cpp
     ${TESTS_SOURCE_DIR}/audio/context.cpp
     ${TESTS_SOURCE_DIR}/audio/mixer.cpp
+    ${TESTS_SOURCE_DIR}/audio/source.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/flacdecoder.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/mp3decoder.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/opener.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/vorbisdecoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/wavreader.cpp
     ${TESTS_SOURCE_DIR}/fixtures/audio.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/flac.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.cpp
     ${TESTS_SOURCE_DIR}/fixtures/engine.cpp
     ${TESTS_SOURCE_DIR}/fixtures/game.cpp
     ${TESTS_SOURCE_DIR}/fixtures/graphics.cpp
     ${TESTS_SOURCE_DIR}/fixtures/gui.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/modelfiles.cpp
     ${TESTS_SOURCE_DIR}/fixtures/movie.cpp
     ${TESTS_SOURCE_DIR}/fixtures/resource.cpp
     ${TESTS_SOURCE_DIR}/fixtures/scene.cpp
@@ -54,18 +66,22 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/action.cpp
     ${TESTS_SOURCE_DIR}/game/actionactor.cpp
     ${TESTS_SOURCE_DIR}/game/area.cpp
+    ${TESTS_SOURCE_DIR}/game/areamusicplayer.cpp
+    ${TESTS_SOURCE_DIR}/game/autopause.cpp
     ${TESTS_SOURCE_DIR}/game/assigncommand.cpp
     ${TESTS_SOURCE_DIR}/game/avoidance.cpp
+    ${TESTS_SOURCE_DIR}/game/chargenpoints.cpp
     ${TESTS_SOURCE_DIR}/game/cheats.cpp
     ${TESTS_SOURCE_DIR}/game/classselect.cpp
     ${TESTS_SOURCE_DIR}/game/console.cpp
+    ${TESTS_SOURCE_DIR}/game/logconsole.cpp
     ${TESTS_SOURCE_DIR}/game/d20/class.cpp
     ${TESTS_SOURCE_DIR}/game/d20/recommended.cpp
+    ${TESTS_SOURCE_DIR}/game/d20/skills.cpp
     ${TESTS_SOURCE_DIR}/game/d20/spells.cpp
     ${TESTS_SOURCE_DIR}/game/conversation.cpp
     ${TESTS_SOURCE_DIR}/game/computer.cpp
     ${TESTS_SOURCE_DIR}/game/globalnumber.cpp
-    ${TESTS_SOURCE_DIR}/game/iconselection.cpp
     ${TESTS_SOURCE_DIR}/game/mainmenu.cpp
     ${TESTS_SOURCE_DIR}/game/globalfade.cpp
     ${TESTS_SOURCE_DIR}/game/hudinput.cpp
@@ -74,6 +90,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/inventorydisturbed.cpp
     ${TESTS_SOURCE_DIR}/game/equipmentoperation.cpp
     ${TESTS_SOURCE_DIR}/game/equipmentweaponsetlabels.cpp
+    ${TESTS_SOURCE_DIR}/game/k1partyarrowmenus.cpp
     ${TESTS_SOURCE_DIR}/game/effect.cpp
     ${TESTS_SOURCE_DIR}/game/entrylifecycle.cpp
     ${TESTS_SOURCE_DIR}/game/galaxymap.cpp
@@ -93,6 +110,8 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/minigamesession.cpp
     ${TESTS_SOURCE_DIR}/game/modulename.cpp
     ${TESTS_SOURCE_DIR}/game/modulesnapshot.cpp
+    ${TESTS_SOURCE_DIR}/game/moviequeue.cpp
+    ${TESTS_SOURCE_DIR}/game/loadscreenhints.cpp
     ${TESTS_SOURCE_DIR}/game/loadfromsavegame.cpp
     ${TESTS_SOURCE_DIR}/game/savenpcstate.cpp
     ${TESTS_SOURCE_DIR}/game/savegame.cpp
@@ -112,11 +131,13 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/partyselection.cpp
     ${TESTS_SOURCE_DIR}/game/platformroutines.cpp
     ${TESTS_SOURCE_DIR}/game/pathfinder.cpp
+    ${TESTS_SOURCE_DIR}/game/positionlog.cpp
     ${TESTS_SOURCE_DIR}/game/reputes.cpp
     ${TESTS_SOURCE_DIR}/game/room.cpp
     ${TESTS_SOURCE_DIR}/game/rostermaterialization.cpp
     ${TESTS_SOURCE_DIR}/game/runscriptvar.cpp
     ${TESTS_SOURCE_DIR}/game/itemmenubacking.cpp
+    ${TESTS_SOURCE_DIR}/game/idlecycle.cpp
     ${TESTS_SOURCE_DIR}/game/sharedpresentation.cpp
     ${TESTS_SOURCE_DIR}/game/spitempresentation.cpp
     ${TESTS_SOURCE_DIR}/game/statussummary.cpp
@@ -133,9 +154,19 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/graphics/format/tgareader.cpp
     ${TESTS_SOURCE_DIR}/graphics/format/tgawriter.cpp
     ${TESTS_SOURCE_DIR}/graphics/format/tpcreader.cpp
+    ${TESTS_SOURCE_DIR}/graphics/grass.cpp
+    ${TESTS_SOURCE_DIR}/graphics/material.cpp
+    ${TESTS_SOURCE_DIR}/graphics/meshregistry.cpp
+    ${TESTS_SOURCE_DIR}/graphics/model.cpp
     ${TESTS_SOURCE_DIR}/graphics/shadersemantics.cpp
+    ${TESTS_SOURCE_DIR}/graphics/statistic.cpp
     ${TESTS_SOURCE_DIR}/graphics/format/txireader.cpp
+    ${TESTS_SOURCE_DIR}/graphics/imagequad.cpp
     ${TESTS_SOURCE_DIR}/graphics/keyframetrack.cpp
+    ${TESTS_SOURCE_DIR}/graphics/lipanimation.cpp
+    ${TESTS_SOURCE_DIR}/graphics/particles.cpp
+    ${TESTS_SOURCE_DIR}/graphics/textureutil.cpp
+    ${TESTS_SOURCE_DIR}/graphics/visualrandom.cpp
     ${TESTS_SOURCE_DIR}/graphics/walkmesh.cpp
     ${TESTS_SOURCE_DIR}/gui/control/listbox.cpp
     ${TESTS_SOURCE_DIR}/gui/control/imagebutton.cpp
@@ -176,6 +207,8 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/resource/provider/audioclips.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/dialogs.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/gffs.cpp
+    ${TESTS_SOURCE_DIR}/resource/provider/models.cpp
+    ${TESTS_SOURCE_DIR}/resource/provider/preparedslots.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/scripts.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/textures.cpp
     ${TESTS_SOURCE_DIR}/resource/2da.cpp
@@ -185,11 +218,16 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/resource/sourcebuckets.cpp
     ${TESTS_SOURCE_DIR}/resource/sourcelifetimes.cpp
     ${TESTS_SOURCE_DIR}/resource/strings.cpp
+    ${TESTS_SOURCE_DIR}/scene/animationevents.cpp
     ${TESTS_SOURCE_DIR}/scene/emitter.cpp
     ${TESTS_SOURCE_DIR}/scene/graph.cpp
+    ${TESTS_SOURCE_DIR}/scene/grass.cpp
+    ${TESTS_SOURCE_DIR}/scene/hook.cpp
     ${TESTS_SOURCE_DIR}/scene/mesh.cpp
     ${TESTS_SOURCE_DIR}/scene/model.cpp
     ${TESTS_SOURCE_DIR}/scene/particleutil.cpp
+    ${TESTS_SOURCE_DIR}/scene/places.cpp
+    ${TESTS_SOURCE_DIR}/scene/shownmodel.cpp
     ${TESTS_SOURCE_DIR}/scene/walk.cpp
     ${TESTS_SOURCE_DIR}/script/format/ncsreader.cpp
     ${TESTS_SOURCE_DIR}/script/format/ncswriter.cpp
@@ -199,14 +237,20 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/binaryreader.cpp
     ${TESTS_SOURCE_DIR}/system/binarywriter.cpp
     ${TESTS_SOURCE_DIR}/system/cast.cpp
+    ${TESTS_SOURCE_DIR}/system/functionref.cpp
     ${TESTS_SOURCE_DIR}/system/crashreport.cpp
     ${TESTS_SOURCE_DIR}/system/fileutil.cpp
     ${TESTS_SOURCE_DIR}/system/hexutil.cpp
+    ${TESTS_SOURCE_DIR}/system/jobs.cpp
     ${TESTS_SOURCE_DIR}/system/logger.cpp
+    ${TESTS_SOURCE_DIR}/system/lognames.cpp
+    ${TESTS_SOURCE_DIR}/system/logspec.cpp
+    ${TESTS_SOURCE_DIR}/system/memorybudget.cpp
     ${TESTS_SOURCE_DIR}/system/smallset.cpp
     ${TESTS_SOURCE_DIR}/system/smallvector.cpp
     ${TESTS_SOURCE_DIR}/system/stream/fileinput.cpp
     ${TESTS_SOURCE_DIR}/system/stream/fileoutput.cpp
+    ${TESTS_SOURCE_DIR}/system/stream/filereader.cpp
     ${TESTS_SOURCE_DIR}/system/stream/memoryinput.cpp
     ${TESTS_SOURCE_DIR}/system/stream/memoryoutput.cpp
     ${TESTS_SOURCE_DIR}/system/stringbuilder.cpp
@@ -214,10 +258,11 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/textbuffer.cpp
     ${TESTS_SOURCE_DIR}/system/textreader.cpp
     ${TESTS_SOURCE_DIR}/system/textwriter.cpp
-    ${TESTS_SOURCE_DIR}/system/threadpool.cpp
+    ${TESTS_SOURCE_DIR}/system/threadutil.cpp
     ${TESTS_SOURCE_DIR}/system/timer.cpp
     ${TESTS_SOURCE_DIR}/system/unicodeutil.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/audioanalyzer.cpp
+    ${TESTS_SOURCE_DIR}/tools/audio.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/composer.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtree.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtreeoptimizer.cpp)
@@ -239,7 +284,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 else()
     target_precompile_headers(tests PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.h)
 endif()
-target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL)
+target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL ${VORBISENC_TARGET} ${VORBIS_TARGET} ${OGG_TARGET})
 
 if(MSVC)
     target_compile_options(tests PRIVATE /bigobj)

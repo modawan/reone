@@ -24,6 +24,12 @@
 #include "reone/gui/control/progressbar.h"
 #include <array>
 
+namespace reone::graphics {
+
+class IContext;
+
+}
+
 namespace reone::game {
 
 struct InGameMenuFooter {
@@ -36,10 +42,22 @@ struct InGameMenuFooter {
     std::array<Member, 3> members;
     bool subjectPresent {false};
     bool subjectDebilitated {false};
+    /** The beneficial and harmful effects the main portrait stacks; none while it shows a mark. */
+    int beneficialEffects {0};
+    int harmfulEffects {0};
+    /** Whether a poison effect holds the subject, which turns its vitality bar green. */
+    bool subjectPoisoned {false};
     std::string name;
     std::array<std::string, 2> classes;
     std::array<std::string, 2> levels;
-    int vitalityPercent {0};
+    /** The subject's hit points and maximum hit points, which the vitality bar shows. */
+    int hitPoints {0};
+    int maxHitPoints {0};
+    /** The subject's force points and maximum force points, which the force bar shows. */
+    int forcePoints {0};
+    int maxForcePoints {0};
+    /** Whether the portrait buttons may change character now. */
+    bool canChangeCharacter {true};
     /** Whether the party's items hold one not yet seen, which pulses the inventory's plate. */
     bool newItems {false};
     /** Whether the journal has a quest not yet read, which pulses the journal's plate. */
@@ -53,14 +71,30 @@ public:
                    PresentationServices services,
                    std::function<void(InGameMenuTab)> navigate,
                    std::function<InGameMenuFooter()> footer = {},
-                   std::function<void(int)> changeCharacter = {}) :
+                   std::function<bool(int)> changeCharacter = {}) :
         PresentationGUI(gameId, options, services), _navigate(std::move(navigate)), _footer(std::move(footer)), _changeCharacter(std::move(changeCharacter)) {
         _resRef = guiResRef("top");
     }
 
+    /**
+     * A key goes to the page shown and then to the page bar, whose keyboard
+     * holder takes it too, unless a modal panel of the page is up; Return and
+     * Enter go to the page alone, as the bar's buttons take no keyboard of
+     * their own. Any other event goes to the page, and to the bar when the
+     * page does not take it.
+     */
     bool handle(const input::Event &event) override;
+    /** The menu and the page shown hover what is under the pointer. */
+    void hoverOnOpening(glm::ivec2 pointer) override;
     void update(float dt) override;
     void render() override;
+    /** The page shown or the menu's own frame covers the screen. */
+    bool coversScreen() const override;
+    /**
+     * Draws TSL's effect stacks over the main portrait, above the bar, unless
+     * the page covers the bar.
+     */
+    void renderEffectStacks(graphics::IContext &context);
     /** Leaving the menu also leaves its active tab. */
     void clearSelection() override;
 
@@ -69,10 +103,17 @@ public:
     bool available(InGameMenuTab tab) const;
     void changeTab(InGameMenuTab tab);
     InGameMenuTab activeTab() const { return _tab; }
-    std::shared_ptr<gui::Button> getBtnChange2();
-    std::shared_ptr<gui::Button> getBtnChange3();
+    /**
+     * The page bar's keyboard moves to the button of the page shown, which is
+     * selected; nothing changes for a page without a button of its own. The
+     * button sounds as it is entered when \p sound and the keyboard moved.
+     */
+    void selectTabButton(bool sound);
 
 private:
+    /** A footer portrait at \p place (1 or 2) was clicked: control may change, and when it does the page shown shows its character again. */
+    void changeCharacter(int place);
+
     struct Controls {
         std::shared_ptr<gui::Button> BTN_ABI;
         std::shared_ptr<gui::Button> BTN_CHANGE2;
@@ -119,7 +160,6 @@ private:
         std::shared_ptr<gui::Label> LBL_LEVELUP3;
         std::shared_ptr<gui::Label> LBL_LEFT_ARROW;
         std::shared_ptr<gui::Label> LBL_RIGHT_ARROW;
-        std::shared_ptr<gui::Label> LBL_SECTITLE;
         std::shared_ptr<gui::Label> LBL_TOP_CLASS1;
         std::shared_ptr<gui::Label> LBL_TOP_CLASS1LEVEL;
         std::shared_ptr<gui::Label> LBL_TOP_CLASS2;
@@ -138,8 +178,11 @@ private:
     InGameMenuTab _tab {InGameMenuTab::None};
     std::function<void(InGameMenuTab)> _navigate;
     std::function<InGameMenuFooter()> _footer;
-    /** Hands control to the party member a footer portrait shows. */
-    std::function<void(int)> _changeCharacter;
+    /** TSL's footer portrait buttons: control goes to the member at the given party place; whether another member now leads. */
+    std::function<bool(int)> _changeCharacter;
+    /** The main portrait's effect stacks as the footer last showed them. */
+    int _beneficialEffects {0};
+    int _harmfulEffects {0};
 
     void preload(gui::IGUI &gui) override;
     void onGUILoaded() override;
@@ -189,7 +232,6 @@ private:
         _controls.LBL_LEVELUP3 = findControl<gui::Label>("LBL_LEVELUP3");
         _controls.LBL_LEFT_ARROW = findControl<gui::Label>("LBL_LEFT_ARROW");
         _controls.LBL_RIGHT_ARROW = findControl<gui::Label>("LBL_RIGHT_ARROW");
-        _controls.LBL_SECTITLE = findControl<gui::Label>("LBL_SECTITLE");
         _controls.LBL_TOP_CLASS1 = findControl<gui::Label>("LBL_TOP_CLASS1");
         _controls.LBL_TOP_CLASS1LEVEL = findControl<gui::Label>("LBL_TOP_CLASS1LEVEL");
         _controls.LBL_TOP_CLASS2 = findControl<gui::Label>("LBL_TOP_CLASS2");
@@ -199,8 +241,9 @@ private:
     }
 
     void navigate(InGameMenuTab tab);
+    /** The bar's page buttons, each with the page it opens. */
+    std::vector<std::pair<InGameMenuTab, std::shared_ptr<gui::Button>>> tabButtons() const;
     void updateTabButtons();
-    void updateK2SectionTitle();
     /** The footer the owner supplies; an empty one without an owner's. */
     InGameMenuFooter currentFooter() const;
     void refreshK2Footer(const InGameMenuFooter &footer);

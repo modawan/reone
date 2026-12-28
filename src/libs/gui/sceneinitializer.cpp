@@ -17,7 +17,12 @@
 
 #include "reone/gui/sceneinitializer.h"
 
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "reone/resource/provider/models.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
@@ -29,6 +34,13 @@ namespace reone {
 
 namespace gui {
 
+static constexpr char kGUIRoomModel[] = "gui3d_room";
+
+std::shared_ptr<ModelSceneNode> newGUIRoom(ISceneGraph &sceneGraph, resource::IModels &models) {
+    auto room = models.get(kGUIRoomModel);
+    return room ? sceneGraph.newModel(room, ModelUsage::Room) : nullptr;
+}
+
 void SceneInitializer::invoke() {
     std::shared_ptr<ModelSceneNode> model(_modelSupplier(_sceneGraph));
     if (!model) {
@@ -37,6 +49,8 @@ void SceneInitializer::invoke() {
 
     _sceneGraph.clear();
     if (_room) {
+        // The room stands turned half round about the up axis.
+        _room->setLocalTransform(glm::rotate(glm::mat4 {1.0f}, glm::pi<float>(), glm::vec3 {0.0f, 0.0f, 1.0f}));
         _sceneGraph.addRoot(_room);
     }
     _sceneGraph.addRoot(model);
@@ -62,11 +76,12 @@ void SceneInitializer::invoke() {
 
     if (_cameraNodeName.empty()) {
         cameraNode->setLocalTransform(_cameraTransform);
-    } else if (model->getNodeByName(_cameraNodeName)) {
-        model->attach(_cameraNodeName, *cameraNode);
+    } else if (model->findHook(_cameraNodeName)) {
+        model->hang(_cameraNodeName, cameraNode);
         cameraNode->setLocalTransform(_cameraTransform);
     }
-    _sceneGraph.setActiveCamera(cameraNode.get());
+    cameraNode->setWorldOffset(_cameraWorldOffset);
+    _sceneGraph.setActiveCamera(std::move(cameraNode));
 }
 
 SceneInitializer &SceneInitializer::aspect(float aspect) {
@@ -117,6 +132,11 @@ SceneInitializer &SceneInitializer::cameraTransform(glm::mat4 transform) {
 
 SceneInitializer &SceneInitializer::cameraFromModelNode(std::string nodeName) {
     _cameraNodeName = std::move(nodeName);
+    return *this;
+}
+
+SceneInitializer &SceneInitializer::cameraWorldOffset(glm::vec3 offset) {
+    _cameraWorldOffset = std::move(offset);
     return *this;
 }
 

@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
-
-class Gff;
 
 namespace generated {
 
@@ -46,11 +46,11 @@ struct GIT_Encounter_List_Geometry {
 
 struct GIT_WaypointList {
     uint8_t Appearance {0};
-    std::pair<int, std::string> Description;
+    Gff::LocText Description;
     uint8_t HasMapNote {0};
     std::string LinkedTo;
-    std::pair<int, std::string> LocalizedName;
-    std::pair<int, std::string> MapNote;
+    Gff::LocText LocalizedName;
+    Gff::LocText MapNote;
     uint8_t MapNoteEnabled {0};
     std::string Tag;
     std::string TemplateResRef;
@@ -68,7 +68,7 @@ struct GIT_TriggerList {
     std::string LinkedToModule;
     std::string Tag;
     std::string TemplateResRef;
-    std::pair<int, std::string> TransitionDestin;
+    Gff::LocText TransitionDestin;
     float XOrientation {0.0f};
     float XPosition {0.0f};
     float YOrientation {0.0f};
@@ -120,7 +120,7 @@ struct GIT_Door_List {
     std::string LinkedToModule;
     std::string Tag;
     std::string TemplateResRef;
-    std::pair<int, std::string> TransitionDestin;
+    Gff::LocText TransitionDestin;
     uint32_t TweakColor {0};
     uint8_t UseTweakColor {0};
     float X {0.0f};

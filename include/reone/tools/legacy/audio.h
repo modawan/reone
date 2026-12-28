@@ -26,6 +26,12 @@ namespace reone {
 class IInputStream;
 class IOutputStream;
 
+namespace audio {
+
+class AudioClip;
+
+}
+
 class AudioTool : public Tool {
 public:
     void invoke(
@@ -37,6 +43,27 @@ public:
     bool supports(Operation operation, const std::filesystem::path &input) const override;
 
     void unwrap(IInputStream &wav, IOutputStream &unwrapped, resource::ResType &actualType);
+
+    /** Whether a resource of \p type is a sound, to go by its name. */
+    static bool isSound(resource::ResType type);
+
+    /**
+     * The sound \p sound holds, decoded as the engine decodes it: what its
+     * bytes say it is counts, and \p type only where they say nothing.
+     *
+     * @return the sound; null when it holds none
+     * @throws ValidationException when it is of a kind the engine does not
+     *         play, cut off, or longer than a clip may be
+     */
+    static std::shared_ptr<audio::AudioClip> decode(IInputStream &sound, resource::ResType type);
+
+    /**
+     * Writes the samples of \p clip as a PCM WAV, which most programs open.
+     *
+     * @throws ValidationException when it has none, or they change from one
+     *         layout to another on the way
+     */
+    static void toPcmWav(const audio::AudioClip &clip, IOutputStream &wav);
 };
 
 } // namespace reone

@@ -20,6 +20,8 @@
 #include <array>
 #include <functional>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
@@ -40,6 +42,8 @@ namespace reone {
 
 namespace game {
 
+class Creature;
+
 class HUD : public GameGUI {
     friend class TestGameModule;
 
@@ -50,18 +54,40 @@ public:
         _actionBar(game, services),
         _areaTransition(nullptr) {
         _resRef = guiResRef("mipc28x6");
+        _layout.resRef = _resRef;
     }
 
+    /** Picks the layout for the screen (chooseLayout) and loads it. */
+    void init() override;
     bool handle(const input::Event &event) override;
     /**
-     * Whether a HUD control that takes clicks lies under the screen point, so
-     * that the HUD, not the world behind it, holds the pointer there. Never
-     * while the mouse turns the camera, which hides the pointer.
+     * Whether a HUD control that takes clicks, an action slot's frame around
+     * its icon and arrows, or the HUD's plain art lies under the screen
+     * point, so that the HUD, not the world behind it, holds the pointer
+     * there; not where one of the target menu's controls, drawn over them,
+     * lies (SelectionOverlay::controlAt), unless the pause indicator's
+     * control does, nor on plain art in the gaps between the menu's columns.
+     * Never while the mouse turns the camera, which hides the pointer.
      */
     bool holdsPointer(int x, int y) const;
+    /**
+     * The part of the target menu at the screen point, unless the HUD holds
+     * the pointer there (holdsPointer); none while the mouse turns the
+     * camera.
+     */
+    TargetMenuPart targetMenuPartAt(int x, int y) const;
     void update(float dt) override;
+    /** The HUD comes back: the pause panel shown with it is laid out anew, then the pointer hovers as on any screen. */
+    void hoverOnOpening(glm::ivec2 pointer) override;
+    /**
+     * Shows, or hides again, the line that tooltips show at once in place of
+     * the combat line.
+     */
+    void showTooltipMessage(bool shown);
     void render() override;
     void renderModal();
+    /** Leave whatever the pointer is on: a control, the pause panel, an action slot or a column of the target menu. */
+    void clearSelection() override;
 
     /**
      * A minigame shows play's pause indicator, centred on the screen, and none
@@ -70,7 +96,10 @@ public:
      */
     void updateMinigamePause(float dt) { updatePausePanel(dt); }
     void renderMinigamePause();
-    /** Click the pause, solo and stealth toggles like checkboxes; an action slot sounds its own outcome. */
+    /**
+     * Click the pause, solo and stealth toggles and TSL's weapon swap like
+     * checkboxes; an action slot sounds its own outcome.
+     */
     void onClick(const std::string &control) override;
 
     BarkBubble &barkBubble() const { return *_barkBubble; }
@@ -83,6 +112,8 @@ public:
      * its flash.
      */
     void flashStatus(StatusSummaryCategory category);
+    /** Play's screen goes away: a pending status summary's wait starts again once it is back. */
+    void restartStatusSummaryWait();
     /**
      * Present a combat-mode line. Idle and status lines stay until replaced;
      * any other line fades out, after which the idle line returns. A fading
@@ -90,8 +121,20 @@ public:
      */
     void setCombatMessage(int strref);
     void resetStatusSummaryPresentation();
+    /** Whether the status summary shows. */
+    bool isStatusSummaryShown() const;
     /** End the action bar's choice of a party member to use an item on. */
     void cancelPartyItemTarget() { _actionBar.cancelPartyItemTarget(); }
+    /**
+     * A target column's key: takes the entry column \p column shows, or with
+     * the alternate actions key held steps it to its next entry.
+     */
+    void pressTargetActionKey(int column);
+    /**
+     * A personal bar's key: takes the entry bar \p bar shows, or with the
+     * alternate actions key held steps it to its next entry.
+     */
+    void pressPersonalActionKey(int bar);
 
     /** Exposes representative HUD state for the scripted gallery fixture. */
     void showCapturePresentation(bool combat);
@@ -218,6 +261,15 @@ private:
     int _pauseLayoutPlace {0};
     int pausePlace() const;
 
+    /** A layout of the HUD and the screen size it is made for. */
+    struct Layout {
+        std::string resRef;
+        glm::ivec2 size {800, 600};
+    };
+
+    /** The layout loaded, picked for the screen as the game picks it as the HUD loads (init). */
+    Layout _layout;
+
     SelectionOverlay _select;
     ActionBar _actionBar;
     std::unique_ptr<BarkBubble> _barkBubble;
@@ -225,16 +277,74 @@ private:
     std::unique_ptr<AreaTransition> _areaTransition;
     /** The flash of each status row's indicator on the main interface. */
     std::array<StatusSummaryIndicator, kStatusSummaryCategoryCount> _statusFlashes;
+    /** The time left before a pending status summary comes; zero while it is not counting. */
+    float _statusSummaryWait {0.0f};
+    /** The last frame took a quarter second or more. */
+    bool _statusSummaryLongFrame {false};
     /** The time the shown combat-mode line lasts and the time it has left; zero for a line that stays. */
     float _combatMessageDuration {0.0f};
     float _combatMessageRemaining {0.0f};
     /** The line last shown on the combat line. */
     int _combatMessageStrref {0};
+    /** The line that tooltips show at once. */
+    std::shared_ptr<gui::Control> _tooltipMessage;
+    /** The line that tooltips show at once is shown. */
+    bool _tooltipMessageShown {false};
+    /** A party portrait's controls; only KotOR's layout has the level-up mark's background. */
+    struct PortraitControls {
+        gui::Button *button {nullptr};
+        gui::Label *portrait {nullptr};
+        gui::Label *back {nullptr};
+        gui::Label *levelUp {nullptr};
+        gui::Label *levelUpBackground {nullptr};
+        gui::Label *debilitated {nullptr};
+        gui::ProgressBar *vitality {nullptr};
+        gui::ProgressBar *force {nullptr};
+    };
+    /** The leader's portrait and the two after it. */
+    std::array<PortraitControls, 3> _portraits;
+    /** The HUD's art that takes no clicks but keeps the pointer from the world. */
+    std::vector<std::shared_ptr<gui::Control>> _plainArt;
+    /** What a portrait's tooltip was last made from, so it is made again only when that changes. */
+    struct PortraitTooltipSource {
+        const Creature *member {nullptr};
+        std::string firstName;
+        std::string lastName;
+        int currentHitPoints {0};
+        int maxHitPoints {0};
+        int currentForce {0};
+        int maxForce {0};
+        int level {0};
+        int xp {0};
+
+        bool operator==(const PortraitTooltipSource &other) const;
+    };
+    std::array<PortraitTooltipSource, 3> _portraitTooltipSources;
+    /** Whether each portrait's vitality bar was last shown poisoned. */
+    std::array<std::optional<bool>, 3> _portraitPoisoned;
     bool _capturePresentation {false};
     bool _captureCombatPresentation {false};
     bool _captureTransitionPresentation {false};
 
+    /**
+     * KotOR's HUD made for the screen's size, as the game picks it, or the
+     * 800x600 one; TSL's one HUD.
+     */
+    Layout chooseLayout() const;
+    /**
+     * Moves the controls of a layout made for a larger screen onto the
+     * 800x600 canvas the HUD is scaled from, each where the 800x600 layout
+     * places its own, and lays the HUD out again.
+     */
+    void placeOnCanvas();
     void preload(gui::IGUI &gui) override;
+    void gatherPlainArt();
+    /** Whether some of the HUD's plain art shows at the screen point. */
+    bool isPlainArtAt(int x, int y) const;
+    /** Gather each party portrait's controls. */
+    void bindPortraits();
+    /** Keep each portrait and what lies on it inside its box's frame, now and whenever the layout is placed again. */
+    void fitPortraits();
     void onGUILoaded() override;
     /** The main-interface indicator of a status row; the net shift and the influence and Force rows have none. */
     std::optional<std::reference_wrapper<gui::Label>> statusFlashLabel(StatusSummaryCategory category) const;
@@ -246,6 +356,13 @@ private:
     void presentAlignmentShift(const StatusSummaryBatch &batch);
     /** A summary plays the level-up chime and the new and completed quest notices it holds. */
     void playSummarySounds(const StatusSummaryBatch &batch);
+    /**
+     * Whether a pending status summary, or with the summary off its flashes
+     * and sounds, comes this frame: once play has been ready for it a
+     * quarter second (Game::statusSummaryMayCome), the wait starting again
+     * whenever it is not and holding while the world is paused.
+     */
+    bool statusSummaryDue(float dt);
 
     void bindControls() {
         _controls.BTN_ABI = findControl<gui::Button>("BTN_ABI");
@@ -360,10 +477,33 @@ private:
     std::optional<int> portraitMemberIndex(int portrait) const;
     /** TSL: build the box the action bar's announcements and prompts show in. */
     void loadNoticeBox();
+    /** Gives the menu bar, the mode buttons and the action bars their tooltips. */
+    void loadTooltips();
+    /** Makes the line that tooltips show at once, over the combat line. */
+    void loadTooltipMessage();
+    /** A party portrait's tooltip: its member's name, vitality, Force, level and the experience its next level needs. */
+    std::string portraitTooltip(const Creature &member) const;
+    /** Gives portrait \p index the tooltip of \p member, when what it is made from has changed. */
+    void updatePortraitTooltip(int index, const Creature &member);
+    /** Shows, flashes or drops the pending status reports, once they are due (statusSummaryDue). */
+    void updateStatusSummary(float dt);
+    /**
+     * Whether the minimap shows: with the Mini Map option on, outside the
+     * minigames, while there is a map to show and the party's map isn't
+     * disabled.
+     */
+    bool minimapShown() const;
 
     void toggleCombat(bool enabled);
+    /**
+     * Clear All: the leader leaves combat mode and drops its actions, the
+     * action bar its rejection, and the combat reticle swells anew.
+     */
+    void clearAllActions();
     /** Fade the shown timed combat-mode line, then bring back the idle line. */
     void updateCombatMessage(float dt);
+    /** Bring back the idle line at once if a timed line shows. */
+    void endTimedCombatMessage();
     /** Show the leader's queued orders and pending round entries in the action queue. */
     void refreshActionQueueItems() const;
     void updateTransitionPresentation();

@@ -11,13 +11,13 @@ K2 selects its menu scene from `GBL_MAIN_SITH_LORD`:
 | 4 | `mainmenu05` | Environment and current leader |
 | Other or absent | `mainmenu01` | Sion fallback |
 
-K1 retains its unnumbered `mainmenu`, orthographic projection, 1.4 framing
-scale, and existing camera setup.
+K1 always shows its unnumbered `mainmenu`, seen as K2's models are: through
+the model's `camerahook`, in the same perspective and room.
 
 ## Scene and lifetime
 
-`MainMenu::refreshScene()` rebuilds K2's scene on GUI load and each subsequent
-main-menu entry. Hosts that change the options snapshot can also call it
+`MainMenu::refreshScene()` rebuilds either game's scene on each main-menu
+entry. Hosts that change the options snapshot can also call it
 explicitly. It replaces only `kSceneMainMenu`, including its node arena and
 render targets. Ordinary `SceneGraph::clear()` only removes roots and therefore
 cannot release the old menu's cameras, emitters, and other allocated nodes.
@@ -29,7 +29,7 @@ incorrectly reuse that binding. A driver-free graphics test covers this
 readback/blit sequence. No particle, shader, texture-unit, or uniform-buffer
 behavior is changed.
 
-K2 uses a 22.7259998-degree vertical perspective and near/far planes of
+The menu uses a 22.7259998-degree vertical perspective and near/far planes of
 0.1/10000. Retail first inserts `gui3d_room` as a separate black enclosing
 shell, then adds the selected numbered model at scale one. The room does not
 parent or occlude the numbered model and supplies no menu camera or character

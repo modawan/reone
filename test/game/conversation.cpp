@@ -18,9 +18,9 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "../fixtures/audio.h"
 #include "../fixtures/engine.h"
 
-#include "reone/audio/clip.h"
 #include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
 #include "reone/game/action/resumeconversation.h"
@@ -90,9 +90,16 @@ public:
         return _finishCount;
     }
 
+    const std::vector<std::string> &entryMessages() const {
+        return _entryMessages;
+    }
+
 protected:
     void setReplyLines(std::vector<std::string> lines) override {}
-    void setMessage(std::string message) override {}
+
+    void setMessage(std::string message) override {
+        _message = std::move(message);
+    }
 
     void setBarkText(std::string text, float duration, uint32_t speaker, bool ignoresDistance) override {
         _barkText = std::move(text);
@@ -101,6 +108,7 @@ protected:
 
     void onLoadEntry() override {
         ++_entryLoadCount;
+        _entryMessages.push_back(_message);
         if (_pauseOnFirstEntryLoad && _entryLoadCount == 1) {
             pause();
         }
@@ -121,6 +129,8 @@ private:
     std::string _barkText;
     int _barkCount {0};
     int _finishCount {0};
+    std::string _message;
+    std::vector<std::string> _entryMessages;
 };
 
 std::shared_ptr<Dialog> makeDialog(int firstEntryDelay = 1, bool voiced = false) {
@@ -183,13 +193,30 @@ std::shared_ptr<Dialog> makeOneLinerDialog(std::string entryScript, std::string 
     return dialog;
 }
 
-std::shared_ptr<AudioClip> makeOneSecondClip() {
-    auto clip = std::make_shared<AudioClip>();
-    AudioClip::Frame frame;
-    frame.sampleRate = 100;
-    frame.samples.resize(100);
-    clip->add(std::move(frame));
-    return clip;
+// A run of entries, each leading to the next through a reply taken without a
+// choice, and the last ending the conversation.
+std::shared_ptr<Dialog> makeLineDialog(const std::vector<std::string> &texts) {
+    auto dialog = std::make_shared<Dialog>();
+    dialog->resRef = "line_test";
+    Dialog::EntryReplyLink startLink;
+    startLink.index = 0;
+    dialog->startEntries.push_back(startLink);
+    dialog->entries.resize(texts.size());
+    dialog->replies.resize(texts.size() - 1);
+    for (size_t i = 0; i < texts.size(); ++i) {
+        auto &entry = dialog->entries[i];
+        entry.text = texts[i];
+        entry.delay = 1;
+        if (i + 1 < texts.size()) {
+            Dialog::EntryReplyLink toReply;
+            toReply.index = static_cast<int>(i);
+            entry.replies.push_back(toReply);
+            Dialog::EntryReplyLink toEntry;
+            toEntry.index = static_cast<int>(i + 1);
+            dialog->replies[i].entries.push_back(toEntry);
+        }
+    }
+    return dialog;
 }
 
 class ConversationTest : public Test {
@@ -208,8 +235,8 @@ protected:
         _conversation->start(makeDialog(delay), nullptr);
     }
 
-    void startVoiced() {
-        auto clip = makeOneSecondClip();
+    void startVoiced(bool markedVoiced = true) {
+        auto clip = silentClip();
         auto source = std::make_shared<AudioSource>(clip);
 
         EXPECT_CALL(static_cast<resource::MockLips &>(_engine.services().resource.lips), get("test_voice"))
@@ -219,7 +246,20 @@ protected:
         EXPECT_CALL(static_cast<audio::MockAudioMixer &>(_engine.services().audio.mixer), play(_, AudioType::Voice, _, _, _, _, _, _))
             .WillOnce(Return(source));
 
-        _conversation->start(makeDialog(-1, true), nullptr);
+        auto dialog = makeDialog(-1, true);
+        dialog->entries[0].soundExists = markedVoiced;
+        _conversation->start(dialog, nullptr);
+    }
+
+    // Plays a run of entries through and returns what every entry shown so
+    // far has shown.
+    const std::vector<std::string> &playLines(const std::vector<std::string> &texts,
+                                              const std::shared_ptr<Object> &owner = nullptr) {
+        _conversation->start(makeLineDialog(texts), owner);
+        for (size_t i = 0; i < texts.size(); ++i) {
+            _conversation->update(1.0f);
+        }
+        return _conversation->entryMessages();
     }
 
     void attachConversation(Game::Screen screen) {
@@ -246,6 +286,26 @@ TEST_F(ConversationTest, ordinary_static_dialogue_keeps_its_own_gui) {
     EXPECT_EQ(cameraId, 1);
     EXPECT_CALL(*gui, render()).Times(1);
     _conversation->render();
+}
+
+TEST_F(ConversationTest, the_camera_play_had_stays_until_the_first_line_is_spoken) {
+    // given a conversation that starts while conversations may not yet speak
+    TestGameModule::holdConversations(*_game);
+    attachConversation(Game::Screen::Conversation);
+    startSilent();
+    ASSERT_TRUE(_conversation->isWaitingToSpeak());
+
+    // when, then
+    TestGameModule::takeConversationCamera(*_game);
+    EXPECT_EQ(CameraType::ThirdPerson, _game->cameraType());
+
+    // The first line is spoken in the conversation's update, and the camera
+    // taken after it is the line's.
+    TestGameModule::letConversationsSpeak(*_game);
+    _conversation->update(0.0f);
+    ASSERT_FALSE(_conversation->isWaitingToSpeak());
+    TestGameModule::takeConversationCamera(*_game);
+    EXPECT_EQ(CameraType::Dialog, _game->cameraType());
 }
 
 TEST_F(ConversationTest, animated_dialogue_keeps_its_own_gui) {
@@ -294,8 +354,9 @@ TEST_F(ConversationTest, queued_resume_action_is_consumed_without_a_conversation
     EXPECT_TRUE(actor->actions().empty());
 }
 
+// A conversation that is open is active under any screen; one retained but not
+// open is not.
 TEST_F(ConversationTest, game_pause_and_resume_ignore_a_retained_inactive_conversation) {
-    startSilent();
     attachConversation(Game::Screen::InGame);
 
     ASSERT_FALSE(_conversation->isPaused());
@@ -388,6 +449,31 @@ TEST_F(ConversationTest, unpaused_voiced_entry_retains_completion_progression) {
     EXPECT_EQ("second", _conversation->currentText());
     EXPECT_EQ(2, _conversation->entryLoadCount());
     EXPECT_EQ(1, _conversation->entryEndCount());
+}
+
+TEST_F(ConversationTest, an_entry_not_marked_as_voiced_ends_with_the_voice_it_plays) {
+    startVoiced(/*markedVoiced=*/false);
+
+    _conversation->update(0.1f);
+
+    EXPECT_EQ("second", _conversation->currentText());
+    EXPECT_EQ(1, _conversation->entryEndCount());
+}
+
+TEST_F(ConversationTest, an_entry_whose_sound_is_missing_stays_for_the_time_its_text_takes) {
+    EXPECT_CALL(static_cast<resource::MockLips &>(_engine.services().resource.lips), get("test_voice"))
+        .WillOnce(Return(nullptr));
+    EXPECT_CALL(_engine.resourceModule().audioClips(), get("test_voice"))
+        .WillOnce(Return(nullptr));
+    auto dialog = makeDialog(-1, true);
+    dialog->entries[0].soundExists = false;
+    _conversation->start(dialog, nullptr);
+
+    _conversation->update(0.1f);
+    EXPECT_EQ("first", _conversation->currentText());
+
+    _conversation->update(1.0f);
+    EXPECT_EQ("second", _conversation->currentText());
 }
 
 TEST_F(ConversationTest, repeated_updates_while_paused_do_not_advance_or_duplicate_events) {
@@ -573,6 +659,19 @@ TEST_F(ConversationTest, one_liner_presents_its_entry_and_completes_without_open
     EXPECT_EQ("bark", _conversation->currentText());
     EXPECT_EQ(Game::Screen::None, _game->currentScreen());
     EXPECT_EQ(0, _conversation->entryLoadCount());
+}
+
+TEST_F(ConversationTest, one_liner_adds_the_journal_entries_of_its_entry_and_reply) {
+    auto dialog = makeOneLinerDialog("", "");
+    dialog->entries[0].quest = "entry_plot";
+    dialog->entries[0].questEntry = 10;
+    dialog->replies[0].quest = "reply_plot";
+    dialog->replies[0].questEntry = 20;
+
+    _conversation->start(dialog, nullptr);
+
+    EXPECT_EQ(10, _game->journal().getEntryState("entry_plot"));
+    EXPECT_EQ(20, _game->journal().getEntryState("reply_plot"));
 }
 
 TEST_F(ConversationTest, completed_one_liner_does_not_run_its_actions_a_second_time) {
@@ -846,6 +945,64 @@ TEST_F(ConversationTest, an_entry_whose_speaker_is_present_plays) {
     _conversation->start(makeInterjectionDialog(), translator);
 
     EXPECT_EQ("interjection", _conversation->currentText());
+}
+
+// An entry with text of its own and one without both take the next part.
+// Past the last part an entry shows its own text, here none.
+TEST_F(ConversationTest, each_entry_shows_the_next_part_of_a_line_cut_at_hashes) {
+    const auto &shown = playLines({"A ## B ## C", "", "own text", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "C", ""}));
+}
+
+TEST_F(ConversationTest, an_entry_past_the_last_part_cuts_its_own_line) {
+    const auto &shown = playLines({"A ## B", "", "C ## D", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "C", "D"}));
+}
+
+// Further spaces stay, and hashes at the end of a line leave no part after
+// them.
+TEST_F(ConversationTest, hashes_take_one_character_from_either_side_with_them) {
+    const auto &shown = playLines({"X ##   ## Y ##", "", "", "own text"});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"X", " ", "Y", "own text"}));
+}
+
+TEST_F(ConversationTest, a_line_is_left_whole_when_a_part_would_start_with_hashes) {
+    const auto &shown = playLines({"A ## ## B", "", "## C", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A ## ## B", "", "## C", ""}));
+}
+
+TEST_F(ConversationTest, a_line_of_more_than_eight_parts_is_left_whole) {
+    const std::string nine = "1 ## 2 ## 3 ## 4 ## 5 ## 6 ## 7 ## 8 ## 9";
+    const std::string eight = "1 ## 2 ## 3 ## 4 ## 5 ## 6 ## 7 ## 8";
+
+    const auto &shown = playLines({nine, eight, "", "", "", "", "", "", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {nine, "1", "2", "3", "4", "5", "6", "7", "8"}));
+}
+
+TEST_F(ConversationTest, parts_left_waiting_end_with_the_conversation) {
+    playLines({"A ## B ## C", ""});
+
+    const auto &shown = playLines({"next", ""});
+
+    EXPECT_EQ(shown, (std::vector<std::string> {"A", "B", "next", ""}));
+}
+
+TEST_F(ConversationTest, the_dialogue_list_keeps_the_part_each_entry_showed) {
+    EXPECT_CALL(_engine.resourceModule().scripts(), get(_)).WillRepeatedly(Return(nullptr));
+    auto speaker = _game->newCreature();
+
+    playLines({"A ## B", ""}, speaker);
+
+    std::vector<std::string> logged;
+    for (const auto &line : _game->messageLog().dialogEntries()) {
+        logged.push_back(line.text);
+    }
+    EXPECT_EQ(logged, (std::vector<std::string> {"A", "B"}));
 }
 
 } // namespace

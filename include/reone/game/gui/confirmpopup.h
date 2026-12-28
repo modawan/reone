@@ -48,17 +48,23 @@ public:
     /**
      * Shows \p message, dismissed with OK, in the given colours or in those
      * the box has. A box given an icon resref shows the icon above the
-     * message, blank when the resref names no texture.
+     * message, blank when the resref names no texture. It sounds as it opens
+     * unless \p openSound is false.
      */
     void show(const std::string &message, const std::string &iconResRef = "",
               std::function<void()> onConfirm = {},
-              const std::optional<PopupColors> &colors = std::nullopt);
-    /** Shows an OK/Cancel box, in the given colours or in those it has. */
+              const std::optional<PopupColors> &colors = std::nullopt,
+              bool openSound = true);
+    /**
+     * Shows an OK/Cancel box, in the given colours or in those it has. It
+     * sounds as it opens unless \p openSound is false.
+     */
     void showConfirm(
         const std::string &message,
         std::function<void()> onConfirm,
         std::function<void()> onCancel = {},
-        const std::optional<PopupColors> &colors = std::nullopt);
+        const std::optional<PopupColors> &colors = std::nullopt,
+        bool openSound = true);
     /**
      * Shows an OK box with pages, in the colours it has. OK, and closing the
      * box as its key would, first turn to the next page, which replaces the
@@ -88,22 +94,36 @@ public:
     /** Sets the font the message is drawn in, from the next message laid out; the box's own font returns when it closes. */
     void setMessageFont(std::string baseFont);
     /**
-     * Takes the box away unanswered. In TSL a box shown closes in the
-     * interface green and the highlight colour. The message takes the box's
-     * own font and alignment again.
+     * Takes the box away unanswered; the control under the pointer loses its
+     * hilight. In TSL a box shown closes in the interface green and the
+     * highlight colour. The message takes the box's own font and alignment
+     * again.
      */
     void hide();
     /** Close as its key would: a box with pages turns to its next page; otherwise cancelled when it offers Cancel, or confirmed. */
     void close();
     /**
-     * The box shown gives way to another: one offering Cancel is cancelled,
-     * as its question goes unanswered; an OK box closes without confirming.
+     * The box shown gives way to another: one given a call for that makes
+     * it; otherwise one offering Cancel is cancelled, as its question goes
+     * unanswered, and an OK box closes without confirming.
      */
     void withdraw();
+    /** Made in place of Cancel when the box shown gives way to another, until the next show. */
+    void setOnWithdraw(std::function<void()> onWithdraw);
     /** Relabel OK until the next show; the box is laid out again for the new label. */
     void setConfirmText(const std::string &text);
+    /** Relabel Cancel until the next show; the box is laid out again for the new label. */
+    void setCancelText(const std::string &text);
+    /**
+     * Places the box shown beside \p target, a control's extent on screen,
+     * until the next show: right of it, centred on it from top to bottom, or
+     * above it, flush with its left edge. Mid-screen places it as laid out.
+     */
+    void placeBeside(PopupPlacement placement, const gui::Control::Extent &target);
 
     bool isVisible() const { return _visible; }
+
+    void update(float dt) override;
 
 protected:
     /** @param datapad whether the box is TSL's datapad box, on the datapad's layout */
@@ -126,11 +146,16 @@ private:
     Controls _controls;
     bool _datapad {false};
     bool _visible {false};
+    /** The input class the box took the keys from, given back as it closes; none when the menus had them. */
+    std::optional<InputClass> _inputClassUnderneath;
     std::function<void()> _onConfirm;
     std::function<void()> _onCancel;
     /** Turns a box with pages to its next page; false when none follows. */
     std::function<bool()> _nextPage;
+    /** Made when the box shown gives way to another; none to cancel it. */
+    std::function<void()> _onWithdraw;
     std::string _defaultConfirmText;
+    std::string _defaultCancelText;
 
     std::shared_ptr<gui::Control> _icon;
     /** The message shown, its tokens resolved. */
@@ -140,6 +165,13 @@ private:
     gui::Control::TextAlign _messageAlign {gui::Control::TextAlign::CenterTop};
     /** Whether an icon is shown above the message. */
     bool _hasIcon {false};
+    /** Where the box shown is placed, and the extent on screen it is placed beside. */
+    PopupPlacement _placement {PopupPlacement::MidScreen};
+    gui::Control::Extent _placementTarget;
+    /** The box opened and the pointer is yet to go to its button. */
+    bool _pointPending {false};
+    /** Where the pointer goes back to as the box closes. */
+    std::optional<glm::ivec2> _pointerReturn;
 
     // The box as loaded; every message is laid out again from it.
     gui::Control::Extent _rootExtent;
@@ -161,9 +193,16 @@ private:
      * @param iconResRef the icon shown above the message, if any; blank when its texture is missing
      * @param allowCancel whether Cancel is offered
      * @param colors the colours the box is drawn in; none for those it has
+     * @param openSound whether the box sounds as it opens, which a page
+     *        turned by opening the box again does not
      */
     void open(const std::string &message, const std::string &iconResRef, bool allowCancel,
-              const std::optional<PopupColors> &colors);
+              const std::optional<PopupColors> &colors, bool openSound = true);
+    /**
+     * Puts the pointer in the middle of Cancel, or of OK when the box has no
+     * Cancel, and the box hovers it.
+     */
+    void pointAtButton();
 
     /**
      * Lays the message out from the box as loaded. An icon makes the box

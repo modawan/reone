@@ -65,6 +65,10 @@ enum class PazaakPresentationEventType {
 struct PazaakPresentationEvent {
     PazaakPresentationEventType type;
     std::optional<pazaak::Participant> participant;
+    /** A main-deck draw took the drawer's total past 20. */
+    bool bust {false};
+    /** A main-deck draw made the drawer stand. */
+    bool stood {false};
 };
 
 struct PazaakCollectionCard {
@@ -108,7 +112,6 @@ struct PazaakBoardProjection {
     bool opponentStood {false};
     bool canEndTurn {false};
     bool canStand {false};
-    bool forfeitRequested {false};
     PazaakBoardState state {PazaakBoardState::PlayerTurn};
     pazaak::SetResult setResult {pazaak::SetResult::InProgress};
 
@@ -129,6 +132,11 @@ struct PazaakSessionParams {
     std::optional<pazaak::SideDeck> opponentSideDeck;
     float resultPresentationDuration {1.5f};
     bool paceAutomaticDraws {false};
+    /**
+     * After the player's draw or hand card, the player stands when the
+     * opponent has stood and the player is ahead, both under 20.
+     */
+    bool standWhenAhead {false};
 };
 
 class PazaakSession {
@@ -160,6 +168,8 @@ public:
 
     int wager() const { return _wager; }
     int wagerLimit() const { return _wagerLimit; }
+    /** The credits the player had when the session opened. */
+    int availableCredits() const { return _params.availableCredits; }
     void increaseWager();
     void decreaseWager();
     bool confirmWager();
@@ -169,6 +179,13 @@ public:
     size_t remainingCopies(size_t collectionIndex) const;
     bool selectCard(size_t collectionIndex);
     bool removeChosenCard(size_t chosenIndex);
+    /** Puts a copy of the collection card in place of the chosen card. */
+    bool replaceChosenCard(size_t chosenIndex, size_t collectionIndex);
+    /**
+     * Swaps two chosen cards, or, when \p to lies past the chosen cards,
+     * moves the card to the end.
+     */
+    bool moveChosenCard(size_t from, size_t to);
     void clearChosenCards();
     bool canConfirmSetup() const;
     bool confirmSetup();
@@ -183,14 +200,29 @@ public:
     pazaak::ActionError playPlayerHandCard(size_t handIndex);
     pazaak::ActionError endPlayerTurn();
     pazaak::ActionError standPlayer();
-    bool requestForfeit();
-    bool cancelForfeitRequest();
-    bool confirmForfeit();
+    /**
+     * Gives the match up at once, on either participant's turn, while a set
+     * is being played. The match ends lost, with no result to present.
+     */
+    bool forfeit();
 
     // Explicit development seam for deterministic integration tests.
     pazaak::ActionError applyOpponentCommand(const pazaak::Command &command);
+    /**
+     * Whether a paced step is due: the player's automatic draw, or the
+     * opponent's draw or action, in a set being played.
+     */
+    bool opponentStepDue() const;
     PazaakOpponentEvent advanceOpponentEvent();
     bool advanceResultPresentation(float dt);
+    /** Ends a pending result presentation now, as its full time passing would. */
+    bool finishResultPresentation();
+    /**
+     * Ends the match while a set's result is presented, before the next set:
+     * won when the player has won more sets than the opponent, otherwise
+     * lost.
+     */
+    bool quitBetweenSets();
     std::vector<PazaakPresentationEvent> takePresentationEvents();
 
     const std::optional<PazaakCompletedResult> &completedResult() const { return _completedResult; }
@@ -211,7 +243,6 @@ private:
     std::array<pazaak::CardSign, pazaak::kHandSize> _selectedSigns;
     std::array<int, pazaak::kHandSize> _selectedValues;
     size_t _setIndex {0};
-    bool _forfeitRequested {false};
     bool _resultPresentationPending {false};
     float _resultPresentationElapsed {0.0f};
     std::vector<PazaakPresentationEvent> _presentationEvents;
@@ -220,6 +251,11 @@ private:
     static pazaak::HandSelection defaultHandSelection();
 
     pazaak::SideDeck chosenSideDeck() const;
+    /**
+     * The player's unused hand card at \p handIndex while a set is under way
+     * on the board, whose sign or value can then be chosen; none otherwise.
+     */
+    std::optional<std::reference_wrapper<const pazaak::HandCard>> heldHandCard(size_t handIndex) const;
     pazaak::ActionError applyPlayerCommand(const pazaak::Command &command);
     pazaak::ActionError applyAcceptedCommand(const pazaak::Command &command);
     void beginResultPresentation();

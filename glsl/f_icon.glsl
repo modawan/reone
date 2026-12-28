@@ -17,6 +17,7 @@
 
 #include "u_locals.glsl"
 #include "i_alphaedge.glsl"
+#include "i_punchthrough.glsl"
 
 uniform sampler2D sMainTex;
 
@@ -27,6 +28,9 @@ out vec4 fragColor;
 void main() {
     vec2 uv = vec2(uUV * vec3(fragUV1, 1.0));
     vec4 mainTexSample = texture(sMainTex, uv);
-    float alpha = sharpenMagnifiedAlpha(sMainTex, uv, mainTexSample.a);
-    fragColor = vec4(uColor.rgb * mainTexSample.rgb, uColor.a * alpha);
+    // An image that punches through is cut at its own alpha, unsharpened.
+    float alpha = isFeatureEnabled(FEATURE_PUNCHTHROUGH)
+                      ? mainTexSample.a
+                      : sharpenMagnifiedAlpha(sMainTex, uv, mainTexSample.a);
+    fragColor = punchThrough(vec4(uColor.rgb * mainTexSample.rgb, uColor.a * alpha));
 }

@@ -5,7 +5,9 @@
 #include "../fixtures/audio.h"
 
 #include "reone/audio/context.h"
+#include "reone/audio/di/module.h"
 #include "reone/audio/source.h"
+#include "reone/system/threadutil.h"
 
 #include "al.h"
 #ifdef R_ENABLE_EFX
@@ -48,6 +50,59 @@ TEST(AudioContext, turns_the_listener_to_the_orientation_given) {
     EXPECT_FLOAT_EQ(orientation[5], 1.0f);
 }
 
+// Half a minute of sound, played in frames of a length that is no whole number
+// of samples, ends when their time adds up to it.
+TEST(AudioContext, plays_a_stepped_sound_on_only_as_it_is_told) {
+#ifndef R_ENABLE_EFX
+    GTEST_SKIP() << "only OpenAL Soft has a stepped device";
+#endif
+    Context context;
+    if (!openTestContext(context, /*stepped=*/true)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    constexpr int kSeconds = 30;
+    AudioSource source(silentClip(kSeconds * kSilentClipRate));
+    source.init();
+    source.play();
+
+    constexpr int kFramesPerSecond = 144;
+    const auto begun = context.now();
+    int frames = 0;
+    while (source.isPlaying() && frames < 2 * kSeconds * kFramesPerSecond) {
+        context.advance(1.0f / kFramesPerSecond);
+        source.render();
+        ++frames;
+    }
+
+    // The device rounds the rate it plays a clip at, which can take the end of
+    // it into the next frame.
+    EXPECT_GE(frames, kSeconds * kFramesPerSecond);
+    EXPECT_LE(frames, kSeconds * kFramesPerSecond + 1);
+    const std::chrono::duration<float> played = context.now() - begun;
+    EXPECT_NEAR(static_cast<float>(frames) / kFramesPerSecond, played.count(), 1e-3f);
+}
+
+TEST(AudioModule, fades_by_the_time_its_stepped_device_is_advanced) {
+#ifndef R_ENABLE_EFX
+    GTEST_SKIP() << "only OpenAL Soft has a stepped device";
+#endif
+    useSilentDevices();
+    markMainThread();
+    AudioOptions options;
+    options.stepped = true;
+    AudioModule module(options);
+    module.init();
+
+    module.mixer().setMuted(true);
+    module.context().advance(0.25f);
+    module.mixer().render();
+
+    // Halfway through the half second it takes to mute.
+    float gain = 0.0f;
+    alGetListenerf(AL_GAIN, &gain);
+    EXPECT_NEAR(0.5f, gain, 1e-3f);
+}
+
 #ifdef R_ENABLE_EFX
 static float eaxReverbProperty(ALuint effect, ALenum param) {
     float value = 0.0f;
@@ -76,6 +131,43 @@ TEST(AudioContext, loads_an_environment_s_preset_into_the_reverb) {
     const EFXEAXREVERBPROPERTIES underwater = EFX_REVERB_PRESET_UNDERWATER;
     EXPECT_FLOAT_EQ(eaxReverbProperty(effect, AL_EAXREVERB_GAINHF), underwater.flGainHF);
     EXPECT_FLOAT_EQ(eaxReverbProperty(effect, AL_EAXREVERB_MODULATION_DEPTH), underwater.flModulationDepth);
+    EXPECT_EQ(alGetError(), AL_NO_ERROR);
+#endif
+}
+
+// Off takes the reverb out of its slot, so it renders nothing, and an
+// environment set meanwhile is in the reverb when it goes back.
+TEST(AudioContext, turning_the_reverb_off_empties_its_slot) {
+#ifndef R_ENABLE_EFX
+    GTEST_SKIP() << "the OpenAL found has no effects extension";
+#else
+    Context context;
+    if (!openTestContext(context)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    ASSERT_EQ(context.reverbTier(), ReverbTier::EaxReverb);
+    // OpenAL Soft names effects and slots per device from 1, and this device
+    // holds only the reverb's.
+    const ALuint slot = 1;
+    const ALuint effect = 1;
+    ASSERT_TRUE(alIsAuxiliaryEffectSlot(slot));
+    auto slotEffect = [slot]() {
+        ALint attached = -1;
+        alGetAuxiliaryEffectSloti(slot, AL_EFFECTSLOT_EFFECT, &attached);
+        return attached;
+    };
+    EXPECT_EQ(slotEffect(), static_cast<ALint>(effect));
+
+    context.setReverbOn(false);
+    EXPECT_EQ(slotEffect(), AL_EFFECT_NULL);
+
+    context.setEnvironment(Environment::Underwater);
+    EXPECT_EQ(slotEffect(), AL_EFFECT_NULL);
+
+    context.setReverbOn(true);
+    EXPECT_EQ(slotEffect(), static_cast<ALint>(effect));
+    const EFXEAXREVERBPROPERTIES underwater = EFX_REVERB_PRESET_UNDERWATER;
+    EXPECT_FLOAT_EQ(eaxReverbProperty(effect, AL_EAXREVERB_GAINHF), underwater.flGainHF);
     EXPECT_EQ(alGetError(), AL_NO_ERROR);
 #endif
 }

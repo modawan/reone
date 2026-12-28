@@ -111,7 +111,10 @@ public:
                                       const SafeProjectileShot &shot, Game &game, ServicesView &services) = 0;
     virtual std::vector<SavedProjectile> savePresentations() const = 0;
     virtual void restorePresentations(std::vector<SavedProjectile> records, Game &game, ServicesView &services) = 0;
-    /** Discharge row of \p animation (an animations.2da index) for \p attacker. */
+    /**
+     * Discharge row of \p animation (an animations.2da index) for \p attacker.
+     * A creature model's attack without a row takes that of a simpler attack.
+     */
     virtual std::optional<ProjectileSpec> discharge(int animation, const Creature &attacker) const = 0;
 };
 
@@ -146,6 +149,7 @@ public:
 
 private:
     struct ActiveProjectile;
+    struct MuzzleFlash;
 
     /** A weapondischarge.2da row; a row without shots has no spec. */
     struct Discharge {
@@ -156,6 +160,8 @@ private:
     resource::TwoDAs &_twoDas;
 
     std::vector<std::shared_ptr<ActiveProjectile>> _active;
+    /** The flashes of shots fired, which play out whatever becomes of the bolt. */
+    std::vector<std::shared_ptr<MuzzleFlash>> _flashes;
     uint64_t _nextPresentationId {1};
     /** Successive burst projectiles set out to alternate sides. */
     bool _burstWentLeft {false};
@@ -166,13 +172,16 @@ private:
     /** grenadesnd.2da sound of each row, lower case; empty when the row has none. */
     std::vector<std::string> _grenadeSounds;
 
-    void attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring);
+    void updateFlashes(float dt);
+    void attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services);
     void startLeg(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring = false);
     /**
      * Starts the projectile's flight sound, if it has one, looping above it
      * from when it sets out until it first arrives.
      */
     void startFlightSound(ActiveProjectile &active, ServicesView &services);
+    /** The row of \p animation itself. */
+    std::optional<ProjectileSpec> ownDischarge(int animation, const Creature &attacker) const;
 };
 
 } // namespace game

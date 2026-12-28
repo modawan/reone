@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <optional>
 
-#include "reone/audio/mixer.h"
 #include "reone/input/event.h"
 
 #include "reone/game/d20/attributes.h"
@@ -34,7 +33,6 @@
 #include "reone/game/object/store.h"
 #include "reone/game/party.h"
 
-using namespace reone::audio;
 using namespace reone::gui;
 
 namespace reone {
@@ -43,7 +41,6 @@ namespace game {
 
 static constexpr int kSellingItemsStrRef = 32130;
 static constexpr int kBuyingItemsStrRef = 32132;
-static constexpr int kEquippedStrRef = 32346;
 static constexpr int kShowBuyListStrRef = 41937;
 static constexpr int kShowSellListStrRef = 41938;
 static constexpr int kItemCostStrRef = 41943;
@@ -74,6 +71,7 @@ void StoreGUI::onGUILoaded() {
     configureItemList(*_controls.LB_SHOPITEMS);
     configureItemList(*_controls.LB_INVITEMS);
     _controls.LB_DESCRIPTION->setProtoMatchContent(true);
+    _controls.LB_DESCRIPTION->setOwnSound(true);
 
     _controls.BTN_Cancel->setOnClick([this]() {
         close();
@@ -101,15 +99,8 @@ void StoreGUI::onGUILoaded() {
 
 // A click picks a row and shows it; a double click trades it.
 void StoreGUI::configureItemList(ListBox &list) {
-    auto &protoItem = list.protoItem();
-    Control::Text text(protoItem.text());
-    text.align = Control::TextAlign::LeftCenter;
-    protoItem.setText(text);
-
     list.setRenderItemIconsForButtonProto(true);
-    // A row's hilight frame pulses, and so does its icon frame while it is hilighted.
-    protoItem.setHilightPulsing(true, false);
-    list.setIconFrameHilightPulsing(true);
+    usePulsingItemFrames(list);
     list.setSelectionMode(ListBox::SelectionMode::OnClick);
     list.setOnItemClick([this, &list](const std::string &) {
         showRow(list);
@@ -190,10 +181,10 @@ void StoreGUI::toggleLists() {
 // TSL: the chosen filter's text is lit, and both lists show what passes it.
 void StoreGUI::setFilter(Filter filter) {
     _filter = filter;
-    updateK2FilterButton(_controls.BTN_ALL, filter == Filter::All);
-    updateK2FilterButton(_controls.BTN_WEAPONS, filter == Filter::Weapons);
-    updateK2FilterButton(_controls.BTN_ARMOR, filter == Filter::Armor);
-    updateK2FilterButton(_controls.BTN_MISC, filter == Filter::Misc);
+    updateK2FilterButton(_controls.BTN_ALL, filter == Filter::All, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_WEAPONS, filter == Filter::Weapons, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_ARMOR, filter == Filter::Armor, kTSLColorLightGold);
+    updateK2FilterButton(_controls.BTN_MISC, filter == Filter::Misc, kTSLColorLightGold);
     listInventoryItems();
     listShopItems();
 }
@@ -274,19 +265,15 @@ void StoreGUI::addSortedRows(ListBox &list, const std::vector<std::shared_ptr<It
 }
 
 void StoreGUI::addRow(ListBox &list, const Item &item, bool equipped) {
-    ListBox::Item row;
-    row.tag = std::to_string(item.id());
-    row.text = item.localizedName();
+    auto row = itemRow(item.icon(), item.stackSize());
+    // TSL draws a store row's count in the row's text colour.
     if (isTSL()) {
-        row.text = _game.substituteLogTokens(std::move(row.text));
+        row.iconTextColor = list.protoItem().text().color;
     }
+    row.tag = std::to_string(item.id());
+    row.text = listedItemName(item, _game);
     if (equipped) {
-        row.text += " (" + _game.getInterfaceText(kEquippedStrRef) + ")";
-    }
-    row.iconTexture = item.icon();
-    row.iconFrame = itemFrameTexture(item.stackSize());
-    if (item.stackSize() > 1) {
-        row.iconText = std::to_string(item.stackSize());
+        row.text = markEquipped(row.text, _game.getInterfaceText(kEquippedItemStrRef));
     }
     list.addItem(std::move(row));
 }
@@ -413,9 +400,9 @@ void StoreGUI::offerToBuy(const std::shared_ptr<Item> &item) {
     if (!store) {
         return;
     }
-    const auto price = static_cast<uint32_t>(store->buyPrice(*item));
+    const int price = store->buyPrice(*item);
     // KotOR says so in its examine box.
-    if (static_cast<uint32_t>(_game.party().gold()) < price) {
+    if (_game.party().gold() < price) {
         if (isTSL()) {
             _game.showMessagePopup(_game.getInterfaceText(kNotEnoughCreditsStrRef), "", {}, popupColors());
         } else {
@@ -425,7 +412,7 @@ void StoreGUI::offerToBuy(const std::shared_ptr<Item> &item) {
     }
     const auto &party = _game.party();
     const int limit = party.getLeader() ? leaderLevel(party) * kTradeLimitPerLevel : kTradeLimitPerLevel;
-    if (price > static_cast<uint32_t>(limit)) {
+    if (price > limit) {
         RuntimeObjectRef<Item> offered(item);
         _game.showConfirmPopup(
             _game.getInterfaceText(kConfirmBuyAbovePriceStrRef, {{0, std::to_string(limit)}}),
@@ -469,7 +456,7 @@ void StoreGUI::offerToSell(const std::shared_ptr<Item> &item) {
         _game.showConfirmPopup(_game.getInterfaceText(kConfirmSellEquippedStrRef), sellOffered, {}, popupColors());
         return;
     }
-    if (static_cast<uint32_t>(store->sellPrice(*item)) > static_cast<uint32_t>(limit)) {
+    if (store->sellPrice(*item) > limit) {
         _game.showConfirmPopup(
             _game.getInterfaceText(kConfirmSellAbovePriceStrRef, {{0, std::to_string(limit)}}),
             sellOffered,
@@ -490,8 +477,7 @@ void StoreGUI::buy(const std::shared_ptr<Item> &item) {
     const int price = store->buyPrice(*item);
     _game.party().takeGold(price);
     store->sellItem(item, leader);
-    // TSL shows the first row selected again.
-    relist(*_controls.LB_SHOPITEMS, !isTSL());
+    relist(*_controls.LB_SHOPITEMS);
     showCredits();
 }
 
@@ -504,10 +490,9 @@ void StoreGUI::sell(const std::shared_ptr<Item> &item) {
         return;
     }
     auto inventory = _game.party().sharedInventoryReceiver(leader);
-    const bool wasEquipped = item->isEquipped();
     // The item comes off into a stack of its own; an unequip that is refused
     // sells nothing.
-    if (wasEquipped && !runUnequip(_game, *leader, item, nullptr, ItemStacking::Own, true)) {
+    if (item->isEquipped() && !runUnequip(_game, *leader, item, nullptr, ItemStacking::Own, true)) {
         return;
     }
     _presentation.sounds.play(_presentation.sounds.getInventoryDrop());
@@ -525,12 +510,11 @@ void StoreGUI::sell(const std::shared_ptr<Item> &item) {
         item->announceLoss(true);
     }
     store->acquireItem(sold);
-    // TSL shows the first row selected again after an equipped item's sale.
-    relist(*_controls.LB_INVITEMS, !wasEquipped);
+    relist(*_controls.LB_INVITEMS);
     showCredits();
 }
 
-void StoreGUI::relist(ListBox &list, bool keepSelection) {
+void StoreGUI::relist(ListBox &list) {
     const int selected = list.selectedItemIndex();
     const int offset = list.getItemOffset();
     if (&list == _controls.LB_INVITEMS.get()) {
@@ -538,11 +522,8 @@ void StoreGUI::relist(ListBox &list, bool keepSelection) {
     } else {
         listShopItems();
     }
-    // The list scrolls back no further than keeps it full.
-    list.setItemOffset(0);
-    const int lastTop = std::max(0, list.getItemCount() - list.visibleItemCount());
-    list.setItemOffset(std::min(offset, lastTop));
-    if (keepSelection && list.getItemCount() > 0) {
+    list.restoreItemOffset(offset);
+    if (list.getItemCount() > 0) {
         list.setSelectedItemIndex(std::min(selected, list.getItemCount() - 1));
         showRow(list);
     }

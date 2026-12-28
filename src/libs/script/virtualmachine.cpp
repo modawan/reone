@@ -17,6 +17,11 @@
 
 #include "reone/script/virtualmachine.h"
 
+#include <cstring>
+
+#include <boost/algorithm/string.hpp>
+
+#include "reone/script/enginetype.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/instrutil.h"
 #include "reone/script/program.h"
@@ -25,6 +30,7 @@
 #include "reone/script/variable.h"
 #include "reone/system/logger.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 
@@ -34,112 +40,171 @@ static constexpr int kStartInstructionOffset = 13;
 // A run stops before its next instruction once it has run this many,
 // counting those of the runs it started.
 static constexpr int kMaxInstructionsPerRun = 131071;
-static constexpr float kFloatTolerance = 1e-5;
+
+// Scripts compare strings without the case of A to Z. Other letters must match.
+static bool equalStrings(const std::string &left, const std::string &right) {
+    return boost::iequals(left, right, std::locale::classic());
+}
+
+// Scripts compare floats by their bits, so 0.0 and -0.0 differ.
+static bool equalFloats(float left, float right) {
+    uint32_t leftBits;
+    uint32_t rightBits;
+    std::memcpy(&leftBits, &left, sizeof(leftBits));
+    std::memcpy(&rightBits, &right, sizeof(rightBits));
+    return leftBits == rightBits;
+}
+
+// Locations, events and talents are compared by their contents. A variable
+// that was never set holds none, and the value it is compared with decides.
+static bool equalEngineValues(const std::shared_ptr<EngineType> &left, const std::shared_ptr<EngineType> &right) {
+    if (left && right) {
+        return left->equalForScript(*right);
+    }
+    if (left || right) {
+        return (left ? left : right)->equalsUnsetForScript();
+    }
+    return true;
+}
+
+// The fields of two structures are compared one by one, as above.
+static bool equalFields(const Variable &left, const Variable &right) {
+    if (left.type != right.type) {
+        return false;
+    }
+    switch (left.type) {
+    case VariableType::Float:
+        return equalFloats(left.floatValue, right.floatValue);
+    case VariableType::String:
+        return equalStrings(left.strValue, right.strValue);
+    case VariableType::Event:
+    case VariableType::Location:
+    case VariableType::Talent:
+        return equalEngineValues(left.engineType, right.engineType);
+    default:
+        return left == right;
+    }
+}
+
+// Division by zero stops the script. The least int divided by -1 is itself.
+static void checkDivisor(int32_t divisor) {
+    if (divisor == 0) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static void checkDivisor(float divisor) {
+    if (divisor == 0.0f) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static int32_t divideInts(int32_t left, int32_t right) {
+    checkDivisor(right);
+    return static_cast<int32_t>(static_cast<int64_t>(left) / right);
+}
 
 VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context) :
     _context(std::move(context)),
     _program(std::move(program)) {
+}
 
-    _logEnabled = Logger::instance.isChannelEnabled(LogChannel::Script3);
-
-    static std::unordered_map<InstructionType, std::function<void(VirtualMachine *, const Instruction &)>> g_handlers {
-        {InstructionType::CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
-        {InstructionType::RSADDI, &VirtualMachine::executeRSADDI},
-        {InstructionType::RSADDF, &VirtualMachine::executeRSADDF},
-        {InstructionType::RSADDS, &VirtualMachine::executeRSADDS},
-        {InstructionType::RSADDO, &VirtualMachine::executeRSADDO},
-        {InstructionType::RSADDEFF, &VirtualMachine::executeRSADDEFF},
-        {InstructionType::RSADDEVT, &VirtualMachine::executeRSADDEVT},
-        {InstructionType::RSADDLOC, &VirtualMachine::executeRSADDLOC},
-        {InstructionType::RSADDTAL, &VirtualMachine::executeRSADDTAL},
-        {InstructionType::CPTOPSP, &VirtualMachine::executeCPTOPSP},
-        {InstructionType::CONSTI, &VirtualMachine::executeCONSTI},
-        {InstructionType::CONSTF, &VirtualMachine::executeCONSTF},
-        {InstructionType::CONSTS, &VirtualMachine::executeCONSTS},
-        {InstructionType::CONSTO, &VirtualMachine::executeCONSTO},
-        {InstructionType::ACTION, &VirtualMachine::executeACTION},
-        {InstructionType::LOGANDII, &VirtualMachine::executeLOGANDII},
-        {InstructionType::LOGORII, &VirtualMachine::executeLOGORII},
-        {InstructionType::INCORII, &VirtualMachine::executeINCORII},
-        {InstructionType::EXCORII, &VirtualMachine::executeEXCORII},
-        {InstructionType::BOOLANDII, &VirtualMachine::executeBOOLANDII},
-        {InstructionType::EQUALII, &VirtualMachine::executeEQUALII},
-        {InstructionType::EQUALFF, &VirtualMachine::executeEQUALFF},
-        {InstructionType::EQUALSS, &VirtualMachine::executeEQUALSS},
-        {InstructionType::EQUALOO, &VirtualMachine::executeEQUALOO},
-        {InstructionType::EQUALTT, &VirtualMachine::executeEQUALTT},
-        {InstructionType::EQUALEFFEFF, &VirtualMachine::executeEQUALEFFEFF},
-        {InstructionType::EQUALEVTEVT, &VirtualMachine::executeEQUALEVTEVT},
-        {InstructionType::EQUALLOCLOC, &VirtualMachine::executeEQUALLOCLOC},
-        {InstructionType::EQUALTALTAL, &VirtualMachine::executeEQUALTALTAL},
-        {InstructionType::NEQUALII, &VirtualMachine::executeNEQUALII},
-        {InstructionType::NEQUALFF, &VirtualMachine::executeNEQUALFF},
-        {InstructionType::NEQUALSS, &VirtualMachine::executeNEQUALSS},
-        {InstructionType::NEQUALOO, &VirtualMachine::executeNEQUALOO},
-        {InstructionType::NEQUALTT, &VirtualMachine::executeNEQUALTT},
-        {InstructionType::NEQUALEFFEFF, &VirtualMachine::executeNEQUALEFFEFF},
-        {InstructionType::NEQUALEVTEVT, &VirtualMachine::executeNEQUALEVTEVT},
-        {InstructionType::NEQUALLOCLOC, &VirtualMachine::executeNEQUALLOCLOC},
-        {InstructionType::NEQUALTALTAL, &VirtualMachine::executeNEQUALTALTAL},
-        {InstructionType::GEQII, &VirtualMachine::executeGEQII},
-        {InstructionType::GEQFF, &VirtualMachine::executeGEQFF},
-        {InstructionType::GTII, &VirtualMachine::executeGTII},
-        {InstructionType::GTFF, &VirtualMachine::executeGTFF},
-        {InstructionType::LTII, &VirtualMachine::executeLTII},
-        {InstructionType::LTFF, &VirtualMachine::executeLTFF},
-        {InstructionType::LEQII, &VirtualMachine::executeLEQII},
-        {InstructionType::LEQFF, &VirtualMachine::executeLEQFF},
-        {InstructionType::SHLEFTII, &VirtualMachine::executeSHLEFTII},
-        {InstructionType::SHRIGHTII, &VirtualMachine::executeSHRIGHTII},
-        {InstructionType::USHRIGHTII, &VirtualMachine::executeUSHRIGHTII},
-        {InstructionType::ADDII, &VirtualMachine::executeADDII},
-        {InstructionType::ADDIF, &VirtualMachine::executeADDIF},
-        {InstructionType::ADDFI, &VirtualMachine::executeADDFI},
-        {InstructionType::ADDFF, &VirtualMachine::executeADDFF},
-        {InstructionType::ADDSS, &VirtualMachine::executeADDSS},
-        {InstructionType::ADDVV, &VirtualMachine::executeADDVV},
-        {InstructionType::SUBII, &VirtualMachine::executeSUBII},
-        {InstructionType::SUBIF, &VirtualMachine::executeSUBIF},
-        {InstructionType::SUBFI, &VirtualMachine::executeSUBFI},
-        {InstructionType::SUBFF, &VirtualMachine::executeSUBFF},
-        {InstructionType::SUBVV, &VirtualMachine::executeSUBVV},
-        {InstructionType::MULII, &VirtualMachine::executeMULII},
-        {InstructionType::MULIF, &VirtualMachine::executeMULIF},
-        {InstructionType::MULFI, &VirtualMachine::executeMULFI},
-        {InstructionType::MULFF, &VirtualMachine::executeMULFF},
-        {InstructionType::MULVF, &VirtualMachine::executeMULVF},
-        {InstructionType::MULFV, &VirtualMachine::executeMULFV},
-        {InstructionType::DIVII, &VirtualMachine::executeDIVII},
-        {InstructionType::DIVIF, &VirtualMachine::executeDIVIF},
-        {InstructionType::DIVFI, &VirtualMachine::executeDIVFI},
-        {InstructionType::DIVFF, &VirtualMachine::executeDIVFF},
-        {InstructionType::DIVVF, &VirtualMachine::executeDIVVF},
-        {InstructionType::DIVFV, &VirtualMachine::executeDIVFV},
-        {InstructionType::MODII, &VirtualMachine::executeMODII},
-        {InstructionType::NEGI, &VirtualMachine::executeNEGI},
-        {InstructionType::NEGF, &VirtualMachine::executeNEGF},
-        {InstructionType::MOVSP, &VirtualMachine::executeMOVSP},
-        {InstructionType::JMP, &VirtualMachine::executeJMP},
-        {InstructionType::JSR, &VirtualMachine::executeJSR},
-        {InstructionType::JZ, &VirtualMachine::executeJZ},
-        {InstructionType::RETN, &VirtualMachine::executeRETN},
-        {InstructionType::DESTRUCT, &VirtualMachine::executeDESTRUCT},
-        {InstructionType::NOTI, &VirtualMachine::executeNOTI},
-        {InstructionType::DECISP, &VirtualMachine::executeDECISP},
-        {InstructionType::INCISP, &VirtualMachine::executeINCISP},
-        {InstructionType::JNZ, &VirtualMachine::executeJNZ},
-        {InstructionType::CPDOWNBP, &VirtualMachine::executeCPDOWNBP},
-        {InstructionType::CPTOPBP, &VirtualMachine::executeCPTOPBP},
-        {InstructionType::DECIBP, &VirtualMachine::executeDECIBP},
-        {InstructionType::INCIBP, &VirtualMachine::executeINCIBP},
-        {InstructionType::SAVEBP, &VirtualMachine::executeSAVEBP},
-        {InstructionType::RESTOREBP, &VirtualMachine::executeRESTOREBP},
-        {InstructionType::STORE_STATE, &VirtualMachine::executeSTORE_STATE}};
-    for (auto &pair : g_handlers) {
-        registerHandler(pair.first, pair.second);
-    }
-    _handlers.insert(std::make_pair(InstructionType::NOP, [](auto &) {}));
-    _handlers.insert(std::make_pair(InstructionType::NOP2, [](auto &) {}));
+const std::unordered_map<InstructionType, VirtualMachine::Handler> &VirtualMachine::handlers() {
+    using enum InstructionType;
+    static const std::unordered_map<InstructionType, Handler> kHandlers {
+        {CPDOWNSP, &VirtualMachine::executeCPDOWNSP},
+        {RSADDI, &VirtualMachine::executeRSADDI},
+        {RSADDF, &VirtualMachine::executeRSADDF},
+        {RSADDS, &VirtualMachine::executeRSADDS},
+        {RSADDO, &VirtualMachine::executeRSADDO},
+        {RSADDEFF, &VirtualMachine::executeRSADDEFF},
+        {RSADDEVT, &VirtualMachine::executeRSADDEVT},
+        {RSADDLOC, &VirtualMachine::executeRSADDLOC},
+        {RSADDTAL, &VirtualMachine::executeRSADDTAL},
+        {CPTOPSP, &VirtualMachine::executeCPTOPSP},
+        {CONSTI, &VirtualMachine::executeCONSTI},
+        {CONSTF, &VirtualMachine::executeCONSTF},
+        {CONSTS, &VirtualMachine::executeCONSTS},
+        {CONSTO, &VirtualMachine::executeCONSTO},
+        {ACTION, &VirtualMachine::executeACTION},
+        {LOGANDII, &VirtualMachine::executeLOGANDII},
+        {LOGORII, &VirtualMachine::executeLOGORII},
+        {INCORII, &VirtualMachine::executeINCORII},
+        {EXCORII, &VirtualMachine::executeEXCORII},
+        {BOOLANDII, &VirtualMachine::executeBOOLANDII},
+        {EQUALII, &VirtualMachine::executeEQUALII},
+        {EQUALFF, &VirtualMachine::executeEQUALFF},
+        {EQUALSS, &VirtualMachine::executeEQUALSS},
+        {EQUALOO, &VirtualMachine::executeEQUALOO},
+        {EQUALTT, &VirtualMachine::executeEQUALTT},
+        {EQUALEFFEFF, &VirtualMachine::executeEQUALEFFEFF},
+        {EQUALEVTEVT, &VirtualMachine::executeEQUALEVTEVT},
+        {EQUALLOCLOC, &VirtualMachine::executeEQUALLOCLOC},
+        {EQUALTALTAL, &VirtualMachine::executeEQUALTALTAL},
+        {NEQUALII, &VirtualMachine::executeNEQUALII},
+        {NEQUALFF, &VirtualMachine::executeNEQUALFF},
+        {NEQUALSS, &VirtualMachine::executeNEQUALSS},
+        {NEQUALOO, &VirtualMachine::executeNEQUALOO},
+        {NEQUALTT, &VirtualMachine::executeNEQUALTT},
+        {NEQUALEFFEFF, &VirtualMachine::executeNEQUALEFFEFF},
+        {NEQUALEVTEVT, &VirtualMachine::executeNEQUALEVTEVT},
+        {NEQUALLOCLOC, &VirtualMachine::executeNEQUALLOCLOC},
+        {NEQUALTALTAL, &VirtualMachine::executeNEQUALTALTAL},
+        {GEQII, &VirtualMachine::executeGEQII},
+        {GEQFF, &VirtualMachine::executeGEQFF},
+        {GTII, &VirtualMachine::executeGTII},
+        {GTFF, &VirtualMachine::executeGTFF},
+        {LTII, &VirtualMachine::executeLTII},
+        {LTFF, &VirtualMachine::executeLTFF},
+        {LEQII, &VirtualMachine::executeLEQII},
+        {LEQFF, &VirtualMachine::executeLEQFF},
+        {SHLEFTII, &VirtualMachine::executeSHLEFTII},
+        {SHRIGHTII, &VirtualMachine::executeSHRIGHTII},
+        {USHRIGHTII, &VirtualMachine::executeUSHRIGHTII},
+        {ADDII, &VirtualMachine::executeADDII},
+        {ADDIF, &VirtualMachine::executeADDIF},
+        {ADDFI, &VirtualMachine::executeADDFI},
+        {ADDFF, &VirtualMachine::executeADDFF},
+        {ADDSS, &VirtualMachine::executeADDSS},
+        {ADDVV, &VirtualMachine::executeADDVV},
+        {SUBII, &VirtualMachine::executeSUBII},
+        {SUBIF, &VirtualMachine::executeSUBIF},
+        {SUBFI, &VirtualMachine::executeSUBFI},
+        {SUBFF, &VirtualMachine::executeSUBFF},
+        {SUBVV, &VirtualMachine::executeSUBVV},
+        {MULII, &VirtualMachine::executeMULII},
+        {MULIF, &VirtualMachine::executeMULIF},
+        {MULFI, &VirtualMachine::executeMULFI},
+        {MULFF, &VirtualMachine::executeMULFF},
+        {MULVF, &VirtualMachine::executeMULVF},
+        {MULFV, &VirtualMachine::executeMULFV},
+        {DIVII, &VirtualMachine::executeDIVII},
+        {DIVIF, &VirtualMachine::executeDIVIF},
+        {DIVFI, &VirtualMachine::executeDIVFI},
+        {DIVFF, &VirtualMachine::executeDIVFF},
+        {DIVVF, &VirtualMachine::executeDIVVF},
+        {DIVFV, &VirtualMachine::executeDIVFV},
+        {MODII, &VirtualMachine::executeMODII},
+        {NEGI, &VirtualMachine::executeNEGI},
+        {NEGF, &VirtualMachine::executeNEGF},
+        {MOVSP, &VirtualMachine::executeMOVSP},
+        {JMP, &VirtualMachine::executeJMP},
+        {JSR, &VirtualMachine::executeJSR},
+        {JZ, &VirtualMachine::executeJZ},
+        {RETN, &VirtualMachine::executeRETN},
+        {DESTRUCT, &VirtualMachine::executeDESTRUCT},
+        {NOTI, &VirtualMachine::executeNOTI},
+        {DECISP, &VirtualMachine::executeDECISP},
+        {INCISP, &VirtualMachine::executeINCISP},
+        {JNZ, &VirtualMachine::executeJNZ},
+        {CPDOWNBP, &VirtualMachine::executeCPDOWNBP},
+        {CPTOPBP, &VirtualMachine::executeCPTOPBP},
+        {DECIBP, &VirtualMachine::executeDECIBP},
+        {INCIBP, &VirtualMachine::executeINCIBP},
+        {SAVEBP, &VirtualMachine::executeSAVEBP},
+        {RESTOREBP, &VirtualMachine::executeRESTOREBP},
+        {STORE_STATE, &VirtualMachine::executeSTORE_STATE},
+        {NOP, &VirtualMachine::executeNOP},
+        {NOP2, &VirtualMachine::executeNOP}};
+    return kHandlers;
 }
 
 template <typename Iterator>
@@ -156,7 +221,7 @@ static void logValues(std::stringstream &logStream, Iterator begin, Iterator end
 }
 
 void VirtualMachine::logOperandsIt(InstRevIterator begin, InstRevIterator end) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -166,7 +231,7 @@ void VirtualMachine::logOperandsIt(InstRevIterator begin, InstRevIterator end) {
 }
 
 void VirtualMachine::logResultsIt(InstRevIterator begin, InstRevIterator end) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -184,7 +249,7 @@ void VirtualMachine::logResults(unsigned n) {
 }
 
 void VirtualMachine::logJump(JumpType type) {
-    if (!_logEnabled) {
+    if (!_tracing) {
         return;
     }
 
@@ -213,7 +278,7 @@ int VirtualMachine::run() {
         insOff = _context->savedState->insOffset;
     }
 
-    if (Logger::instance.isChannelEnabled(LogChannel::Script)) {
+    if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Debug)) {
         std::stringstream ss;
         ss << boost::format("Run '%s': Offset=%04x") %
                   _program->name() %
@@ -225,7 +290,7 @@ int VirtualMachine::run() {
                 ss << var.toString();
             }
         }
-        debug(ss.str());
+        debug(ss.str(), LogChannel::Script);
     }
 
     if (!_context->instructionsRun) {
@@ -236,62 +301,66 @@ int VirtualMachine::run() {
 
 int VirtualMachine::resume() {
     if (!_waiting) {
-        return -1;
+        return 0;
     }
     _waiting = false;
-    debug(str(boost::format("Resume '%s': Offset=%04x") % _program->name() % _nextInstruction), LogChannel::Script);
+    debug(LogChannel::Script, "Resume '%s': Offset=%04x", _program->name(), _nextInstruction);
     return execute(_nextInstruction);
 }
 
 int VirtualMachine::execute(uint32_t insOff) {
+    R_PROFILE_ZONE("script");
+    R_PROFILE_ZONE_NAME(_program->name());
     // A run started while the runs it shares its context's yield with wait
     // runs nothing, and waits with them from where it would have started.
     if (_context->yield && *_context->yield) {
-        debug(str(boost::format("Wait '%s': Offset=%04x") % _program->name() % insOff), LogChannel::Script);
+        debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), insOff);
         _nextInstruction = insOff;
         _waiting = true;
-        return -1;
+        return 0;
     }
+    const auto &knownHandlers = handlers();
     while (insOff < _program->length()) {
         if (++*_context->instructionsRun > kMaxInstructionsPerRun) {
             error(str(boost::format("Script '%s' stopped at %04x: too many instructions") % _program->name() % insOff),
                   LogChannel::Script);
-            return -1;
+            return 0;
         }
         const Instruction &ins = _program->getInstruction(insOff);
-        auto handler = _handlers.find(ins.type);
+        const auto handler = knownHandlers.find(ins.type);
 
-        if (handler == _handlers.end()) {
+        if (handler == knownHandlers.end()) {
             error(str(boost::format("Instruction not implemented: %04x") % static_cast<int>(ins.type)), LogChannel::Script);
-            return -1;
+            return 0;
         }
         _nextInstruction = ins.nextOffset;
+        _tracing = Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Trace);
 
         bool halt = false;
         try {
-            handler->second(ins);
+            (this->*handler->second)(ins);
         } catch (const std::exception &ex) {
             error(str(boost::format("Script '%s' halted at %04x: %s") % _program->name() % insOff % ex.what()),
                   LogChannel::Script);
             halt = true;
         }
 
-        if (Logger::instance.isChannelEnabled(LogChannel::Script3)) {
-            debug(str(boost::format("Instruction: %s %s") % describeInstruction(ins, *_context->routines) % _logStream.str()), LogChannel::Script3);
+        if (_tracing) {
+            trace(LogChannel::Script, "Instruction: %s %s", describeInstruction(ins, _context->routines), _logStream.str());
             _logStream.str("");
             _logStream.clear();
         }
 
         if (halt) {
-            debug(str(boost::format("Halt '%s'") % _program->name()), LogChannel::Script);
-            return -1;
+            debug(LogChannel::Script, "Halt '%s'", _program->name());
+            return 0;
         }
         // A routine asked the run to wait: it goes on from the next
         // instruction when resumed.
         if (_context->yield && *_context->yield) {
-            debug(str(boost::format("Wait '%s': Offset=%04x") % _program->name() % _nextInstruction), LogChannel::Script);
+            debug(LogChannel::Script, "Wait '%s': Offset=%04x", _program->name(), _nextInstruction);
             _waiting = true;
-            return -1;
+            return 0;
         }
 
         insOff = _nextInstruction;
@@ -301,7 +370,7 @@ int VirtualMachine::execute(uint32_t insOff) {
         return _stack.back().intValue;
     }
 
-    return -1;
+    return 0;
 }
 
 void VirtualMachine::executeCPDOWNSP(const Instruction &ins) {
@@ -410,6 +479,10 @@ void VirtualMachine::executeCONSTO(const Instruction &ins) {
 }
 
 void VirtualMachine::executeACTION(const Instruction &ins) {
+    // A context outside the game, as in ncsrun, has none.
+    if (!_context->routines) {
+        throw std::runtime_error(str(boost::format("No routines to run action %d") % ins.routine));
+    }
     auto &routine = _context->routines->get(ins.routine);
     if (ins.argCount > routine.getArgumentCount()) {
         throw std::invalid_argument("Too many routine arguments");
@@ -425,10 +498,12 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
             break;
 
         case VariableType::Action: {
-            // A stored command runs on its own later and never waits.
+            // A stored command runs on its own later and never waits. Its run
+            // is a new top-level run, counting its instructions afresh.
             auto ctx = std::make_shared<ExecutionContext>(*_context);
             ctx->savedState = std::make_shared<ExecutionState>(_savedState);
             ctx->yield.reset();
+            ctx->instructionsRun.reset();
             args.push_back(Variable::ofAction(std::move(ctx)));
             break;
         }
@@ -445,13 +520,13 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
     }
 
     Variable retValue = routine.invoke(args, *_context);
-    if (Logger::instance.isChannelEnabled(LogChannel::Script2)) {
+    if (Logger::instance.isEnabled(LogChannel::ScriptActions, LogSeverity::Debug)) {
         std::vector<std::string> argStrings;
         for (auto &arg : args) {
             argStrings.push_back(arg.toString());
         }
         std::string argsString(boost::join(argStrings, ", "));
-        debug(str(boost::format("Action: %04x %s(%s) -> %s") % ins.offset % routine.name() % argsString % retValue.toString()), LogChannel::Script2);
+        debug(LogChannel::ScriptActions, "Action: %04x %s(%s) -> %s", ins.offset, routine.name(), argsString, retValue.toString());
     }
     switch (routine.returnType()) {
     case VariableType::Void: {
@@ -527,7 +602,7 @@ void VirtualMachine::executeEQUALII(const Instruction &ins) {
 void VirtualMachine::executeEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(fabs(left - right) < kFloatTolerance)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -535,7 +610,7 @@ void VirtualMachine::executeEQUALFF(const Instruction &ins) {
 void VirtualMachine::executeEQUALSS(const Instruction &ins) {
     logOperands(2);
     withStringsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalStrings(left, right))));
     });
     logResults(1);
 }
@@ -561,7 +636,7 @@ void VirtualMachine::executeEQUALTT(const Instruction &ins) {
         vars2.push_back(std::move(_stack.back()));
         _stack.pop_back();
     }
-    bool equal = std::equal(vars1.begin(), vars1.end(), vars2.begin());
+    bool equal = std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(equal)));
     logResults(1);
 }
@@ -577,7 +652,7 @@ void VirtualMachine::executeEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -585,7 +660,7 @@ void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -593,7 +668,7 @@ void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -609,7 +684,7 @@ void VirtualMachine::executeNEQUALII(const Instruction &ins) {
 void VirtualMachine::executeNEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -617,7 +692,7 @@ void VirtualMachine::executeNEQUALFF(const Instruction &ins) {
 void VirtualMachine::executeNEQUALSS(const Instruction &ins) {
     logOperands(2);
     withStringsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalStrings(left, right))));
     });
     logResults(1);
 }
@@ -643,7 +718,7 @@ void VirtualMachine::executeNEQUALTT(const Instruction &ins) {
         vars2.push_back(std::move(_stack.back()));
         _stack.pop_back();
     }
-    bool notEqual = !std::equal(vars1.begin(), vars1.end(), vars2.begin());
+    bool notEqual = !std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(notEqual)));
     logResults(1);
 }
@@ -659,7 +734,7 @@ void VirtualMachine::executeNEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -667,7 +742,7 @@ void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -675,7 +750,7 @@ void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeNEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -925,7 +1000,7 @@ void VirtualMachine::executeMULFV(const Instruction &ins) {
 void VirtualMachine::executeDIVII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left / right));
+        _stack.push_back(Variable::ofInt(divideInts(left, right)));
     });
     logResults(1);
 }
@@ -933,7 +1008,8 @@ void VirtualMachine::executeDIVII(const Instruction &ins) {
 void VirtualMachine::executeDIVIF(const Instruction &ins) {
     logOperands(2);
     withIntFloatFromStack([this](int left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -941,6 +1017,7 @@ void VirtualMachine::executeDIVIF(const Instruction &ins) {
 void VirtualMachine::executeDIVFI(const Instruction &ins) {
     logOperands(2);
     withFloatIntFromStack([this](float left, int right) {
+        checkDivisor(right);
         _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
@@ -949,7 +1026,8 @@ void VirtualMachine::executeDIVFI(const Instruction &ins) {
 void VirtualMachine::executeDIVFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -957,6 +1035,7 @@ void VirtualMachine::executeDIVFF(const Instruction &ins) {
 void VirtualMachine::executeDIVVF(const Instruction &ins) {
     logOperands(2);
     withVectorFloatFromStack([this](auto &left, float right) {
+        checkDivisor(right);
         auto result = left / right;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
@@ -968,7 +1047,9 @@ void VirtualMachine::executeDIVVF(const Instruction &ins) {
 void VirtualMachine::executeDIVFV(const Instruction &ins) {
     logOperands(2);
     withFloatVectorFromStack([this](float left, auto &right) {
-        auto result = left / right;
+        // A float divided by a vector is the vector divided by the float.
+        checkDivisor(left);
+        auto result = right / left;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
         _stack.push_back(Variable::ofFloat(result.z));
@@ -979,7 +1060,8 @@ void VirtualMachine::executeDIVFV(const Instruction &ins) {
 void VirtualMachine::executeMODII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left % right));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofInt(static_cast<int32_t>(static_cast<int64_t>(left) % right)));
     });
     logResults(1);
 }
@@ -1146,6 +1228,9 @@ void VirtualMachine::executeSTORE_STATE(const Instruction &ins) {
     _savedState.insOffset = ins.offset + 0x10;
 }
 
+void VirtualMachine::executeNOP(const Instruction &) {
+}
+
 int VirtualMachine::getIntFromStack() {
     Variable var(std::move(_stack.back()));
     _stack.pop_back();
@@ -1302,7 +1387,7 @@ const Variable &VirtualMachine::getStackVariable(int index) const {
 void VirtualMachine::dump() const {
     std::cerr << "PROGRAM " << _program->name() << "\n";
     for (const Instruction &inst : _program->instructions()) {
-        std::cerr << describeInstruction(inst, *_context->routines) << "\n";
+        std::cerr << describeInstruction(inst, _context->routines) << "\n";
     }
 }
 

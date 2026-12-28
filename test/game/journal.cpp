@@ -20,6 +20,7 @@
 
 #include "reone/game/gui/ingame/journal.h"
 #include "reone/game/journal.h"
+#include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
 
 #include "../fixtures/resource.h"
@@ -138,10 +139,10 @@ TEST_F(JournalTest, should_stamp_only_accepted_entry_changes_with_the_world_cloc
 TEST(JournalMenu, should_sort_quests_and_keep_newest_first_among_equal_rows) {
     using Row = JournalMenuTestAccess::Row;
     const std::vector<Row> rows {
-        {{"beta", 10, 1, 10}, {"beta", {-1, "Beta"}, 2, 1}, "Beta"},
-        {{"alpha_old", 10, 1, 20}, {"alpha_old", {-1, "Alpha"}, 1, 2}, "Alpha"},
-        {{"alpha_new", 10, 2, 5}, {"alpha_new", {-1, "Alpha"}, 1, 2}, "Alpha"},
-        {{"gamma", 10, 3, 0}, {"gamma", {-1, "Gamma"}, 3, 0}, "Gamma"},
+        {{"beta", 10, 1, 10}, {"beta", {-1, {{0, "Beta"}}}, 2, 1}, "Beta"},
+        {{"alpha_old", 10, 1, 20}, {"alpha_old", {-1, {{0, "Alpha"}}}, 1, 2}, "Alpha"},
+        {{"alpha_new", 10, 2, 5}, {"alpha_new", {-1, {{0, "Alpha"}}}, 1, 2}, "Alpha"},
+        {{"gamma", 10, 3, 0}, {"gamma", {-1, {{0, "Gamma"}}}, 3, 0}, "Gamma"},
     };
 
     EXPECT_EQ((std::vector<std::string> {"gamma", "alpha_new", "alpha_old", "beta"}),
@@ -168,11 +169,11 @@ TEST_F(JournalTest, should_regress_to_lower_state_with_override) {
     EXPECT_EQ(10, _journal->getEntryState("test_plot"));
 }
 
-TEST_F(JournalTest, should_treat_equal_state_as_no_change) {
+TEST_F(JournalTest, should_apply_equal_state_only_with_override) {
     _journal->addEntry("test_plot", 10);
 
     EXPECT_FALSE(_journal->addEntry("test_plot", 10));
-    EXPECT_FALSE(_journal->addEntry("test_plot", 10, true));
+    EXPECT_TRUE(_journal->addEntry("test_plot", 10, true));
     EXPECT_EQ(10, _journal->getEntryState("test_plot"));
 }
 
@@ -214,6 +215,46 @@ TEST_F(JournalTest, should_derive_completion_from_current_entry_end_flag) {
 
     _journal->addEntry("test_plot", 20);
     EXPECT_TRUE(_journal->isCompleted("test_plot"));
+}
+
+TEST_F(JournalTest, should_keep_showing_last_entry_at_state_without_one) {
+    EXPECT_FALSE(_journal->addEntry("test_plot", 0));
+    EXPECT_TRUE(_journal->quests().empty());
+
+    EXPECT_CALL(_strings, getText(123)).WillRepeatedly(Return("all done"));
+    // The notice of a change names the quest.
+    EXPECT_CALL(_strings, getText(42)).WillRepeatedly(Return("Test Quest"));
+    _journal->addEntry("test_plot", 20);
+    bool noticeEnds = false;
+    _journal->setOnQuestChanged([&noticeEnds](const Journal::EntryChange &change) { noticeEnds = change.end; });
+    EXPECT_TRUE(_journal->addEntry("test_plot", 33, true));
+
+    EXPECT_EQ(33, _journal->getEntryState("test_plot"));
+    EXPECT_EQ("all done", _journal->getShownText("test_plot"));
+    EXPECT_TRUE(_journal->isCompleted("test_plot"));
+    EXPECT_TRUE(noticeEnds);
+}
+
+TEST_F(JournalTest, should_tell_when_a_state_only_loses_experience) {
+    // The quest's plot, 4, gives nothing until the plots are read.
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 30));
+
+    TwoDA::Builder plots;
+    plots.columns({"label", "xp"});
+    for (int plot = 0; plot < 5; ++plot) {
+        plots.row({"plot", "1000"});
+    }
+    EXPECT_CALL(_twoDas, get("plot")).WillOnce(Return(std::shared_ptr<TwoDA>(plots.build())));
+    _journal->init();
+
+    // State 30 gives nothing and passes over 10 and 20. State 20 passes over
+    // 10, but gives experience itself.
+    EXPECT_TRUE(_journal->losesExperience("test_plot", 30));
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 20));
+    EXPECT_FALSE(_journal->losesExperience("unknown_plot", 30));
+
+    _journal->addEntry("test_plot", 20);
+    EXPECT_FALSE(_journal->losesExperience("test_plot", 30));
 }
 
 TEST_F(JournalTest, should_resolve_quest_name_and_entry_text) {
@@ -282,7 +323,7 @@ TEST_F(JournalTest, should_report_authored_plot_xp_only_for_accepted_entry_chang
     EXPECT_FLOAT_EQ(1.0f, changes[1].xpPercentage);
 }
 
-TEST_F(JournalTest, should_not_notify_listener_on_restore_or_remove) {
+TEST_F(JournalTest, should_notify_listener_on_remove_but_not_restore) {
     int notified = 0;
     _journal->setOnQuestChanged([&notified](const Journal::EntryChange &) { ++notified; });
 
@@ -290,7 +331,7 @@ TEST_F(JournalTest, should_not_notify_listener_on_restore_or_remove) {
     EXPECT_EQ(0, notified);
 
     _journal->removeEntry("test_plot");
-    EXPECT_EQ(0, notified);
+    EXPECT_EQ(1, notified);
 }
 
 TEST_F(JournalTest, should_clear_state_on_reset) {

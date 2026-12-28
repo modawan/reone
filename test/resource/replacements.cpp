@@ -93,6 +93,84 @@ TEST_F(ReplacementResourcesTest, repeated_replacement_uses_the_newest_bytes) {
     EXPECT_EQ("second", dataOf(_resources->find(id("shared"))));
 }
 
+TEST_F(ReplacementResourcesTest, detached_list_keeps_the_replacements_as_they_stood) {
+    addMounted("before", "mounted");
+    addMounted("after", "mounted");
+    addMounted("removed", "mounted");
+    _replacements.replaceResource(id("before"), bytes("replacement"));
+    _replacements.replaceResource(id("removed"), bytes("replacement"));
+
+    auto detached = _resources->detached({});
+    _replacements.replaceResource(id("after"), bytes("replacement"));
+    _replacements.removeResourceReplacement(id("removed"));
+
+    // One set before the list was detached is seen through both.
+    EXPECT_EQ("replacement", dataOf(_resources->find(id("before"))));
+    EXPECT_EQ("replacement", dataOf(detached->find(id("before"))));
+    // One set afterwards reaches the game's list and not the detached one,
+    // which still gives the mounted bytes.
+    EXPECT_EQ("replacement", dataOf(_resources->find(id("after"))));
+    EXPECT_EQ("mounted", dataOf(detached->find(id("after"))));
+    // Nor does one removed afterwards leave the detached list.
+    EXPECT_EQ("mounted", dataOf(_resources->find(id("removed"))));
+    EXPECT_EQ("replacement", dataOf(detached->find(id("removed"))));
+}
+
+TEST_F(ReplacementResourcesTest, a_replaced_resource_has_the_size_of_its_replacement) {
+    addMounted("mounted", "mounted");
+    addMounted("shared", "mounted");
+    _replacements.replaceResource(id("shared"), bytes("a longer replacement"));
+
+    EXPECT_EQ(std::optional<std::uint64_t>(7), _resources->size(id("mounted")));
+    EXPECT_EQ(std::optional<std::uint64_t>(20), _resources->size(id("shared")));
+}
+
+TEST_F(ReplacementResourcesTest, setting_or_removing_a_replacement_changes_what_lookups_rest_on) {
+    addMounted("shared", "mounted");
+    auto mounted = _resources->viewIdentity({});
+    EXPECT_TRUE(mounted == _resources->viewIdentity({}));
+
+    _replacements.replaceResource(id("shared"), bytes("replacement"));
+    auto replaced = _resources->viewIdentity({});
+    EXPECT_TRUE(mounted != replaced);
+
+    _replacements.removeResourceReplacement(id("shared"));
+    EXPECT_TRUE(replaced != _resources->viewIdentity({}));
+}
+
+TEST_F(ReplacementResourcesTest, a_resource_is_opened_from_what_a_read_of_it_is_answered_from) {
+    addMounted("replaced", "mounted");
+    addMounted("mounted", "mounted");
+    _replacements.replaceResource(id("replaced"), bytes("replacement"));
+
+    for (const auto &resRef : {"replaced", "mounted"}) {
+        const auto read = _resources->find(id(resRef));
+        const auto opened = _resources->open(id(resRef));
+        ASSERT_TRUE(static_cast<bool>(opened)) << resRef;
+        // The same source, at the same revision: a value made of either goes stale with the other.
+        EXPECT_EQ(read->source, opened->source) << resRef;
+        ByteBuffer range(opened->bytes->size());
+        opened->bytes->readAt(0, range.data(), range.size());
+        EXPECT_EQ(read->data, range) << resRef;
+    }
+    EXPECT_FALSE(static_cast<bool>(_resources->open(id("missing"))));
+}
+
+TEST_F(ReplacementResourcesTest, an_opened_replacement_reads_on_after_it_is_replaced_and_removed) {
+    _replacements.replaceResource(id("shared"), bytes("first"));
+    const auto opened = _resources->open(id("shared"));
+    ByteBuffer range(3);
+
+    _replacements.replaceResource(id("shared"), bytes("second"));
+    opened->bytes->readAt(2, range.data(), 3);
+    EXPECT_EQ(bytes("rst"), range);
+
+    _replacements.removeResourceReplacement(id("shared"));
+    opened->bytes->readAt(0, range.data(), 3);
+    EXPECT_EQ(bytes("fir"), range);
+    EXPECT_EQ(5u, opened->bytes->size());
+}
+
 TEST_F(ReplacementResourcesTest, removal_restores_the_mounted_resource) {
     addMounted("shared", "mounted");
     _replacements.replaceResource(id("shared"), bytes("replacement"));

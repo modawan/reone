@@ -19,7 +19,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,6 +57,13 @@ public:
      * @param amount the experience awarded
      */
     void addExperience(const Object &object, int amount);
+    /**
+     * Shows the level a creature has reached by levelling up by itself.
+     *
+     * @param object the object the text is shown over
+     * @param level the creature's new level
+     */
+    void addLevelUp(const Object &object, int level);
 
     void update(float dt);
     void render();
@@ -69,6 +75,7 @@ private:
         Heal,
         Miss,
         Experience,
+        LevelUp,
     };
 
     struct Entry {
@@ -77,7 +84,10 @@ private:
         Style style;
         float remaining;
         int stack;
-        std::optional<glm::vec2> anchorOffset;
+        /** From where the object stands to the point the text is shown over, in the world. */
+        glm::vec3 anchorOffset {0.0f};
+        /** Where the object last stood, which the text keeps to once the object is gone. */
+        glm::vec3 position {0.0f};
     };
 
     Game &_game;

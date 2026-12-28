@@ -19,6 +19,8 @@
 
 #include <deque>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "reone/script/types.h"
 #include "reone/script/variable.h"
@@ -103,6 +105,20 @@ public:
     void resumeWaitingRuns();
     /** The runs that wait, and the steps held for them, are dropped and never go on. */
     void dropWaitingRuns();
+    /** The script of the innermost run under way, or an empty name while none is. */
+    const std::string &runningScript() const;
+
+    /** Names a run's script while the run is under way, as runningScript gives it. */
+    class NamedRun {
+    public:
+        NamedRun(ScriptRunner &runner, const std::string &script);
+        ~NamedRun();
+        NamedRun(const NamedRun &) = delete;
+        NamedRun &operator=(const NamedRun &) = delete;
+
+    private:
+        ScriptRunner &_runner;
+    };
 
 private:
     /** Runs that stopped to wait, one started from the next, and their shared state. */
@@ -122,6 +138,8 @@ private:
     std::shared_ptr<int> _instructionsRun;
     /** How many runs are under way, one inside another. */
     int _runDepth {0};
+    /** The scripts of the runs under way, the innermost last. */
+    std::vector<std::string> _runningScripts;
     /** Set to stop the runs under way, which all share it. */
     std::shared_ptr<bool> _yield;
     /** The runs under way that have stopped, the innermost first. */

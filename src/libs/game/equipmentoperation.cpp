@@ -24,7 +24,6 @@
 #include <vector>
 
 #include "reone/game/action/equipitem.h"
-#include "reone/game/attack.h"
 #include "reone/game/game.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
@@ -69,13 +68,17 @@ bool canRunEquipmentCommand(Game &game, const Creature &subject) {
     return !subject.isDead() && (!game.party().isMember(subject) || subject.currentHitPoints() > 0);
 }
 
-// A primary hand whose weapon changes, filled or emptied, is drawn unless the
-// change is instant.
-static void presentHandChange(Creature &subject, int slot, bool instant) {
-    if (instant || (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon)) {
+// What is put in a primary hand lights as Creature::lightItemPutInHand rules,
+// and the hand, filled or emptied, is drawn. An instant change shows neither
+// the lighting nor the draw.
+static void presentHandChange(Creature &subject, int slot, bool instant, bool drawn = true) {
+    if (slot != InventorySlots::rightWeapon && slot != InventorySlots::leftWeapon) {
         return;
     }
-    subject.playWeaponDraw();
+    subject.lightItemPutInHand(slot, !instant);
+    if (!instant && drawn) {
+        subject.playWeaponDraw();
+    }
 }
 
 // One ordered transaction serves queued commands, round dispatch and screens.
@@ -87,7 +90,7 @@ static EquipmentOperationOutcome equipFrom(
     // Refusals and replacements are reported to the controlled creature only.
     const bool controlled = game.party().getLeader().get() == &subject;
     // The player character must reach the item's level before anything else.
-    if (subject.isPC() && subject.attributes().getAggregateLevel() < minimumEquipLevel(subject, *item)) {
+    if (!reachesItemLevel(subject, *item)) {
         if (controlled) {
             game.addFeedbackMessage(*equipmentRefusalFeedback(EquipmentCandidateReason::MinimumLevel));
         }
@@ -133,13 +136,13 @@ static EquipmentOperationOutcome equipFrom(
     if ((occupant && !isLiveObject(game, *occupant)) || (paired && !isLiveObject(game, *paired))) {
         return EquipmentOperationOutcome::Rejected;
     }
-    if (occupant && !subject.moveEquippedItemTo(occupant, inventory)) {
+    if (occupant && !subject.moveEquippedItemTo(occupant, inventory, ItemStacking::Join, instant)) {
         return EquipmentOperationOutcome::Failed;
     }
     if (occupant && decision.actualSlot == InventorySlots::body) {
         subject.updateArmourAppearance(nullptr);
     }
-    if (paired && !subject.moveEquippedItemTo(paired, inventory)) {
+    if (paired && !subject.moveEquippedItemTo(paired, inventory, ItemStacking::Join, instant)) {
         return EquipmentOperationOutcome::Failed;
     }
     auto candidate = takeEquipmentCandidate(game, repository, item);
@@ -160,11 +163,11 @@ static EquipmentOperationOutcome equipFrom(
 
 // Removing a main-hand item promotes a weapon held in the paired off-hand slot.
 // A hand left with another weapon, or with none, is drawn anew unless the
-// unequip is instant. The item joins its stacks in the repository, or not, as
-// Object::addItem does.
+// unequip is instant or not to be drawn. The item joins its stacks in the
+// repository, or not, as Object::addItem does.
 static std::shared_ptr<Item> unequipInto(
     Game &game, Creature &subject, const std::shared_ptr<Item> &item, Object &repository, ItemStacking stacking,
-    bool instant) {
+    bool instant, bool drawn = true) {
     if (!item->isEquipped() || item->owner() != subject.id()) {
         return nullptr;
     }
@@ -184,7 +187,7 @@ static std::shared_ptr<Item> unequipInto(
         promoted = nullptr;
     }
 
-    auto lying = subject.moveEquippedItemTo(item, repository, stacking);
+    auto lying = subject.moveEquippedItemTo(item, repository, stacking, instant);
     if (!lying) {
         return nullptr;
     }
@@ -192,11 +195,11 @@ static std::shared_ptr<Item> unequipInto(
         subject.updateArmourAppearance(nullptr);
     }
     // The promoted weapon counts as newly equipped in the main hand.
-    if (auto moved = promoted ? subject.takeEquippedItem(promoted) : nullptr) {
+    if (auto moved = promoted ? subject.takeEquippedItem(promoted, true, instant) : nullptr) {
         subject.putInSlot(slot, moved);
         game.finishEquip(subject, slot, moved, false);
     }
-    presentHandChange(subject, slot, instant);
+    presentHandChange(subject, slot, instant, drawn);
     return lying;
 }
 
@@ -239,7 +242,8 @@ std::shared_ptr<Item> runUnequip(
     const std::shared_ptr<Item> &item,
     const std::shared_ptr<Item> &container,
     ItemStacking stacking,
-    bool instant) {
+    bool instant,
+    bool drawn) {
     if (!isLiveObject(game, subject) || !item) {
         return nullptr;
     }
@@ -256,15 +260,15 @@ std::shared_ptr<Item> runUnequip(
         return nullptr;
     }
     // A party member's item taken off but not at once sounds as it goes.
-    auto lying = unequipInto(game, subject, item, *repository, stacking, instant);
+    auto lying = unequipInto(game, subject, item, *repository, stacking, instant, drawn);
     if (lying && !instant && game.party().isMember(subject)) {
         item->playDropSound();
     }
     return lying;
 }
 
-// The weapons of the inventory, then the one taken from the hand being chosen
-// for, which so comes last among equals.
+// The weapons of the inventory, then the one in a hand, which so comes last
+// among equals.
 static std::vector<std::shared_ptr<Item>> weaponCandidates(const Object &inventory, const std::shared_ptr<Item> &held) {
     std::vector<std::shared_ptr<Item>> result;
     for (const auto &item : inventory.items())
@@ -279,10 +283,14 @@ static std::vector<std::shared_ptr<Item>> weaponCandidates(const Object &invento
 
 // A candidate is admitted and measured against the given equipment, standing
 // for the hands as they are while the choice is made. The chosen weapon is
-// equipped through the ordinary queued equip.
+// equipped through the ordinary queued equip, which clears the hands it needs,
+// so one refused by then leaves them as they were.
 static std::optional<EquipmentCandidateDecision> admitWeaponCandidate(
     Creature &subject, const std::map<int, std::shared_ptr<Item>> &equipment,
     int slot, const std::shared_ptr<Item> &candidate) {
+    if (!reachesItemLevel(subject, *candidate)) {
+        return std::nullopt;
+    }
     EquipmentCandidateDecision decision;
     subject.evaluateWithEquipment(equipment, [&]() {
         decision = evaluateEquipmentCandidate(subject, slot, candidate.get());
@@ -293,12 +301,24 @@ static std::optional<EquipmentCandidateDecision> admitWeaponCandidate(
     return decision;
 }
 
-static int measureWithWeapon(
+// The most damage the creature deals to the target, if any, with a candidate in
+// the slot, the candidate's own damage bonuses included. Those of other than
+// physical types count as the target takes them, against a creature that is not
+// plot.
+static int damageWithWeapon(
     Creature &subject, std::map<int, std::shared_ptr<Item>> equipment,
-    int slot, const std::shared_ptr<Item> &candidate, const std::function<int()> &measure) {
+    int slot, const std::shared_ptr<Item> &candidate, const std::shared_ptr<Object> &versus, bool offHand) {
     equipment[slot] = candidate;
     int result = 0;
-    subject.evaluateWithEquipment(std::move(equipment), [&]() { result = measure(); });
+    subject.evaluateWithEquipment(std::move(equipment), [&]() {
+        const auto target = versus ? std::make_optional(std::ref(*versus)) : std::nullopt;
+        const bool elementalApart = versus && isa<Creature>(versus) && !versus->plotFlag();
+        result = subject.getMaximumWeaponDamage(target, offHand) +
+                 subject.getMaximumHandDamageBonus(candidate, offHand, target, elementalApart);
+        if (elementalApart) {
+            result += subject.getMaximumElementalDamageBonus(*versus, offHand);
+        }
+    });
     return result;
 }
 
@@ -319,14 +339,11 @@ static void chooseMeleeWeapon(
                    : InventorySlots::rightWeapon;
     }
     auto held = subject.getEquippedItem(slot);
-    // What leaves the hands goes back as it was.
+    auto equipment = subject.equipment();
+    // A ranged weapon makes way for the choice, and stays in hand when there is
+    // none.
     if (held && held->isRanged()) {
-        subject.moveEquippedItemTo(held, *inventory);
-        if (slot == InventorySlots::rightWeapon) {
-            if (auto offHandItem = subject.getEquippedItem(InventorySlots::leftWeapon)) {
-                subject.moveEquippedItemTo(offHandItem, *inventory);
-            }
-        }
+        equipment.erase(slot);
         held.reset();
     }
     // Beside a double-bladed weapon the off-hand choice is made for the main hand.
@@ -337,20 +354,21 @@ static void chooseMeleeWeapon(
             slot = InventorySlots::rightWeapon;
         }
     }
-    auto equipment = subject.equipment();
     if (held) {
         equipment.erase(slot);
     }
+    // Nothing goes in an empty main hand beside a filled off hand, so a weapon
+    // for the main hand is admitted as alone in the hands. What the off hand
+    // holds beside a melee weapon stays with a one-handed choice, and counts
+    // in its damage.
+    std::shared_ptr<Item> keptOffHand;
+    if (slot == InventorySlots::rightWeapon) {
+        if (held) {
+            keptOffHand = subject.getEquippedItem(InventorySlots::leftWeapon);
+        }
+        equipment.erase(InventorySlots::leftWeapon);
+    }
 
-    // Elemental damage counts against a creature that is not plot.
-    auto *versusCreature = versus ? dyn_cast<Creature>(versus.get()) : nullptr;
-    if (versusCreature && versusCreature->plotFlag()) {
-        versusCreature = nullptr;
-    }
-    std::optional<std::reference_wrapper<Object>> versusObject;
-    if (versus) {
-        versusObject = *versus;
-    }
     std::shared_ptr<Item> choice;
     int best = 0;
     for (const auto &candidate : weaponCandidates(*inventory, held)) {
@@ -366,20 +384,17 @@ static void chooseMeleeWeapon(
                 continue;
             }
         }
-        const int damage = measureWithWeapon(subject, equipment, decision->actualSlot, candidate, [&]() {
-            return subject.getMaximumWeaponDamage(versusObject, offHand) +
-                   (versusCreature ? subject.getMaximumElementalDamageBonus(*versusCreature) : 0);
-        });
-        // Measuring a weapon counts as putting it on.
-        game.finishEquip(subject, decision->actualSlot, candidate, false);
+        auto worn = equipment;
+        if (keptOffHand && !isTwoHandedWeapon(*candidate)) {
+            worn[InventorySlots::leftWeapon] = keptOffHand;
+        }
+        // An off-hand choice can go in the main hand.
+        const int damage = damageWithWeapon(subject, std::move(worn), decision->actualSlot, candidate, versus,
+                                            offHand && decision->actualSlot == InventorySlots::leftWeapon);
         if (damage >= best) {
             best = damage;
             choice = candidate;
         }
-    }
-    // The held weapon goes back on after the measuring.
-    if (held) {
-        game.finishEquip(subject, slot, held, false);
     }
     if (choice) {
         if (choice != held) {
@@ -402,9 +417,6 @@ void equipMostDamagingMeleeWeapon(
     chooseMeleeWeapon(game, subject, versus, offHand, false);
 }
 
-// The attack score any ranged weapon beats when none is held.
-static constexpr int kUnheldRangedAttackScore = -30;
-
 bool equipMostDamagingRangedWeapon(
     Game &game,
     Creature &subject,
@@ -413,25 +425,23 @@ bool equipMostDamagingRangedWeapon(
     if (!inventory) {
         return false;
     }
-    const auto versusCreature = Creature::asCreature(versus);
     auto held = subject.getEquippedItem(InventorySlots::rightWeapon);
-    std::shared_ptr<Item> choice;
-    int best = kUnheldRangedAttackScore;
-    // A held ranged weapon is scored as it is held now and is kept unless
-    // another scores higher.
-    if (held && held->isRanged()) {
-        best = subject.getAttackBonusBreakdown(versusCreature, held, false).total();
-        choice = held;
-    }
-    // The off-hand item goes back as it was.
-    if (held) {
-        if (auto offHandItem = subject.getEquippedItem(InventorySlots::leftWeapon)) {
-            subject.moveEquippedItemTo(offHandItem, *inventory);
-        }
-    }
+    // Every weapon is measured alone in the hands. One in the off hand stays
+    // there: moved to the main hand it would leave the other hand empty.
     auto equipment = subject.equipment();
     equipment.erase(InventorySlots::rightWeapon);
-    for (const auto &candidate : weaponCandidates(*inventory, held)) {
+    if (held) {
+        equipment.erase(InventorySlots::leftWeapon);
+    }
+    std::shared_ptr<Item> choice;
+    int best = 0;
+    // A held ranged weapon is kept, with what is in the off hand, unless
+    // another deals more damage.
+    if (held && held->isRanged()) {
+        best = damageWithWeapon(subject, equipment, InventorySlots::rightWeapon, held, versus, false);
+        choice = held;
+    }
+    for (const auto &candidate : weaponCandidates(*inventory, nullptr)) {
         if (!candidate->isRanged()) {
             continue;
         }
@@ -439,22 +449,14 @@ bool equipMostDamagingRangedWeapon(
         if (!decision) {
             continue;
         }
-        const int attack = measureWithWeapon(subject, equipment, decision->actualSlot, candidate, [&]() {
-            return subject.getAttackBonusBreakdown(versusCreature, candidate, false).total();
-        });
-        // Measuring a weapon counts as putting it on.
-        game.finishEquip(subject, decision->actualSlot, candidate, false);
-        if (attack > best) {
-            best = attack;
+        const int damage = damageWithWeapon(subject, equipment, decision->actualSlot, candidate, versus, false);
+        if (!choice || damage > best) {
+            best = damage;
             choice = candidate;
         }
     }
-    // The held weapon goes back on after the measuring.
-    if (held) {
-        game.finishEquip(subject, InventorySlots::rightWeapon, held, false);
-    }
     if (!choice || choice == held) {
-        return false;
+        return choice != nullptr;
     }
     subject.addAction(game.newAction<EquipItemAction>(choice, InventorySlots::rightWeapon, 0));
     return true;

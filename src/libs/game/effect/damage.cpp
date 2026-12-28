@@ -20,6 +20,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 
@@ -272,9 +274,9 @@ static int applyDamageImmunity(
     resolution.immunityPercent = immunity;
 
     int result;
+    const int64_t change = static_cast<int64_t>(damage) * immunity / 100;
     if (immunity > 0) {
-        int prevented = std::max(1, damage * immunity / 100);
-        result = std::max(0, damage - prevented);
+        result = damage - static_cast<int>(std::clamp<int64_t>(change, 1, damage));
         resolution.immunityPrevented = damage - result;
         resolution.mitigationFeedback.push_back({
             MitigationFeedbackType::DamageImmunity,
@@ -283,7 +285,7 @@ static int applyDamageImmunity(
             static_cast<int>(damageType),
         });
     } else {
-        result = damage - damage * immunity / 100;
+        result = static_cast<int>(std::min<int64_t>(damage - change, std::numeric_limits<int>::max()));
         resolution.vulnerabilityAdded = result - damage;
     }
 
@@ -320,15 +322,18 @@ static int consumePool(
     return prevented;
 }
 
+// The resistance feats come off a whole hit once: off its base damage, which
+// counts the typed bonuses beside it, and never off a typed bonus itself.
 static int applyDamageResistance(
     Object &object,
     DamageType damageType,
     int damage,
     DamageResolution &resolution,
-    bool recordFeatReduction = true,
+    bool typedBonus = false,
     std::optional<std::reference_wrapper<const Creature>> versus = std::nullopt,
     std::optional<std::reference_wrapper<const Creature>> source = std::nullopt,
-    bool simulate = false) {
+    bool simulate = false,
+    int bonusDamage = 0) {
 
     int resistance = 0;
 
@@ -364,7 +369,8 @@ static int applyDamageResistance(
             break;
         }
     }
-    int consumptionDamage = damage * consumptionFactor;
+    const int consumptionDamage = static_cast<int>(
+        std::min<int64_t>(static_cast<int64_t>(damage) * consumptionFactor, std::numeric_limits<int>::max()));
     const auto preHitPool = selectedEffect ? remainingPool(*selectedEffect) : std::nullopt;
     int effectiveResistance = resistance;
     if (preHitPool && *preHitPool <= consumptionDamage) {
@@ -377,18 +383,8 @@ static int applyDamageResistance(
 
     // The resistance feats are counted after the resistance is spent: an
     // exhausted resistance can take bonus feats linked to it away.
-    int featBonus = 0;
-    if (const auto *creature = dyn_cast<Creature>(&object)) {
-        DamageResolution featReduction;
-        creature->getDamageResistanceFeatBonuses(damage, featReduction);
-        featBonus = featReduction.percentageResistanceBonus +
-                    featReduction.improvedToughnessBonus +
-                    featReduction.wookieeEnduranceBonus;
-        if (recordFeatReduction) {
-            resolution.percentageResistanceBonus = featReduction.percentageResistanceBonus;
-            resolution.improvedToughnessBonus = featReduction.improvedToughnessBonus;
-            resolution.wookieeEnduranceBonus = featReduction.wookieeEnduranceBonus;
-        }
+    if (const auto *creature = dyn_cast<Creature>(&object); creature && !typedBonus) {
+        creature->getDamageResistanceFeatBonuses(damage + bonusDamage, resolution);
     }
 
     if (resistance > 0) {
@@ -407,10 +403,8 @@ static int applyDamageResistance(
     int prevented = std::min(std::max(damage, 0), effectiveResistance);
     resolution.resistancePrevented = prevented;
     int remaining = std::max(0, damage - prevented);
-    int result = std::max(0, damage - prevented - featBonus);
-    if (recordFeatReduction) {
-        resolution.resistanceFeatPrevented = remaining - result;
-    }
+    int result = std::max(0, remaining - resolution.resistanceFeatTotal());
+    resolution.resistanceFeatPrevented = remaining - result;
     resolution.damageAfterResistance = result;
     return result;
 }
@@ -474,7 +468,7 @@ static int applyDamageBonusMitigation(
     const Creature &source, bool simulate) {
 
     int amount = applyDamageImmunity(object, damageType, damage, resolution);
-    return applyDamageResistance(object, damageType, amount, resolution, false, source, source, simulate);
+    return applyDamageResistance(object, damageType, amount, resolution, true, source, source, simulate);
 }
 
 int simulateDamageBonusMitigation(Object &object, const Creature &source, int damageFlags, int damage) {
@@ -506,11 +500,12 @@ void DamagePacket::resolve(Object &object, std::optional<std::reference_wrapper<
         damageType,
         amount,
         result,
-        true,
+        false,
         std::nullopt,
         source);
-    // Only physical script damage is reduced; a weapon hit is reduced whatever its type.
-    if (damageTypeMatches(kPhysicalDamageTypeFlags, _damageFlags)) {
+    // Only physical script damage is reduced, and not with the power of
+    // energy; a weapon hit is reduced whatever its type.
+    if (_power != DamagePower::Energy && damageTypeMatches(kPhysicalDamageTypeFlags, _damageFlags)) {
         amount = applyDamageReduction(object, damageType, _power, amount, result);
     }
     result.finalDamage = amount;
@@ -539,9 +534,13 @@ void DamagePacket::resolvePhysical(Object &object, const Creature &source, bool 
     }
     // The typed slot and the total each take a typed bonus. Negative bonuses
     // are not mitigated.
+    std::array<int, kTotalSlot> bonuses {};
     auto addTyped = [&](size_t slot, int amount) {
         const int current = result.damageAmounts[slot];
         result.damageAmounts[slot] = current > 0 ? std::max(1, current + amount) : std::max(0, amount);
+        if (slot < bonuses.size()) {
+            bonuses[slot] = std::max(0, bonuses[slot] + amount);
+        }
         const int total = result.damageAmounts[kTotalSlot];
         result.damageAmounts[kTotalSlot] = (total > 0 ? total : 0) + amount;
     };
@@ -564,9 +563,8 @@ void DamagePacket::resolvePhysical(Object &object, const Creature &source, bool 
             }
         }
     }
-    // Base damage is resolved after the typed bonuses. Both stages apply the
-    // resistance feats; the base stage records them and also applies damage
-    // reduction.
+    // Base damage is resolved after the typed bonuses. It takes the resistance
+    // feats of the whole hit, and damage reduction.
     int base = 0;
     for (const auto &component : _components) {
         if (!component.bonus) {
@@ -583,7 +581,17 @@ void DamagePacket::resolvePhysical(Object &object, const Creature &source, bool 
         base = 1;
     }
     base = applyDamageImmunity(object, type, base, result);
-    base = applyDamageResistance(object, type, base, result, true, source, source, simulate);
+    base = applyDamageResistance(object, type, base, result, false, source, source, simulate,
+                                 std::max(0, result.damageAmounts[kTotalSlot]));
+    // What the feats have left beyond the base damage comes off the bonuses.
+    int featsLeft = result.resistanceFeatTotal() - result.resistanceFeatPrevented;
+    for (size_t slot = 0; slot < bonuses.size() && featsLeft > 0; ++slot) {
+        const int taken = std::min(featsLeft, bonuses[slot]);
+        result.damageAmounts[slot] -= taken;
+        result.damageAmounts[kTotalSlot] -= taken;
+        result.resistanceFeatPrevented += taken;
+        featsLeft -= taken;
+    }
     base = applyDamageReduction(object, type, _power, base, result, simulate);
     // A door-cutting weapon takes a door or placeable's whole vitality.
     if (_cutsDoors && (isa<Door>(&object) || isa<Placeable>(&object))) {
@@ -628,7 +636,7 @@ void DamagePacket::resolveReturned(Creature &shooter) {
         return;
     }
     const auto type = static_cast<DamageType>(_damageFlags);
-    int amount = applyDamageResistance(shooter, type, result.rawDamage, result, true, shooter, shooter);
+    int amount = applyDamageResistance(shooter, type, result.rawDamage, result, false, shooter, shooter);
     amount = applyDamageImmunity(shooter, type, amount, result);
     result.finalDamage = amount;
     if (slot < kTotalSlot) {
@@ -636,23 +644,6 @@ void DamagePacket::resolveReturned(Creature &shooter) {
     }
     result.damageAmounts[kTotalSlot] = result.finalDamage;
     _resolution.emplace(std::move(result));
-}
-
-std::shared_ptr<DamageEffect> DamageEffect::fromShieldRetaliation(int amount, int shieldFlags) {
-    EffectInstance payload;
-    payload.integerParameters.assign(kSuppressShields + 1, 0);
-    for (size_t i = 0; i < kSlotCount; ++i) {
-        payload.setIntegerParameter(i, ApplicationContext::kAbsentDamageAmount);
-    }
-    // A shield of no type fills no slot.
-    if (shieldFlags > 0) {
-        const auto slot = getScriptDamageSlot(shieldFlags);
-        if (slot < kSlotCount) {
-            payload.setIntegerParameter(slot, amount);
-        }
-    }
-    payload.setIntegerParameter(kReactionDelay, kDefaultReactionDelay);
-    return std::make_shared<DamageEffect>(payload);
 }
 
 std::shared_ptr<DamageEffect> DamageEffect::fromResolvedAttackAmount(int amount, size_t slot) {
@@ -693,7 +684,9 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
     // The application resolves a copy of the effect's amounts, so the effect
     // can be applied again; a hit already resolved is not mitigated again.
     auto application = resolveDamageEffect(instance, object.plotFlag(), [&](int raw, int flags) {
-        DamagePacket packet {DamagePower::Normal};
+        // The power a script gives counts against the target's damage
+        // reduction, as a weapon's enhancement does.
+        DamagePacket packet {static_cast<DamagePower>(instance.integerParameter(kPower))};
         packet.add(raw, static_cast<DamageType>(flags));
         packet.setDamageFlags(flags);
         const auto source = std::dynamic_pointer_cast<Creature>(instance.boundCreator());
@@ -722,16 +715,13 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
                 damageAmounts[getDirectDamageSlot(static_cast<int>(DamageType::DarkSide))] > 0,
             instance.integerParameter(kReactionDelay)};
     }
-    int amount = object.game().scaleDamageForDifficulty(application->amount, object);
-    if (application->preResolved && damageAmounts.back() >= 0) {
-        damageAmounts.back() = amount;
+    // What is told and remembered of the damage is what the object takes.
+    const int amount = object.game().scaleDamageForDifficulty(application->amount, object);
+    for (int &value : damageAmounts) {
+        value = object.game().scaleDamageForDifficulty(value, object);
     }
-    if (!application->preResolved && amount == 0) {
-        for (int &value : damageAmounts) {
-            if (value >= 0) {
-                value = 0;
-            }
-        }
+    if (damageAmounts.back() >= 0) {
+        damageAmounts.back() = amount;
     }
 
     const auto creator = instance.boundCreator();
@@ -742,7 +732,7 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
     // except for the damage of its own poison.
     auto *creature = dyn_cast<Creature>(&object);
     if (creature) {
-        const bool ownPoison = creature->activePoisonEffectId() != kUnassignedEffectId &&
+        const bool ownPoison = creature->isPoisoned() &&
                                std::any_of(creature->effects().begin(), creature->effects().end(), [&](const auto &record) {
                                    return record.type() == EffectType::Poison && record.id == instance.id;
                                });
@@ -751,7 +741,7 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
         }
     }
     object.setLastDamageAmounts(damageAmounts);
-    debug(str(boost::format("Damage taken: %s %d") % object.tag() % amount));
+    debug(LogChannel::GameCombat, "Damage taken: %s %d", object.tag(), amount);
     if (application->preResolved && !application->suppressDamageShields) {
         auto attacker = std::dynamic_pointer_cast<Creature>(instance.boundCreator());
         if (creature && attacker) {
@@ -776,7 +766,7 @@ EffectApplicationResult DamageEffect::onApply(Object &object, EffectInstance &in
         addDamageFeedback(object.game(), creator, object, application->effectAmounts);
     }
     if (object.isRuntimeLive()) {
-        object.applyDamageEffect(amount, application->amount, creator, reaction);
+        object.applyDamageEffect(amount, creator, reaction);
     }
     return EffectApplicationResult::Applied;
 }
@@ -802,7 +792,7 @@ void DamagePacket::resolveLightsaberThrow(Object &object, const Creature &caster
     auto type = static_cast<DamageType>(_damageFlags);
     int amount = result.rawDamage;
     if (isa<Creature>(&object)) {
-        amount = applyDamageResistance(object, type, amount, result, true, caster, caster);
+        amount = applyDamageResistance(object, type, amount, result, false, caster, caster);
         amount = applyDamageImmunity(object, type, amount, result);
     }
     if (object.plotFlag()) {
@@ -935,18 +925,13 @@ EffectApplicationResult DeathEffect::onApply(Object &object, EffectInstance &ins
     if (door) {
         door->enterDestroyedState();
         door->playDestroyedSound();
-        // A door linked to another door or to a waypoint destroys the door of
-        // that tag in its area too.
-        if (door->isLinked()) {
-            auto linked = object.spatialArea()->get().getObjectByTag(door->linkedTo());
-            auto linkedDoor = std::dynamic_pointer_cast<Door>(linked);
-            if (linkedDoor && linkedDoor->state() != DoorState::Destroyed) {
-                auto child = instance;
-                child.effect = instance.effect->cloneEffect();
-                child.setIntegerParameter(0, 0);
-                child.setIntegerParameter(1, 1);
-                linkedDoor->applyEffect(std::move(child));
-            }
+        // The door it is linked to is destroyed too.
+        if (auto linked = door->linkedDoor(); linked && linked->state() != DoorState::Destroyed) {
+            auto child = instance;
+            child.effect = instance.effect->cloneEffect();
+            child.setIntegerParameter(0, 0);
+            child.setIntegerParameter(1, 1);
+            linked->applyEffect(std::move(child));
         }
     }
     // The death event and the destruction go through the module's event queue.
@@ -1044,13 +1029,13 @@ EffectApplicationResult HealEffect::onApply(Object &object, EffectInstance &inst
     if (instance.restoring) {
         return EffectApplicationResult::Applied;
     }
-    if (instance.integerParameter(1) == kForcePointsResource) {
-        if (auto *creature = dyn_cast<Creature>(&object)) {
-            creature->regenerateForcePoints(instance.integerParameter(0));
+    if (auto *creature = dyn_cast<Creature>(&object)) {
+        const bool quiet = instance.integerParameter(2) != 0;
+        if (instance.integerParameter(1) == kForcePointsResource) {
+            creature->regenerateForcePoints(instance.integerParameter(0), quiet);
+        } else {
+            creature->applyHealingEffect(instance.integerParameter(0), instance.boundCreator(), quiet);
         }
-    } else if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->applyHealingEffect(instance.integerParameter(0), instance.boundCreator(),
-                                     instance.integerParameter(2) != 0);
     }
     return EffectApplicationResult::Applied;
 }

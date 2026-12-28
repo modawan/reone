@@ -47,6 +47,9 @@ void AudioMixer::render() {
     const glm::vec3 listener {_context.listenerPosition()};
     for (auto it = _sources.begin(); it != _sources.end();) {
         auto &source = it->source;
+        if (_options.stepped) {
+            source->service();
+        }
         source->render();
         if (!source->isPlaying() || !updateRange(*it, listener)) {
             release(*it);
@@ -138,9 +141,13 @@ void AudioMixer::setObstructionTest(ObstructionTest test) {
     _obstructionTest = std::move(test);
 }
 
+bool AudioMixer::rendersObstruction() const {
+    return _effectsOn && _context.rendersObstruction();
+}
+
 void AudioMixer::obstruct(ActiveSource &active, bool jump) {
     const auto &position = active.source->position();
-    if (!_obstructionTest || !_context.rendersObstruction() || !position) {
+    if (!_obstructionTest || !rendersObstruction() || !position) {
         return;
     }
     active.obstructionTarget = _obstructionTest(*position, _context.listenerPosition());
@@ -180,7 +187,7 @@ static constexpr float kObstructionBurst = 4.0f;
 // The budget runs on the clock, so the rays cast do not grow with the frame
 // rate. Only stale positional sources within range take a turn, in order.
 void AudioMixer::refreshObstruction(float seconds) {
-    if (!_obstructionTest || !_context.rendersObstruction()) {
+    if (!_obstructionTest || !rendersObstruction()) {
         return;
     }
     _obstructionBudget = std::min(_obstructionBudget + kObstructionTestsPerSecond * seconds, kObstructionBurst);
@@ -202,7 +209,7 @@ void AudioMixer::refreshObstruction(float seconds) {
 static constexpr std::chrono::milliseconds kObstructionEaseTime {500};
 
 void AudioMixer::renderObstruction(float seconds) {
-    if (seconds <= 0.0f || !_obstructionTest || !_context.rendersObstruction()) {
+    if (seconds <= 0.0f || !_obstructionTest || !rendersObstruction()) {
         return;
     }
     const float step = seconds / std::chrono::duration<float>(kObstructionEaseTime).count();
@@ -305,7 +312,7 @@ void AudioMixer::renderFade() {
     if (!_fadeStart) {
         return;
     }
-    const auto elapsed = std::chrono::steady_clock::now() - *_fadeStart;
+    const auto elapsed = _clock() - *_fadeStart;
     const float fraction = std::clamp(
         std::chrono::duration<float>(elapsed).count() / std::chrono::duration<float>(kMuteFadeTime).count(),
         0.0f, 1.0f);
@@ -417,6 +424,27 @@ bool AudioMixer::isStreamed(const ActiveSource &active) const {
 // Positional sounds lose their highs with distance as they would through air.
 static constexpr float kAirAbsorptionFactor = 1.0f;
 
+void AudioMixer::setEffectsOn(bool on) {
+    if (_effectsOn == on) {
+        return;
+    }
+    _effectsOn = on;
+    _context.setReverbOn(on);
+    for (auto &active : _sources) {
+        if (!active.positional) {
+            continue;
+        }
+        _context.setAirAbsorption(*active.source, on ? kAirAbsorptionFactor : 0.0f);
+        if (on) {
+            active.obstructionInvalid = true;
+        } else {
+            active.obstruction = 0.0f;
+            active.obstructionTarget = 0.0f;
+            _context.setObstruction(*active.source, 0.0f);
+        }
+    }
+}
+
 // A wet sound sends a little under half of itself to the reverb.
 static const float kReverbSendFactor = std::pow(0.6f, 5.0f / 3.0f);
 
@@ -464,7 +492,7 @@ void AudioMixer::setMuted(bool muted) {
         return;
     }
     _muted = muted;
-    _fadeStart = std::chrono::steady_clock::now();
+    _fadeStart = _clock();
 }
 
 void AudioMixer::setVolume(AudioType type, int volume) {
@@ -527,7 +555,58 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
     if (!clip || clip->getFrameCount() == 0) {
         return nullptr;
     }
+    return start(std::move(clip), nullptr, nullptr, type, group, gain, loop, std::move(position), distances, pitchVariance);
+}
 
+AudioMixer::~AudioMixer() {
+    _feed->stop();
+    // Stepped sounds are not the feed's to end.
+    if (_options.stepped) {
+        stopAll();
+    }
+}
+
+std::shared_ptr<AudioSource> AudioMixer::playIncremental(std::shared_ptr<IncrementalClip> clip,
+                                                         AudioType type,
+                                                         std::optional<int> group,
+                                                         float gain,
+                                                         bool loop,
+                                                         std::optional<glm::vec3> position,
+                                                         std::optional<SoundDistances> distances,
+                                                         std::optional<float> pitchVariance) {
+    if (!clip) {
+        return nullptr;
+    }
+    return start(nullptr, nullptr, std::move(clip), type, group, gain, loop, std::move(position), distances, pitchVariance);
+}
+
+std::shared_ptr<AudioSource> AudioMixer::playPending(std::shared_ptr<IPendingClip> pending,
+                                                     AudioType type,
+                                                     std::optional<int> group,
+                                                     float gain,
+                                                     bool loop,
+                                                     std::optional<glm::vec3> position,
+                                                     std::optional<SoundDistances> distances,
+                                                     std::optional<float> pitchVariance) {
+    if (!pending) {
+        return nullptr;
+    }
+    if (auto clip = pending->poll()) {
+        return play(std::move(*clip), type, group, gain, loop, std::move(position), distances, pitchVariance);
+    }
+    return start(nullptr, std::move(pending), nullptr, type, group, gain, loop, std::move(position), distances, pitchVariance);
+}
+
+std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
+                                               std::shared_ptr<IPendingClip> pending,
+                                               std::shared_ptr<IncrementalClip> incremental,
+                                               AudioType type,
+                                               std::optional<int> group,
+                                               float gain,
+                                               bool loop,
+                                               std::optional<glm::vec3> position,
+                                               std::optional<SoundDistances> distances,
+                                               std::optional<float> pitchVariance) {
     const bool positional = position.has_value();
     float variance = 0.0f;
     if (group) {
@@ -539,11 +618,13 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
     }
     const bool inRange = !position || !distances ||
                          AudioSource::isWithinRange(*position, distances->cutoffDistance, _context.listenerPosition());
-    auto source = std::make_shared<AudioSource>(
-        std::move(clip),
-        gainByType(type, gain, positional, group),
-        loop,
-        std::move(position));
+    const float startGain = gainByType(type, gain, positional, group);
+    // The feed refills a sound by the system's clock, which stepped sounds
+    // outrun. Those are refilled as they are rendered.
+    const auto feed = _options.stepped ? nullptr : _feed;
+    auto source = clip      ? std::make_shared<AudioSource>(std::move(clip), startGain, loop, std::move(position))
+                  : pending ? std::make_shared<AudioSource>(std::move(pending), startGain, loop, std::move(position))
+                            : std::make_shared<AudioSource>(std::move(incremental), feed, startGain, loop, std::move(position));
 
     ActiveSource active {source, type, group};
     active.gain = gain;
@@ -588,7 +669,7 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
         source->setGain(sourceGain(active));
     }
     _context.setReverbSend(*source, reverbSend(active));
-    if (positional) {
+    if (positional && _effectsOn) {
         _context.setAirAbsorption(*source, kAirAbsorptionFactor);
     }
     obstruct(active, true);
@@ -609,9 +690,6 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
     _sources.push_back(std::move(active));
     return source;
 }
-
-// The volume of a positional sound rises steeply at first.
-static constexpr float kPositionalGainExponent = 0.6f;
 
 float AudioMixer::sourceGain(const ActiveSource &active) const {
     return gainByType(active.type, active.gain, active.positional, active.group) * active.falloff;

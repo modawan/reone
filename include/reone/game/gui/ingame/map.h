@@ -41,6 +41,13 @@ public:
     }
 
     void render() override;
+    /**
+     * A note's marker is lit under the pointer, sounding as the pointer
+     * reaches it. A press and release on one note's marker selects it,
+     * sounding once when it is another note. The Up and Down arrows step
+     * the notes as the arrow buttons do; Return opens the party selection
+     * or says why it can't.
+     */
     bool handle(const input::Event &event) override;
 
     void refreshControls();
@@ -70,7 +77,9 @@ private:
     std::vector<std::shared_ptr<Waypoint>> _notes;
     /** The selected note, or -1 when the map opened showing none. */
     int _selectedNoteIdx {-1};
-    /** KotOR, as the map opened: why travel is refused, or 0 while it is open. */
+    /** The note whose marker the left button was pressed on, if any. */
+    std::shared_ptr<Waypoint> _pressedNote;
+    /** As the map opened: why travel is refused, or 0 while it is open. */
     int _travelRefusal {0};
     /** KotOR, as the map opened: travel is open and the return offered. */
     bool _returnOpen {false};
@@ -80,12 +89,14 @@ private:
 
     void onGUILoaded() override;
 
-    /** KotOR: decides travel and the return, and colours their buttons by it. */
+    /** KotOR: decides the return, and colours the travel and return buttons by it. */
     void refreshTravel();
+    /** Why travel is refused, or 0 while it is open. */
     int travelRefusal() const;
-    float spotDistance(const Creature &creature) const;
     /** Asks whether to return to base, or says why it can't. */
     void offerReturn();
+    /** Opens the party selection while travel is open, or says why it can't. */
+    void offerPartySelection();
 
     void bindControls() {
         _controls.BTN_DOWN = findControl<gui::Button>("BTN_DOWN");
@@ -108,6 +119,10 @@ private:
     /** The rect the map control gives the map, in screen coordinates. */
     glm::vec4 mapBounds() const;
 
+    /** The note whose marker lies under the screen point, if any; the selected note's where markers overlap. */
+    std::shared_ptr<Waypoint> noteAt(int x, int y) const;
+    /** The selected note, if any. */
+    std::shared_ptr<Waypoint> selectedNote() const;
     /** Selects the next note the map shows, \p step notes along. */
     void selectAdjacentNote(int step);
     void selectNote(const std::shared_ptr<Waypoint> &waypoint);

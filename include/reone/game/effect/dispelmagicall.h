@@ -25,13 +25,14 @@ namespace game {
 
 /**
  * Removes each magical temporary or permanent effect group on the target
- * whose roll succeeds: d20 plus the caster's level must beat 11 plus the
- * level of the group's creator. The dispel itself is not retained.
+ * whose roll succeeds: d20 plus the caster level, integer 0, must beat 11 plus
+ * the level of the group's creator. The dispel itself is not retained.
  */
 class DispelMagicAllEffect : public CopyableEffect<DispelMagicAllEffect> {
 public:
-    DispelMagicAllEffect() :
+    DispelMagicAllEffect(int casterLevel) :
         CopyableEffect(EffectType::DispelMagicAll) {
+        setSaveFacingInteger(0, casterLevel);
     }
 
     EffectApplicationResult onApply(Object &object, EffectInstance &instance) override;

@@ -19,6 +19,7 @@
 
 #include "reone/system/types.h"
 
+#include "container.h"
 #include "sourcelist.h"
 
 namespace reone {
@@ -27,6 +28,13 @@ namespace resource {
 
 struct Resource {
     ByteBuffer data;
+    /// The source that answered the lookup.
+    ResourceSourceRef source;
+};
+
+/** A resource opened to be read by range. */
+struct OpenedResource {
+    std::shared_ptr<const IResourceBytes> bytes;
     /// The source that answered the lookup.
     ResourceSourceRef source;
 };

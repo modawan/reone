@@ -2,10 +2,9 @@
 #include "u_locals.glsl"
 
 #include "i_gbuf.glsl"
-#include "i_hash.glsl"
-#include "i_hashedalpha.glsl"
 #include "i_math.glsl"
 #include "i_normalmap.glsl"
+#include "i_punchthrough.glsl"
 
 #include "i_envmap.glsl"
 
@@ -17,7 +16,6 @@ uniform sampler2D sNormalMap;
 uniform sampler2DArray sBumpMapArray;
 uniform samplerCube sEnvMapCube;
 
-in vec4 fragPos;
 in vec4 fragPosWorld;
 in vec3 fragNormalWorld;
 in vec2 fragUV1;
@@ -46,22 +44,25 @@ void main() {
                              ? texture(sMainTexArray, vec3(uv, uMainTexFrame))
                              : texture(sMainTex, uv);
 
-    if (!isFeatureEnabled(FEATURE_ENVMAP)) {
-        if (isFeatureEnabled(FEATURE_HASHEDALPHATEST)) {
-            hashedAlphaTest(mainTexSample.a, fragPos.xyz);
-        } else if (mainTexSample.a == 0.0) {
-            discard;
-        }
+    if (!isSurfaceShown(mainTexSample.a * uColor.a)) {
+        discard;
     }
 
     vec4 diffuseColor = mainTexSample;
     if (isFeatureEnabled(FEATURE_WATER)) {
         diffuseColor *= uWaterAlpha;
     }
+    // An object's illumination colour moves the lighting; at full light that
+    // is the surface colour scaled by twice the illumination.
+    if (uIllumination.a > 0.0) {
+        diffuseColor.rgb *= 2.0 * uIllumination.rgb;
+    }
 
     float features = packGeometryFeatures(isFeatureEnabled(FEATURE_ENVMAPCUBE),
                                           isFeatureEnabled(FEATURE_SHADOWS),
-                                          isFeatureEnabled(FEATURE_FOG));
+                                          isFeatureEnabled(FEATURE_FOG),
+                                          isFeatureEnabled(FEATURE_UNSCALEDLIGHTS),
+                                          false);
 
     vec3 eyeNormal = transpose(mat3(uViewInv)) * normal;
     eyeNormal = 0.5 * eyeNormal + 0.5;

@@ -183,6 +183,14 @@ bool setUpThread(char *crashStack) {
     return sigaltstack(&stack, nullptr) == 0;
 }
 
+void tearDownThread() {
+    stack_t disabled {};
+    disabled.ss_flags = SS_DISABLE;
+    // It fails only while the thread is running on the signal stack, which a
+    // thread on its way out isn't.
+    (void)sigaltstack(&disabled, nullptr);
+}
+
 static constexpr int kFatalSignals[] = {SIGSEGV, SIGFPE, SIGILL, SIGBUS, SIGABRT};
 
 void installHandlers() {

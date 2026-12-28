@@ -40,7 +40,7 @@ std::shared_ptr<SoundSet> SoundSets::doGet(const std::string &resRef, ResourceRe
     SsfReader ssf(stream);
     ssf.load();
 
-    std::vector<int> sounds(ssf.soundSet());
+    const auto &sounds = ssf.soundSet();
     for (size_t i = 0; i < sounds.size(); ++i) {
         std::string soundResRef(boost::to_lower_copy(_strings.getSound(sounds[i])));
         auto &sound = _audioClips.entry(soundResRef);

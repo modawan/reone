@@ -10,9 +10,12 @@
 #include <gtest/gtest.h>
 
 #include "../fixtures/engine.h"
+#include "reone/gui/control/button.h"
+#include "reone/gui/control/imagebutton.h"
 #include "reone/gui/gui.h"
 #include "reone/gui/tooltip.h"
 #include "reone/resource/gff.h"
+#include "reone/resource/parser/gff/gui.h"
 
 using namespace reone;
 using namespace reone::gui;
@@ -39,6 +42,14 @@ std::shared_ptr<Gff> button(std::string tag, std::string parent, int left, int t
         .field(Gff::Field::newStruct("BORDER", Gff::Builder().build()))
         .build();
 }
+
+// A control of type T that says what colour it draws its text in.
+template <class T>
+class TextColorProbe : public T {
+public:
+    using Control::shownTextColor;
+    using T::T;
+};
 
 class ClickListener : public IGUIEventListener {
 public:
@@ -140,6 +151,59 @@ TEST(GUI, the_arrow_keys_pass_over_a_disabled_control_but_stop_on_a_hidden_one) 
     target = gui.moveTarget(*a, Control::MoveDirection::Down);
     ASSERT_TRUE(target);
     EXPECT_EQ("b", target->get().tag());
+}
+
+TEST(GUI, a_controls_own_selected_text_colour_wins_over_its_types) {
+    TestEngine engine;
+    engine.init();
+    graphics::GraphicsOptions options;
+    GUIClock clock;
+    Tooltip tooltip(options);
+    GUI gui(options, engine.sceneModule().graphs(), engine.graphicsModule().services(), engine.resourceModule().services(), clock, tooltip);
+    const glm::vec3 blue {0.0f, 0.6f, 1.0f};
+    const glm::vec3 yellow {1.0f, 1.0f, 0.0f};
+    const glm::vec3 gold {1.0f, 0.8f, 0.2f};
+    const glm::vec3 white {1.0f};
+    // An active button's text is yellow; an image button's keeps its colour.
+    gui.setActiveTextColor(ControlType::Button, yellow);
+    gui.setActiveTextColor(ControlType::ImageButton, std::nullopt);
+    TextColorProbe<Button> button(gui, engine.sceneModule().graphs(), engine.graphicsModule().services(), engine.resourceModule().services());
+    TextColorProbe<ImageButton> imageButton(gui, engine.sceneModule().graphs(), engine.graphicsModule().services(), engine.resourceModule().services());
+    auto load = [&blue](Control &control, ControlType type) {
+        generated::GUI_CONTROLS definition;
+        definition.CONTROLTYPE = static_cast<int>(type);
+        definition.EXTENT = {20, 0, 0, 100};
+        control.load(definition);
+        control.setTextColor(blue);
+        control.setSelected(true);
+    };
+    load(button, ControlType::Button);
+    load(imageButton, ControlType::ImageButton);
+    EXPECT_EQ(yellow, glm::vec3(button.shownTextColor()));
+    EXPECT_EQ(blue, glm::vec3(imageButton.shownTextColor()));
+
+    // The hilight's colour leaves the type's.
+    button.setHilightColor(white);
+    imageButton.setHilightColor(white);
+    EXPECT_EQ(yellow, glm::vec3(button.shownTextColor()));
+    EXPECT_EQ(blue, glm::vec3(imageButton.shownTextColor()));
+
+    // The control's own selected text colour wins over its type's, and the
+    // hilight's colour set afterwards leaves it.
+    button.setSelectedTextColor(gold);
+    imageButton.setSelectedTextColor(gold);
+    EXPECT_EQ(gold, glm::vec3(button.shownTextColor()));
+    EXPECT_EQ(gold, glm::vec3(imageButton.shownTextColor()));
+    button.setHilightColor(white);
+    imageButton.setHilightColor(white);
+    EXPECT_EQ(gold, glm::vec3(button.shownTextColor()));
+    EXPECT_EQ(gold, glm::vec3(imageButton.shownTextColor()));
+
+    // Off again, each draws its own colour.
+    button.setSelected(false);
+    imageButton.setSelected(false);
+    EXPECT_EQ(blue, glm::vec3(button.shownTextColor()));
+    EXPECT_EQ(blue, glm::vec3(imageButton.shownTextColor()));
 }
 
 } // namespace

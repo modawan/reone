@@ -37,6 +37,7 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/twodautil.h"
+#include "reone/game/visualeffects.h"
 #include "reone/graphics/model.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
@@ -44,8 +45,9 @@
 #include "reone/resource/provider/models.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
-#include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/randomutil.h"
 
@@ -75,31 +77,34 @@ static constexpr float kThrowElevation = 1.22173f;
 // The creature appearance whose discharge rows carry its own prefix.
 static constexpr int kPrefixedDischargeAppearance = 3;
 
-static constexpr char kModelEventDetonate[] = "detonate";
-
 // The height a high ballistic projectile rises to above its origin and target.
 static constexpr float kHighBallisticHeight = 30.0f;
 // A spiral swings this far out to the side, and closes over its last seconds.
 static constexpr float kSpiralRadius = 2.0f;
 static constexpr float kSpiralCloseSeconds = 2.5f;
+// How fast a spiral projectile circles its target, in metres a second.
+static constexpr float kSpiralSpeed = 7.5f;
 
 struct Projectiles::ActiveProjectile {
     SavedProjectile saved;
-    std::shared_ptr<scene::ModelSceneNode> model;
-    std::shared_ptr<scene::ModelSceneNode> flash;
+    scene::ShownModel model;
     /** The sound looping above the projectile until it first arrives. */
     std::shared_ptr<audio::AudioSource> flightSound;
+    /** The creature that turns the bolt aside has swung at it. */
+    bool deflectionShown {false};
     ~ActiveProjectile() {
-        if (model) {
-            model->graph().removeRoot(*model);
-        }
-        if (flash) {
-            flash->graph().removeRoot(*flash);
-        }
         if (flightSound) {
             flightSound->stop();
         }
     }
+};
+
+struct Projectiles::MuzzleFlash {
+    SavedObjectReference source;
+    int hand {0};
+    scene::ShownModel model;
+    /** Seconds until the flash goes. */
+    float remaining {0.0f};
 };
 
 static SavedObjectReference referenceTo(std::optional<std::reference_wrapper<const Object>> object, const Game &game) {
@@ -107,33 +112,20 @@ static SavedObjectReference referenceTo(std::optional<std::reference_wrapper<con
     game.bindSavedObjectReference(result);
     return result;
 }
-static glm::vec3 attachmentPosition(const SavedObjectReference &reference, const std::string &hook,
-                                    const glm::vec3 &previous) {
+// Where a hook of an object's body is, or this high above the object's feet
+// when the hook is empty or the body has none of the name. The place before
+// stands once the object is gone.
+static glm::vec3 bodyPlace(const SavedObjectReference &reference, const std::string &hook, float height,
+                           const glm::vec3 &previous) {
     auto object = reference.boundObject();
     if (!object) {
         return previous;
     }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model)
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + (hook == "impact" ? glm::vec3(0.0f, 0.0f, kImpactHeight) : glm::vec3(0.0f));
-}
-// A spell projectile leaves its caster's spawn node, or a metre above its feet
-// when the model has no such node.
-static glm::vec3 spellSourcePosition(const SavedObjectReference &reference, const std::string &hook,
-                                     const glm::vec3 &previous) {
-    auto object = reference.boundObject();
-    if (!object) {
-        return previous;
+    auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
+    if (const auto found = body && !hook.empty() ? body->findHook(hook) : scene::Hook()) {
+        return found.origin();
     }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model)
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + glm::vec3(0.0f, 0.0f, kSpellSourceHeight);
+    return object->position() + glm::vec3(0.0f, 0.0f, height);
 }
 
 // The node a spell's projectile spawn point names.
@@ -170,35 +162,21 @@ static std::shared_ptr<audio::AudioClip> flightSoundClip(const SavedProjectile &
     return spell ? spell->projectileSound : nullptr;
 }
 
+// A thrown lightsaber flies at the body of each target, and back to the hand
+// of its thrower.
 static glm::vec3 throwTargetPosition(const SavedObjectReference &target,
                                      const SavedObjectReference &caster,
                                      const glm::vec3 &previous) {
-    auto object = target.boundObject();
-    if (!object) {
-        return previous;
-    }
-    if (object == caster.boundObject()) {
-        auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-        if (model)
-            if (auto *hand = model->getNodeByName("rhand")) {
-                return hand->origin();
-            }
-    }
-    return object->position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+    return bodyPlace(target, target.boundObject() == caster.boundObject() ? "rhand" : "", kImpactHeight, previous);
 }
 
-static glm::vec3 safeProjectileTargetPosition(const SavedObjectReference &reference,
-                                              const std::string &hook, const glm::vec3 &previous) {
-    auto object = reference.boundObject();
-    if (!object) {
-        return previous;
-    }
-    auto model = std::dynamic_pointer_cast<scene::ModelSceneNode>(object->sceneNode());
-    if (model && !hook.empty())
-        if (auto *node = model->getNodeByName(hook)) {
-            return node->origin();
-        }
-    return object->position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+// A thrown lightsaber leaves its thrower's hand, or the thrower's feet when the
+// body has no hand, and then each target it strikes.
+static glm::vec3 throwSourcePosition(const SavedObjectReference &source,
+                                     const SavedObjectReference &caster,
+                                     const glm::vec3 &previous) {
+    return source.boundObject() == caster.boundObject() ? bodyPlace(source, "rhand", 0.0f, previous)
+                                                        : bodyPlace(source, "impact", kImpactHeight, previous);
 }
 
 static glm::vec3 safeLegDestination(const SavedProjectile &, const SavedProjectile::Leg &);
@@ -211,6 +189,12 @@ static glm::quat throwOrientation(const Object &source) {
     return glm::rotation(glm::vec3(0, 1, 0), glm::normalize(thrown));
 }
 
+// The attack animations of a creature model.
+static constexpr int kCreatureAttackAnimation = 288;
+static constexpr int kCreatureRapidShotAnimation = 289;
+static constexpr int kCreatureSniperShotAnimation = 351;
+static constexpr int kCreaturePowerBlastAnimation = 361;
+
 int rangedAttackAnimation(int attackType, CreatureWieldType wield, bool creatureModel) {
     // Rows per wield: blaster pistol, dual pistols, blaster rifle, none, heavy weapon.
     static constexpr int basic[] {217, 231, 239, 0, 352};
@@ -218,25 +202,25 @@ int rangedAttackAnimation(int attackType, CreatureWieldType wield, bool creature
     static constexpr int sniper[] {219, 233, 241, 0, 354};
     static constexpr int power[] {362, 363, 364, 0, 365};
     const int *rows = basic;
-    int creatureRow = 288;
+    int creatureRow = kCreatureAttackAnimation;
     switch (static_cast<FeatType>(attackType)) {
     case FeatType::MultiShot:
     case FeatType::RapidShot:
     case FeatType::ImprovedRapidShot:
         rows = rapid;
-        creatureRow = 289;
+        creatureRow = kCreatureRapidShotAnimation;
         break;
     case FeatType::ImprovedSniperShot:
     case FeatType::SniperShot:
     case FeatType::MasterSniperShot:
         rows = sniper;
-        creatureRow = 351;
+        creatureRow = kCreatureSniperShotAnimation;
         break;
     case FeatType::ImprovedPowerBlast:
     case FeatType::PowerBlast:
     case FeatType::MasterPowerBlast:
         rows = power;
-        creatureRow = 361;
+        creatureRow = kCreaturePowerBlastAnimation;
         break;
     default:
         break;
@@ -286,19 +270,45 @@ void Projectiles::init() {
     }
 }
 
+// The attack whose discharges a creature model's attack borrows when it has
+// none of its own: Power Blast is a single heavy shot, as Sniper Shot is.
+static std::optional<int> borrowedCreatureAttack(int animation) {
+    switch (animation) {
+    case kCreaturePowerBlastAnimation:
+        return kCreatureSniperShotAnimation;
+    case kCreatureSniperShotAnimation:
+    case kCreatureRapidShotAnimation:
+        return kCreatureAttackAnimation;
+    default:
+        return std::nullopt;
+    }
+}
+
 std::optional<ProjectileSpec> Projectiles::discharge(int animation, const Creature &attacker) const {
+    for (std::optional<int> attack = animation; attack; attack = borrowedCreatureAttack(*attack)) {
+        if (auto spec = ownDischarge(*attack, attacker)) {
+            return spec;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ProjectileSpec> Projectiles::ownDischarge(int animation, const Creature &attacker) const {
     const std::string animationLabel = std::to_string(animation);
     std::string label = animationLabel;
     const auto animationRow = _discharges.find(animationLabel);
     if (animationRow != _discharges.end() && animationRow->second.droid) {
         // Droid rows are selected by the appearance race and prefixed with its
-        // droiddischarge cell. An empty cell selects no row.
+        // droiddischarge cell, or with that of its plain attack when empty.
         std::string prefix;
         const auto race = _droidPrefixes.find(boost::to_lower_copy(attacker.appearanceRace()));
         if (race != _droidPrefixes.end()) {
-            const auto found = race->second.find(animationLabel);
-            if (found != race->second.end()) {
-                prefix = found->second;
+            for (const auto &column : {animationLabel, std::to_string(kCreatureAttackAnimation)}) {
+                const auto found = race->second.find(column);
+                if (found != race->second.end() && !found->second.empty()) {
+                    prefix = found->second;
+                    break;
+                }
             }
         }
         label = prefix + "_" + animationLabel;
@@ -347,7 +357,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
     std::string modelName = caster.getWeaponModelName(InventorySlots::rightWeapon);
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(caster.sceneNode());
     if (body)
-        if (auto *model = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment("rhand"))) {
+        if (auto *model = body->getAttachment("rhand")) {
             modelName = model->model().name();
         }
     const int dice = lightsaberThrowDice(caster.getSpellLevel(false));
@@ -371,7 +381,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
         route.activationDelay = deadline / 1000.0f;
         route.released = deadline == 0;
         route.legs.push_back({sourceRef, targetRef,
-                              attachmentPosition(sourceRef, source == casterObject ? "rhand" : "impact", source->position()),
+                              throwSourcePosition(sourceRef, route.caster, source->position()),
                               throwTargetPosition(targetRef, route.caster, target->position()),
                               milliseconds / 1000.0f});
         _active.push_back(active);
@@ -410,7 +420,7 @@ void Projectiles::launchLightsaberThrow(Creature &caster, const EffectInstance &
     }
 }
 
-void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring) {
+void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, ServicesView &services) {
     auto &state = active.saved;
     auto caster = state.caster.boundObject();
     auto body = caster ? std::dynamic_pointer_cast<scene::ModelSceneNode>(caster->sceneNode()) : nullptr;
@@ -421,26 +431,23 @@ void Projectiles::attachPresentation(ActiveProjectile &active, Game &game, Servi
         (state.kind == ProjectileKind::LightsaberRoute && !caster->isPresent()) || state.model.empty()) {
         return;
     }
-    auto resource = services.resource.models.get(state.model);
-    if (!resource) {
+    active.model = scene::ShownModel(services.resource.models.get(state.model), body->graph(),
+                                     glm::translate(state.position) * glm::mat4_cast(state.orientation));
+    if (!active.model) {
         return;
     }
-    active.model = body->graph().newModel(resource, scene::ModelUsage::Projectile);
-    active.model->setLocalTransform(glm::translate(state.position) * glm::mat4_cast(state.orientation));
     if (state.kind == ProjectileKind::LightsaberRoute) {
         active.model->playAnimation("throwout");
         active.model->setAnimationTime(state.elapsed);
-    } else if (!restoring) {
-        active.model->signalEvent(kModelEventDetonate);
+    } else {
+        active.model->playAnimation("travel01", nullptr, scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop));
     }
-    body->graph().addRoot(active.model);
 }
 
 static void initializeMotion(SavedProjectile &s, bool &burstWentLeft) {
     auto &leg = s.legs[s.leg];
     s.acceleration = glm::vec3(0.0f);
     if (leg.duration <= 0.0f) {
-        s.velocity = glm::vec3(0.0f);
         return;
     }
     const glm::vec3 delta = leg.destination - s.position;
@@ -457,27 +464,22 @@ static void initializeMotion(SavedProjectile &s, bool &burstWentLeft) {
         burstWentLeft = !burstWentLeft;
         const glm::vec3 direction = glm::normalize(glm::vec3(glm::cos(angle), glm::sin(angle), rise));
         const int spread = std::abs(static_cast<int>(std::log(static_cast<double>(glm::length(delta))) * 5.0)) + 1;
-        s.velocity = (static_cast<float>(randomInt(0, spread - 1)) + 3.0f) * direction;
-        s.acceleration = 2.0f * (delta - s.velocity * time) / (time * time);
-        return;
-    }
-    if (leg.motion == ProjectileMotion::Ballistic) {
+        const glm::vec3 velocity {(static_cast<float>(randomInt(0, spread - 1)) + 3.0f) * direction};
+        s.acceleration = 2.0f * (delta - velocity * time) / (time * time);
+    } else if (leg.motion == ProjectileMotion::Ballistic) {
         s.acceleration.z = -9.81f;
     } else if (leg.motion == ProjectileMotion::Accelerating) {
         s.acceleration = 2.0f * delta / (time * time);
     } else if (leg.motion == ProjectileMotion::SpiralOpen) {
         glm::vec3 arrival {delta.x, delta.y, 0.0f};
         if (glm::length2(arrival) > 0.0f) {
-            arrival = glm::normalize(arrival) * 7.5f;
+            arrival = glm::normalize(arrival) * kSpiralSpeed;
         }
         // Only the horizontal speed changes on the way: the height changes at
         // a steady speed.
-        s.velocity = 2.0f * delta / time - arrival;
-        s.acceleration = (arrival - s.velocity) / time;
+        s.acceleration = 2.0f * (arrival - delta / time) / time;
         s.acceleration.z = 0.0f;
-        return;
     }
-    s.velocity = delta / time - 0.5f * s.acceleration * time;
 }
 
 void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &services, bool restoring) {
@@ -489,8 +491,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
     if (!restoring) {
         s.elapsed = 0.0f;
         if (s.kind == ProjectileKind::LightsaberRoute) {
-            leg.origin = attachmentPosition(leg.source,
-                                            leg.source.boundObject() == s.caster.boundObject() ? "rhand" : "impact", leg.origin);
+            leg.origin = throwSourcePosition(leg.source, s.caster, leg.origin);
             leg.destination = throwTargetPosition(leg.target, s.caster, leg.destination);
             s.position = leg.origin;
             auto source = leg.source.boundObject();
@@ -503,10 +504,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
             if (source) {
                 s.orientation = throwOrientation(*source);
             }
-            if (active.model) {
-                active.model->graph().removeRoot(*active.model);
-                active.model.reset();
-            }
+            active.model = scene::ShownModel();
         } else {
             leg.origin = s.position;
             if (s.kind == ProjectileKind::AttackBolt) {
@@ -514,11 +512,10 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
             }
             // A grenade is silent as it is thrown. Each bounce plays, where it
             // happens, the grenadesnd.2da sound of the surface the grenade
-            // lands on next, as a combat sound. The row is that surface's bit
-            // (1 << surface), not its number; a row past the table or with no
-            // sound plays nothing.
+            // lands on next, as a combat sound. A surface past the table or
+            // with no sound plays nothing.
             if (s.leg > 0 && leg.surface) {
-                const auto row = static_cast<size_t>(1) << *leg.surface;
+                const auto row = static_cast<size_t>(*leg.surface);
                 if (row < _grenadeSounds.size() && !_grenadeSounds[row].empty()) {
                     if (auto clip = services.resource.audioClips.get(_grenadeSounds[row])) {
                         services.audio.mixer.play(std::move(clip), audio::AudioType::Sound, kCombatSoundGroup, 1.0f, false, s.position);
@@ -528,7 +525,7 @@ void Projectiles::startLeg(ActiveProjectile &active, Game &game, ServicesView &s
         }
         initializeMotion(s, _burstWentLeft);
     }
-    attachPresentation(active, game, services, restoring);
+    attachPresentation(active, game, services);
     if (s.leg == 0) {
         startFlightSound(active, services);
     }
@@ -565,10 +562,10 @@ uint64_t Projectiles::beginSpell(Object &caster, std::optional<std::reference_wr
     s.orientationMode = spell.projectileOrientation == "target" ? 1 : spell.projectileOrientation == "path" ? 2
                                                                                                             : 0;
     s.orientation = glm::angleAxis(caster.getFacing(), glm::vec3(0, 0, 1));
-    s.position = spellSourcePosition(s.caster, s.sourceHook, caster.position());
+    s.position = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, caster.position());
     s.clockwise = selectedPath == ProjectilePathType::Spiral && randomInt(0, 1) != 0;
     s.legs.push_back({s.caster, referenceTo(target, game), s.position, position, 0.0f});
-    attachPresentation(*active, game, services, false);
+    attachPresentation(*active, game, services);
     _active.push_back(active);
     return s.id;
 }
@@ -582,8 +579,8 @@ void Projectiles::releaseSpell(uint64_t id, float duration, Game &game, Services
         s.released = true;
         s.elapsed = 0.0f;
         const auto releaseTarget = s.legs.front().target;
-        const auto origin = spellSourcePosition(s.caster, s.sourceHook, s.position);
-        const auto destination = attachmentPosition(releaseTarget, "impact", s.legs.front().destination);
+        const auto origin = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, s.position);
+        const auto destination = bodyPlace(releaseTarget, "impact", kImpactHeight, s.legs.front().destination);
         // Only a spell of item-targeting kind 3 follows its target; any other
         // flies to where the target was at the release.
         const auto spell = services.game.spells.get(static_cast<SpellType>(s.spellId));
@@ -715,7 +712,7 @@ void Projectiles::releaseSpell(uint64_t id, float duration, Game &game, Services
             break;
         }
         }
-        attachPresentation(*active, game, services, false);
+        attachPresentation(*active, game, services);
         startLeg(*active, game, services);
         return;
     }
@@ -727,26 +724,27 @@ void Projectiles::cancelSpell(uint64_t id) {
                   _active.end());
 }
 
-static glm::vec3 safeProjectileSourcePosition(Creature &source, int hand) {
+// The hook a shot leaves from: of the body, or of the weapon in the hand; none
+// when neither model has one.
+static scene::Hook findMuzzle(const Creature &source, int hand) {
     auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(source.sceneNode());
-    if (body) {
-        if (hand == 2) {
-            if (auto *hook = body->getNodeByName("impact")) {
-                return hook->origin();
-            }
-        } else {
-            const bool offhand = hand == 1;
-            if (auto *hook = body->getNodeByName(offhand ? "lbullet" : "rbullet")) {
-                return hook->origin();
-            }
-            auto *weapon = dynamic_cast<scene::ModelSceneNode *>(body->getAttachment(offhand ? "lhand" : "rhand"));
-            if (weapon)
-                if (auto *hook = weapon->getNodeByName("bullethook")) {
-                    return hook->origin();
-                }
-        }
+    if (!body) {
+        return {};
     }
-    return source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
+    if (hand == 2) {
+        return body->findHook("impact");
+    }
+    const bool offhand = hand == 1;
+    if (auto hook = body->findHook(offhand ? "lbullet" : "rbullet")) {
+        return hook;
+    }
+    auto *weapon = body->getAttachment(offhand ? "lhand" : "rhand");
+    return weapon ? weapon->findHook("bullethook") : scene::Hook();
+}
+
+static glm::vec3 safeProjectileSourcePosition(const Creature &source, int hand) {
+    const auto muzzle = findMuzzle(source, hand);
+    return muzzle ? muzzle.origin() : source.position() + glm::vec3(0.0f, 0.0f, kImpactHeight);
 }
 
 static float safeProjectileShieldRadius(const Object &target, ServicesView &services) {
@@ -780,7 +778,7 @@ static float safeProjectileShieldRadius(const Object &target, ServicesView &serv
 
 static glm::vec3 safeLegDestination(const SavedProjectile &projectile, const SavedProjectile::Leg &leg) {
     const auto &hook = leg.ownsTargetHook ? leg.targetHook : projectile.targetHook;
-    auto endpoint = safeProjectileTargetPosition(leg.target, hook, leg.destination);
+    auto endpoint = bodyPlace(leg.target, hook, kImpactHeight, leg.destination);
     auto approach = leg.origin - endpoint;
     if (leg.stopRadius > 0.0f && glm::length2(approach) > 0.0f) {
         endpoint += glm::normalize(approach) * leg.stopRadius;
@@ -845,13 +843,15 @@ void Projectiles::launchSafeProjectile(Creature &source, Object &target, const I
         s.legs.push_back(std::move(second));
     }
     startLeg(*p, game, services);
-    attachPresentation(*p, game, services, false);
+    attachPresentation(*p, game, services);
     if (auto body = std::dynamic_pointer_cast<scene::ModelSceneNode>(source.sceneNode())) {
         if (ammunition->muzzleFlash) {
-            p->flash = body->graph().newModel(ammunition->muzzleFlash, scene::ModelUsage::Projectile);
-            p->flash->setLocalTransform(glm::translate(s.position));
-            p->flash->signalEvent(kModelEventDetonate);
-            body->graph().addRoot(p->flash);
+            auto flash = std::make_shared<MuzzleFlash>();
+            flash->source = s.caster;
+            flash->hand = shot.hand;
+            flash->model = scene::ShownModel(ammunition->muzzleFlash, body->graph(), glm::translate(s.position));
+            flash->remaining = playImpact(*flash->model);
+            _flashes.push_back(std::move(flash));
         }
     }
     if (auto item = std::dynamic_pointer_cast<Item>(s.weapon.boundObject())) {
@@ -864,15 +864,15 @@ void Projectiles::launchSafeProjectile(Creature &source, Object &target, const I
 static constexpr int kBlasterImpactVisual = 4024;
 
 // A bolt that ends its flight after hitting a creature, or after the creature
-// deflected it or stopped it with a shield, shows a blaster spark on that
-// creature, turned along the bolt's last heading: at its impact node for a
-// hit, at its bolt impact node otherwise. A parried bolt, a miss, a bolt at a
+// deflected it, shows a blaster spark on that creature, turned along the
+// bolt's last heading: at its impact node for a hit, at its bolt impact node
+// otherwise. A parried bolt, a bolt stopped by a shield, a miss, a bolt at a
 // door or placeable, and a bolt whose creature is gone show none.
 static void presentBoltSpark(Area &area, const SavedProjectile &projectile) {
     const auto result = static_cast<AttackResultType>(projectile.combatResult);
     const bool hit = result == AttackResultType::HitSuccessful || result == AttackResultType::CriticalHit ||
                      result == AttackResultType::AutomaticHit || result == AttackResultType::AttackResisted;
-    if (!hit && result != AttackResultType::Deflected && result != AttackResultType::ShieldHit) {
+    if (!hit && result != AttackResultType::Deflected) {
         return;
     }
     const auto creature = Creature::asCreature(projectile.legs.front().target.boundObject());
@@ -881,6 +881,39 @@ static void presentBoltSpark(Area &area, const SavedProjectile &projectile) {
     }
     area.presentHitSpark(creature->get(), kBlasterImpactVisual,
                          projectile.orientation * glm::vec3(0.0f, 1.0f, 0.0f), hit ? "impact" : "impact_bolt");
+}
+
+// A bolt bouncing off a shield shows a blaster spark at the shielded
+// creature's bolt impact node as it bounces, when its ammunition is one that
+// shields stop.
+static void presentShieldSpark(Area &area, const SavedProjectile &projectile) {
+    const auto weapon = std::dynamic_pointer_cast<Item>(projectile.weapon.boundObject());
+    const auto ammunition = weapon ? weapon->ammunitionType() : nullptr;
+    const auto creature = Creature::asCreature(projectile.legs.front().target.boundObject());
+    if (!ammunition || !ammunition->shieldHit || !creature) {
+        return;
+    }
+    area.presentHitSpark(creature->get(), kBlasterImpactVisual,
+                         projectile.orientation * glm::vec3(0.0f, 1.0f, 0.0f), "impact_bolt");
+}
+
+// A creature swings at a bolt it turns aside once the bolt is this many seconds away.
+static constexpr float kDeflectionLead = 0.11f;
+
+// A parried or deflected bolt is swung at as it nears the creature, unless the
+// creature is busy until it is there.
+static bool presentBoltDeflection(const SavedProjectile &projectile) {
+    const auto result = static_cast<AttackResultType>(projectile.combatResult);
+    if (projectile.kind != ProjectileKind::AttackBolt || projectile.leg != 0 ||
+        (result != AttackResultType::Parried && result != AttackResultType::Deflected)) {
+        return false;
+    }
+    const auto &leg = projectile.legs.front();
+    if (leg.duration - projectile.elapsed > kDeflectionLead) {
+        return false;
+    }
+    auto creature = std::dynamic_pointer_cast<Creature>(leg.target.boundObject());
+    return creature && creature->playBoltDeflection();
 }
 
 // A projectile shows between its legs, as one carrying on from a restore,
@@ -899,7 +932,28 @@ void Projectiles::dropThrownLightsaber(const Creature &caster) {
                   _active.end());
 }
 
+// A flash keeps to the muzzle while it plays. What is left in the air
+// afterwards stays there.
+void Projectiles::updateFlashes(float dt) {
+    for (auto it = _flashes.begin(); it != _flashes.end();) {
+        auto &flash = **it;
+        flash.remaining -= dt;
+        if (flash.remaining <= 0.0f) {
+            it = _flashes.erase(it);
+            continue;
+        }
+        if (isImpactPlaying(flash.remaining)) {
+            const auto source = Creature::asCreature(flash.source.boundObject());
+            if (const auto muzzle = source ? findMuzzle(*source, flash.hand) : scene::Hook()) {
+                flash.model->setLocalTransform(glm::translate(muzzle.origin()));
+            }
+        }
+        ++it;
+    }
+}
+
 void Projectiles::update(float dt, Game &game, ServicesView &services) {
+    updateFlashes(dt);
     for (auto it = _active.begin(); it != _active.end();) {
         auto &active = **it;
         auto &s = active.saved;
@@ -919,11 +973,11 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
             }
         }
         if (showsBetweenLegs(s)) {
-            attachPresentation(active, game, services, true);
+            attachPresentation(active, game, services);
         }
         if (!s.released) {
             if (s.kind == ProjectileKind::Spell) {
-                s.position = spellSourcePosition(s.caster, s.sourceHook, s.position);
+                s.position = bodyPlace(s.caster, s.sourceHook, kSpellSourceHeight, s.position);
             }
         } else {
             while (s.leg < s.legs.size()) {
@@ -935,38 +989,40 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                 } else if (s.kind == ProjectileKind::AttackBolt) {
                     leg.destination = safeLegDestination(s, leg);
                 } else if (leg.target.boundObject()) {
-                    leg.destination = attachmentPosition(leg.target, "impact", leg.destination - leg.targetOffset) + leg.targetOffset;
+                    leg.destination = bodyPlace(leg.target, "impact", kImpactHeight, leg.destination - leg.targetOffset) + leg.targetOffset;
                 }
                 const glm::vec3 delta = leg.destination - s.position;
                 const glm::vec3 previous = s.position;
                 const bool completed = frame >= before;
                 s.elapsed = completed ? leg.duration : s.elapsed + step;
                 frame -= step;
-                const float remaining = std::max(0.0f, leg.duration - s.elapsed);
-                if (completed || remaining <= 0.0f || leg.motion == ProjectileMotion::Jump || leg.motion == ProjectileMotion::Linked) {
+                if (completed || leg.motion == ProjectileMotion::Jump || leg.motion == ProjectileMotion::Linked) {
                     s.position = leg.destination;
                 } else if (leg.motion == ProjectileMotion::SpiralClose) {
-                    glm::vec3 tangent {-delta.y, delta.x, 0.0f};
-                    if (glm::length2(tangent) > 0.0f) {
-                        tangent = glm::normalize(tangent) * (s.clockwise ? 1.0f : -1.0f);
+                    // It closes in steadily as it circles at a steady speed, so
+                    // it turns faster the closer it comes: the same spiral
+                    // whatever the step's length.
+                    const float left = (before - step) / before;
+                    const float radius = glm::length(glm::vec2(delta));
+                    float turn = radius > 0.0f ? -kSpiralSpeed * before / radius * std::log(left) : 0.0f;
+                    if (s.clockwise) {
+                        turn = -turn;
                     }
-                    s.velocity = delta / remaining + tangent * 7.5f;
-                    s.position += s.velocity * step;
-                    if (glm::length2(s.position - previous) > glm::length2(delta)) {
-                        s.position = leg.destination;
-                    }
+                    s.position = leg.destination - left * (glm::angleAxis(turn, glm::vec3(0.0f, 0.0f, 1.0f)) * delta);
                 } else {
-                    s.velocity = (2.0f * delta - s.acceleration * remaining * remaining) / (2.0f * remaining);
-                    s.position += s.velocity * step;
-                    if (glm::length2(s.position - previous) > glm::length2(delta)) {
-                        s.position = leg.destination;
-                    }
+                    // The path that its steady acceleration takes to the
+                    // destination in the time left, whatever the step's length.
+                    const glm::vec3 velocity {delta / before - 0.5f * s.acceleration * before};
+                    s.position += velocity * step + 0.5f * s.acceleration * step * step;
                 }
                 if (s.orientationMode) {
                     glm::vec3 direction = s.orientationMode == 1 ? leg.destination - s.position : s.position - previous;
                     if (glm::length2(direction) > 0.000001f) {
                         s.orientation = glm::rotation(glm::vec3(0, 1, 0), glm::normalize(direction));
                     }
+                }
+                if (!active.deflectionShown) {
+                    active.deflectionShown = presentBoltDeflection(s);
                 }
                 if (s.elapsed < leg.duration) {
                     break;
@@ -993,6 +1049,11 @@ void Projectiles::update(float dt, Game &game, ServicesView &services) {
                         presentBoltSpark(*game.module()->area(), s);
                     }
                     break;
+                }
+                // A bolt that bounces off a shield sparks there.
+                if (s.kind == ProjectileKind::AttackBolt &&
+                    static_cast<AttackResultType>(s.combatResult) == AttackResultType::ShieldHit) {
+                    presentShieldSpark(*game.module()->area(), s);
                 }
                 startLeg(active, game, services);
             }
@@ -1032,7 +1093,7 @@ void Projectiles::restorePresentations(std::vector<SavedProjectile> records, Gam
         // A thrown lightsaber shows and sounds nothing until its next leg sets out.
         if (showsBetweenLegs(active->saved)) {
             // No launch, random draw, payment, damage, reaction or item use on this path.
-            attachPresentation(*active, game, services, true);
+            attachPresentation(*active, game, services);
             // A projectile still on its way to its first arrival flies on with its sound.
             if (active->saved.released && active->saved.leg == 0) {
                 startFlightSound(*active, services);
@@ -1042,6 +1103,7 @@ void Projectiles::restorePresentations(std::vector<SavedProjectile> records, Gam
 }
 void Projectiles::retireAreaRuntime() {
     _active.clear();
+    _flashes.clear();
     _nextPresentationId = 1;
 }
 

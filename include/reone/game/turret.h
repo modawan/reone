@@ -24,10 +24,10 @@
 #include <optional>
 
 #include "reone/input/event.h"
-#include "reone/scene/animeventlistener.h"
 #include "reone/script/types.h"
 
 #include "minigame.h"
+#include "minigameview.h"
 
 namespace reone {
 
@@ -52,123 +52,11 @@ class MinigameObject;
 struct ServicesView;
 
 /**
- * The player turret's aim: an offset in degrees, x the pitch, y the roll and z
- * the yaw. Each axis keeps within its origin plus the tunnel's negative and
- * positive deltas, unless the axis is infinite, when it wraps into [0, 360)
- * instead.
+ * The orientation that turns +Y to an aim in degrees, x the pitch, y the roll
+ * and z the yaw: the yaw about Z, then the pitch about X, then the roll about
+ * Y.
  */
-class TurretAim {
-public:
-    /** Takes the authored origin (Start_Offset) and tunnel, and aims at the origin. */
-    void configure(const MinigamePlayerSpec &player);
-
-    glm::vec3 offset() const { return _offset; }
-    /** Aims at \p degrees, held inside the tunnel. */
-    void setOffset(const glm::vec3 &degrees);
-    /** Turns the aim by \p degrees, held inside the tunnel. */
-    void turn(const glm::vec3 &degrees);
-
-    const glm::vec3 &origin() const { return _origin; }
-    /**
-     * Moves the origin; while the turret's track has not started, the aim
-     * moves to it as well.
-     */
-    void setOrigin(const glm::vec3 &degrees, bool trackPlaying);
-    const glm::vec3 &tunnelPositive() const { return _tunnelPositive; }
-    const glm::vec3 &tunnelNegative() const { return _tunnelNegative; }
-    const glm::vec3 &tunnelInfinite() const { return _tunnelInfinite; }
-    void setTunnelPositive(const glm::vec3 &degrees) { _tunnelPositive = degrees; }
-    void setTunnelNegative(const glm::vec3 &degrees) { _tunnelNegative = degrees; }
-    void setTunnelInfinite(const glm::vec3 &axes) { _tunnelInfinite = axes; }
-
-    // Pitch and yaw in radians.
-    float pitch() const { return glm::radians(_offset.x); }
-    float yaw() const { return glm::radians(_offset.z); }
-    void addPitch(float radians) { turn(glm::vec3(glm::degrees(radians), 0.0f, 0.0f)); }
-    void addYaw(float radians) { turn(glm::vec3(0.0f, 0.0f, glm::degrees(radians))); }
-
-    /**
-     * Unit vector the turret is pointing along, in the track frame. Models
-     * look down +Y.
-     */
-    glm::vec3 forward() const;
-
-    /** Yaw about Z, then pitch about X, then roll about Y. */
-    glm::quat orientation() const;
-
-private:
-    glm::vec3 _offset {0.0f};
-    glm::vec3 _origin {0.0f};
-    glm::vec3 _tunnelPositive {0.0f};
-    glm::vec3 _tunnelNegative {0.0f};
-    glm::vec3 _tunnelInfinite {0.0f};
-
-    void keepInTunnel();
-};
-
-/**
- * Turn rate of one aim axis while a key is held, in degrees per second. A held
- * key accelerates the axis towards the top rate, MovementPerSec, at the
- * lateral acceleration, LateralAccel; let go, it slows the same way. The rate
- * is integrated exactly, so the angle covered over an interval does not depend
- * on how many frames it is split into.
- */
-class TurretAimRate {
-public:
-    void configure(float lateralAcceleration, float movementPerSecond);
-    void setLateralAcceleration(float lateralAcceleration) { _acceleration = lateralAcceleration; }
-
-    /** -1, 0 or +1. */
-    void setDirection(int direction);
-
-    /** Degrees to turn this step. */
-    float advance(float dt);
-
-    /** Drop any held direction and the rate it built up. */
-    void reset();
-
-    int direction() const { return _direction; }
-    float rate() const { return _rate; }
-
-private:
-    float _acceleration {0.0f};
-    float _topRate {0.0f};
-    int _direction {0};
-    float _rate {0.0f};
-};
-
-/**
- * Rate-of-fire gate for a single gun bank: the bank's time between shots.
- */
-class TurretGunTimer {
-public:
-    explicit TurretGunTimer(float rateOfFire = 0.0f) :
-        _rateOfFire(rateOfFire) {
-    }
-
-    void update(float dt);
-
-    bool ready() const { return _cooldown <= 0.0f; }
-
-    /**
-     * Consume the gate: returns false (and changes nothing) when still cooling
-     * down, otherwise arms the cooldown and returns true.
-     */
-    bool tryFire();
-
-    /**
-     * A new time between shots. A shot counting down within the old time is
-     * brought forward, or put back, by the difference.
-     */
-    void setRateOfFire(float rateOfFire);
-
-    float cooldown() const { return _cooldown; }
-    float rateOfFire() const { return _rateOfFire; }
-
-private:
-    float _rateOfFire {0.0f};
-    float _cooldown {0.0f};
-};
+glm::quat turretOrientation(const glm::vec3 &degrees);
 
 /**
  * Scene-free state of a bullet in flight.
@@ -190,19 +78,9 @@ struct TurretBullet {
     uint32_t damage {0};
     bool fromPlayer {false};
 
-    // Set on creation, cleared by the first advance(). Firing and bullet
-    // integration run in the same tick, so without this a bolt is carried
-    // speed*dt down range before it is ever drawn and never appears at the
-    // barrel it came from. Holding the first step presents the authored muzzle
-    // transform once; flight then proceeds normally.
-    bool atMuzzle {true};
-
     /**
-     * Advance the bullet by one step. Returns false once it has outlived its
-     * lifespan and should be culled.
-     *
-     * The first call after spawning consumes the muzzle frame and does not
-     * integrate; every later call moves the bullet.
+     * Advance the bullet by one step, the last one as far as its lifespan
+     * reaches. Returns false once it has outlived it and should be culled.
      */
     bool advance(float dt);
 
@@ -356,30 +234,10 @@ public:
         std::string collisionSound;
     };
 
-    struct GunBank {
-        /** The bank as authored, changed by scripts. */
-        MinigameGunBankSpec spec;
+    struct GunBank : MinigameGunBank {
+        using MinigameGunBank::MinigameGunBank;
+
         std::shared_ptr<scene::ModelSceneNode> modelNode;
-        TurretGunTimer timer;
-    };
-
-    struct Actor;
-
-    /** Passes one model's animation events to the turret, which runs them in its next update. */
-    class ModelEvents : public scene::IAnimationEventListener {
-    public:
-        ModelEvents(Turret &turret, Actor &actor, std::string modelName) :
-            _turret(turret),
-            _actor(actor),
-            _modelName(std::move(modelName)) {
-        }
-
-        void onEventSignalled(const std::string &name) override;
-
-    private:
-        Turret &_turret;
-        Actor &_actor;
-        std::string _modelName;
     };
 
     /** What the player, an enemy and an obstacle have alike. */
@@ -390,7 +248,10 @@ public:
         /** A follower's track model name, an obstacle's model name. */
         std::string name;
         std::vector<std::shared_ptr<scene::ModelSceneNode>> models;
-        std::vector<std::unique_ptr<ModelEvents>> modelEvents;
+        std::vector<std::unique_ptr<MinigameModelEvents>> modelEvents;
+
+        /** How fast it moves, in units per second; an obstacle stands still. */
+        glm::vec3 velocity {0.0f};
 
         // The last bullet to hit it.
         BulletInfo lastBulletHit;
@@ -404,13 +265,6 @@ public:
         std::string lastEventModel;
 
         uint32_t id() const;
-    };
-
-    /** The volume, frequency and random frequency of an engine or death sound. */
-    struct SoundSettings {
-        int volume {0};
-        int frequency {0};
-        int frequencyIsRandom {0};
     };
 
     /** The player or an enemy: an actor that rides a track. */
@@ -427,7 +281,7 @@ public:
         /** The engine's looping sound, heard where the follower is while its track plays. */
         std::string engineSound;
         std::shared_ptr<audio::AudioSource> engineSource;
-        std::array<SoundSettings, 2> sounds;
+        std::array<MinigameSoundSettings, 2> soundSettings;
 
         int hitPoints {100};
         int maxHitPoints {0};
@@ -445,6 +299,10 @@ public:
         bool listed {true};
 
         glm::vec3 position {0.0f};
+        /** How long it has moved from the position; 0 when it did not move from there. */
+        float positionAge {0.0f};
+        /** Whether it was taken back to the start of its track since its last update, which is no movement. */
+        bool returned {false};
         glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
         glm::vec3 forward {0.0f, 1.0f, 0.0f};
 
@@ -459,14 +317,6 @@ public:
 
         /** The bullet target bit it answers to: 1 the player, 2 an enemy. */
         uint32_t targetType() const { return player ? 1 : 2; }
-
-        /**
-         * Scripts number gun banks by bank id. The bank with the id, the last
-         * made when several share it, or none.
-         */
-        GunBank *gunBank(int bankId);
-        /** One more than the highest bank id: the ids below it without a bank count too. */
-        int gunBankCount() const;
     };
 
     struct Obstacle : Actor {
@@ -487,6 +337,12 @@ public:
         std::string modelResRef;
         BulletInfo info;
         uint32_t shooter {script::kObjectInvalid};
+        /** How long it flies in the update it is fired in; all of it, if unset. */
+        std::optional<float> firstStep;
+        /** How long it flew in the last update. */
+        float step {0.0f};
+        /** In the first update it is drawn at the muzzle, wherever it has got to. */
+        bool atMuzzle {true};
     };
 
     Turret(Game &game, ServicesView &services) :
@@ -546,36 +402,32 @@ public:
     /** Takes an obstacle away, its object too. */
     void destroyObstacle(Obstacle &obstacle);
 
-    void playAnimation(Actor &actor, const std::string &name, bool looping, bool overlay);
+    void playAnimation(Actor &actor, const std::string &name, bool looping, bool queue, bool overlay);
     void removeAnimation(Actor &actor, const std::string &name);
 
     void setNumLoops(Follower &follower, int loops);
-
-    /** Sets the engine (0) or death (1) sound's volume, out of 127; the engine's takes effect at once. */
-    void setSoundVolume(Follower &follower, int sound, int volume);
 
     /** Puts a new gun model on every gun of the bank. */
     void setGunModel(Follower &follower, GunBank &bank, const std::string &resRef);
 
     // Player state for scripts
 
-    TurretAim &aim() { return _aim; }
-    const TurretAim &aim() const { return _aim; }
-    float speed() const { return _speed; }
-    /** The player's speed; the track plays at a hundredth of it. */
-    void setSpeed(float speed);
-    float lateralAcceleration() const { return _lateralAcceleration; }
-    void setLateralAcceleration(float acceleration);
+    /** How the player moves: its aim is the motion's offset. */
+    MinigamePlayerMotion &motion() { return _motion; }
+    const MinigamePlayerMotion &motion() const { return _motion; }
+    /** The player stands still at the start of its track. */
+    void returnToStart();
     float nearClip() const { return _nearClip; }
     float farClip() const { return _farClip; }
     void setCameraClip(float nearClip, float farClip);
-    bool trackPlaying() const { return _trackPlaying; }
     /** Presses the player's trigger once, as the fire button does. */
     void pullTrigger();
 
+    /** Where the turret is. */
+    glm::vec3 position() const { return _anchorPosition; }
+
     // Diagnostics
 
-    glm::vec3 position() const { return _anchorPosition; }
     float elapsed() const { return _elapsed; }
     size_t bulletCount() const { return _bullets.size(); }
     const std::string &trackResRef() const { return _trackResRef; }
@@ -588,6 +440,8 @@ public:
     // END Diagnostics
 
 private:
+    friend class TestGameModule;
+
     Game &_game;
     ServicesView &_services;
 
@@ -637,34 +491,34 @@ private:
     };
     std::vector<PendingAnimationEvent> _pendingAnimationEvents;
 
-    // A model playing an animation once, with its ready loop to go back to.
-    struct ReadyReturn {
+    // A model playing an animation once, with those to play after it in turn.
+    struct AnimationQueue {
+        struct Entry {
+            std::string name;
+            int flags {0};
+        };
         std::weak_ptr<scene::ModelSceneNode> model;
-        std::string animation;
-        std::string ready;
-    };
-    std::vector<ReadyReturn> _readyReturns;
+        std::string playing;
+        std::vector<Entry> next;
 
-    // Culled bullet models, kept for reuse: the scene graph owns every node it
-    // creates until the graph is cleared, so a node per shot would accumulate
-    // for the whole minigame.
+        void remove(const std::string &name);
+    };
+    std::vector<AnimationQueue> _animationQueues;
+
+    // Culled bullet models, kept so that a shot does not build one.
     std::map<std::string, std::vector<std::shared_ptr<scene::ModelSceneNode>>> _bulletNodePool;
 
     // Runtime state
 
-    TurretAim _aim;
-    TurretAimRate _pitchRate;
-    TurretAimRate _yawRate;
+    MinigamePlayerMotion _motion;
+    /** The keys held, which turn the aim's pitch and yaw. */
+    MinigameKeys _keys;
     glm::vec3 _anchorPosition {0.0f};
     glm::mat4 _anchorTransform {1.0f};
-    float _speed {100.0f};
-    float _lateralAcceleration {0.0f};
     float _nearClip {0.0f};
     float _farClip {0.0f};
-    bool _trackPlaying {false};
     float _elapsed {0.0f};
-    /** Seconds toward the next heartbeat tick. */
-    float _heartbeatTime {0.0f};
+    MinigameHeartbeat _heartbeat;
 
     // Loading
 
@@ -702,10 +556,10 @@ private:
      * Take a destroyed enemy off its flight rail, keeping the world pose it
      * died in, and re-root it alongside the tracks.
      *
-     * Emitter particles are children of the emitter that spawned them, so a
-     * wreck still attached to the looping rail hook carries its whole explosion
-     * with it. Detaching stops the rail translating the fighter; the authored
-     * "die" animation still plays on top. Safe to call twice.
+     * Particles go where the emitter that keeps them goes, so a wreck still
+     * attached to the looping rail hook carries its whole explosion with it.
+     * Detaching stops the rail translating the fighter; the authored "die"
+     * animation still plays on top. Safe to call twice.
      */
     void detachFromTrack(Follower &follower);
     /** Mounts each bank's gun on the first of \p models that carries the bank's hook. */
@@ -716,18 +570,22 @@ private:
     // Simulation
 
     void runScript(const std::string &resRef, const Actor &actor);
+    /** Turns the aim as the keys held ask. */
+    void updateAim(float dt);
+    /** Plays the player's track as fast as its speed asks. */
+    void updateTrackRate();
     void updateAnchor();
     void updatePlayerTransforms();
     void updateCamera();
     void updateFollower(Follower &follower, float dt);
-    /** Runs the objects' heartbeats for each tick of \p dt due. */
+    /** Runs the objects' heartbeats due after \p dt. */
     void runHeartbeats(float dt);
     void checkTrackLoop(Follower &follower);
     void updateEnemyFire(Follower &enemy, float dt);
     void updateDeath(Follower &follower, float dt);
     void updateBullets(float dt);
-    void checkBulletHits();
-    std::optional<BulletHit> bulletHits(const Bullet &bullet, const Actor &target) const;
+    void checkBulletHits(float dt);
+    std::optional<BulletHit> bulletHits(const Bullet &bullet, const Actor &target, float dt) const;
     /** Whether a bullet that hit nothing of the minigame stops on the area's walls or hits an area object. */
     bool hitAreaObjects(const Bullet &bullet);
     /** Plays the bullet's explosion where it hit, or takes it away when it has none. */
@@ -737,16 +595,27 @@ private:
     void spawnBullet(const GunBank &bank,
                      const glm::vec3 &origin,
                      const glm::quat &orientation,
-                     Follower &shooter);
+                     Follower &shooter,
+                     std::optional<float> firstStep = std::nullopt);
     void die(Follower &follower);
     void queueAnimationEvent(const Actor &actor, const std::string &modelName, const std::string &event);
     void runAnimationEvents();
     void onAnimationEvent(Actor &actor, const std::string &modelName, const std::string &event);
-    void playSound(const std::string &resRef, int group, std::optional<glm::vec3> position = std::nullopt);
+    void playSound(const std::string &resRef, int group, std::optional<glm::vec3> position = std::nullopt, float gain = 1.0f);
     void playThenReady(const std::shared_ptr<scene::ModelSceneNode> &model,
                        const std::string &animation,
                        const std::string &ready);
-    void updateReadyReturns();
+    /** The queue behind the animation the model plays, if there is one. */
+    AnimationQueue *animationQueue(const scene::ModelSceneNode &model);
+    void dropAnimationQueue(const scene::ModelSceneNode &model);
+    /**
+     * Plays an animation after the one the model plays once. One that plays goes
+     * on, and one that waits already goes to the end. False if there is nothing
+     * to wait for.
+     */
+    bool queueAnimation(const std::shared_ptr<scene::ModelSceneNode> &model, const std::string &name, int flags);
+    void playNext(AnimationQueue &queue, scene::ModelSceneNode &model);
+    void updateAnimationQueues();
     void applyCameraProjection();
 
     // Hide the authored canopy glass shells for this session's cockpit only.
@@ -761,6 +630,8 @@ private:
     bool handleGamepadButtonDown(const input::GamepadButtonEvent &event);
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
+    /** 1 for up to pitch up, -1 while the minigame axis is reversed. */
+    int pitchSign() const;
     bool handleKeyDown(const input::KeyEvent &event);
     bool handleKeyUp(const input::KeyEvent &event);
     bool handleMouseMotion(const input::MouseMotionEvent &event);

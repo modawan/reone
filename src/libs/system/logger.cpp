@@ -16,77 +16,77 @@
  */
 
 #include "reone/system/logger.h"
+#include "reone/system/checkutil.h"
+#include "reone/system/crashreport.h"
+#include "reone/system/lognames.h"
 #include "reone/system/threadutil.h"
 
 #include <SDL3/SDL_time.h>
 
 namespace reone {
 
-static const std::unordered_map<LogSeverity, std::string> kSeverityToName {
-    {LogSeverity::Error, "ERROR"},
-    {LogSeverity::Warn, "WARN"},
-    {LogSeverity::Info, "INFO"},
-    {LogSeverity::Debug, "DEBUG"}};
-
-static const std::unordered_map<LogChannel, std::string> kChannelToName {
-    {LogChannel::Global, "global"},
-    {LogChannel::Resources, "resources"},
-    {LogChannel::Resources2, "resources"},
-    {LogChannel::Graphics, "graphics"},
-    {LogChannel::Audio, "audio"},
-    {LogChannel::GUI, "gui"},
-    {LogChannel::Perception, "perception"},
-    {LogChannel::Conversation, "conversation"},
-    {LogChannel::Combat, "combat"},
-    {LogChannel::Script, "script"},
-    {LogChannel::Script2, "script"},
-    {LogChannel::Script3, "script"}};
-
 static constexpr int kBufferSize = 512;
 
-static std::atomic<uint64_t> g_nextLoggerId {0};
-
-Logger Logger::instance;
-thread_local std::unordered_map<uint64_t, std::ostringstream *> Logger::threadBuffers;
-
-Logger::Logger() :
-    _id(g_nextLoggerId++) {
+// A line's backtrace, set off from its message. Inside a catch block, the
+// stack the exception was thrown from also holds the frames that caught it.
+static std::string backtraceForLine() {
+    auto thrownFrom = thrownFromBacktrace();
+    auto text = thrownFrom.empty() ? "\nBacktrace:\n" + currentBacktrace() : "\nThrown from:\n" + thrownFrom;
+    // Every frame ends its own line, and append ends the line it writes.
+    if (text.back() == '\n') {
+        text.pop_back();
+    }
+    return text;
 }
 
-void Logger::init(LogSeverity minSeverity,
-                  std::set<LogChannel> enabledChannels,
-                  std::optional<std::string> filename) {
+Logger Logger::instance;
+
+void Logger::init(const LogSpec &spec, std::optional<std::string> filename) {
     if (filename) {
         // The crash report appends to the same file through a handle of its
         // own, and appending keeps either from overwriting the other.
         std::ofstream truncated(*filename);
         truncated.close();
-        init(minSeverity, std::move(enabledChannels), std::make_unique<std::ofstream>(*filename, std::ios::app));
+        init(spec, std::make_unique<std::ofstream>(*filename, std::ios::app));
         _filename = std::move(filename);
     } else {
-        init(minSeverity, std::move(enabledChannels), std::make_unique<std::ostream>(std::clog.rdbuf()));
+        init(spec, std::make_unique<std::ostream>(std::clog.rdbuf()));
     }
 }
 
-void Logger::init(LogSeverity minSeverity,
-                  std::set<LogChannel> enabledChannels,
-                  std::unique_ptr<std::ostream> stream) {
+void Logger::init(const LogSpec &spec, std::unique_ptr<std::ostream> stream) {
     checkThat(!_inited, "Logger already initialized");
-    _minSeverity = minSeverity;
-    _enabledChannels = std::move(enabledChannels);
+    setSpec(spec);
     _stream = std::move(stream);
     SDL_GetCurrentTime(&_initTimeNs);
     _inited = true;
+}
+
+void Logger::setSpec(const LogSpec &spec) {
+    std::lock_guard<std::mutex> lock {_specMutex};
+    _spec = spec;
+    // Every channel's level is settled here, following parents, so the filter
+    // stays a single load.
+    for (auto channel : logChannels()) {
+        _levels[static_cast<std::size_t>(channel)].store(spec.severityOf(channel), std::memory_order_relaxed);
+    }
+}
+
+LogSpec Logger::spec() const {
+    std::lock_guard<std::mutex> lock {_specMutex};
+    return _spec;
+}
+
+void Logger::setBacktraceSeverity(LogSeverity severity) {
+    _backtraceSeverity.store(severity, std::memory_order_relaxed);
 }
 
 void Logger::deinit() {
     if (!_inited) {
         return;
     }
-    std::lock_guard<std::mutex> lock {_buffersMutex};
-    for (auto &buffer : _buffers) {
-        flush(buffer);
-    }
+    std::lock_guard<std::mutex> lock {_mutex};
+    writeBuffer();
     _inited = false;
 }
 
@@ -96,6 +96,12 @@ void Logger::append(std::string message,
     if (!isEnabled(channel, severity)) {
         return;
     }
+    if (_listener) {
+        _listener(channel, severity, message);
+    }
+    if (severity >= _backtraceSeverity.load(std::memory_order_relaxed)) {
+        message += backtraceForLine();
+    }
 
     // Print time in seconds from the start of the program (from the logger
     // initialization).
@@ -103,18 +109,22 @@ void Logger::append(std::string message,
     SDL_GetCurrentTime(&timeNs);
     int64_t timeMs = (timeNs - _initTimeNs) / 1000000;
 
+    // Formatted before taking the lock, so a line is stamped a moment before
+    // it is placed. Two threads' lines can sit slightly out of time order,
+    // never out of the order they were placed in.
     auto formatted = str(boost::format("%1%.%2$03d %3$5s [%4%][%5%] %6%\n") %
                          (timeMs / 1000) % (timeMs % 1000) %
-                         kSeverityToName.at(severity) %
+                         logSeverityLabel(severity) %
                          threadName() %
-                         kChannelToName.at(channel) %
+                         logChannelName(channel) %
                          message);
-    auto &buf = threadBuffer();
-    buf.write(&formatted[0], formatted.length());
-    // A warning or error goes out at once, with whatever this thread buffered
-    // before it, so it survives a crash that follows.
-    if (severity >= LogSeverity::Warn || buf.tellp() >= kBufferSize) {
-        flush(buf);
+    std::lock_guard<std::mutex> lock {_mutex};
+    _buffer.write(&formatted[0], formatted.length());
+    // Info and above go out at once, with every line buffered before them
+    // from any thread, so they survive a crash that follows. Only debug and
+    // trace lines wait in the buffer.
+    if (severity >= LogSeverity::Info || _buffer.tellp() >= kBufferSize) {
+        writeBuffer();
     }
 }
 
@@ -122,35 +132,19 @@ void Logger::flush() {
     if (!_inited) {
         return;
     }
-    auto it = threadBuffers.find(_id);
-    if (it == threadBuffers.end()) {
-        return;
-    }
-    flush(*it->second);
+    std::lock_guard<std::mutex> lock {_mutex};
+    writeBuffer();
 }
 
-std::ostringstream &Logger::threadBuffer() {
-    auto it = threadBuffers.find(_id);
-    if (it != threadBuffers.end()) {
-        return *it->second;
-    }
-    std::lock_guard<std::mutex> lock {_buffersMutex};
-    auto &buffer = _buffers.emplace_back();
-    threadBuffers[_id] = &buffer;
-    return buffer;
-}
-
-void Logger::flush(std::ostringstream &buffer) {
-    if (!_stream) {
+// Called with _mutex held.
+void Logger::writeBuffer() {
+    if (!_stream || _buffer.tellp() == 0) {
         return;
     }
-    auto str = buffer.str();
-    {
-        std::lock_guard<std::mutex> lock {_streamMutex};
-        _stream->write(&str[0], str.length());
-        _stream->flush();
-    }
-    buffer.str("");
+    auto str = _buffer.str();
+    _stream->write(&str[0], str.length());
+    _stream->flush();
+    _buffer.str("");
 }
 
 } // namespace reone

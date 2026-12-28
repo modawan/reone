@@ -32,6 +32,7 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
+class IPendingClip;
 
 }
 
@@ -97,7 +98,11 @@ public:
      * music, the pending restart and the ambient loop are switched off.
      */
     void stopSoundsForMovie();
-    /** Stop for the area being left; nothing plays until the next area is loaded and started. */
+    /**
+     * Stop for the area being left; nothing plays until the next area is
+     * loaded and started. The area's music ends; the conversation's track
+     * fades out.
+     */
     void unload();
     /**
      * Advance the fades, repeat ended tracks and restart an ended ambient loop.
@@ -135,8 +140,9 @@ public:
     std::shared_ptr<audio::AudioSource> musicPlayingThroughMovies() const {
         return _musicPlaysThroughMovies ? _music : nullptr;
     }
-    /** Advance the music's fade, as it goes on while a movie plays. */
+    /** Advance the fades, as they go on while a movie plays or the next area loads. */
     void updateMusicFade() {
+        isAmbientPlaying();
         isMusicPlaying();
         isDialogAmbientPlaying();
     }
@@ -203,8 +209,8 @@ private:
     std::shared_ptr<const Area> _area;
     /** The track the last conversation started, which outlives it. */
     std::shared_ptr<audio::AudioSource> _dialogAmbient;
-    /** When the conversation's fading track ends. */
-    std::optional<uint32_t> _dialogAmbientFadeEnd;
+    /** The clock time the fade of the conversation's track started, while it fades. */
+    std::optional<uint32_t> _dialogAmbientFadeStart;
     /** The area has been arrived in, and its music and ambient loop play. */
     bool _started {false};
     /** The background music plays on through a movie that lets music play; set by the last track change. */
@@ -234,12 +240,20 @@ private:
     std::shared_ptr<audio::AudioSource> _music;
     /** The sound of the music track last started. */
     std::string _playingResRef;
-    /** The clock time the music's fade ends, while it fades. */
-    std::optional<uint32_t> _fadeEnd;
+    /** The clock time the music's fade started, while it fades. */
+    std::optional<uint32_t> _fadeStart;
     /** The ambient loop playing or fading, if any. */
     std::shared_ptr<audio::AudioSource> _ambient;
-    /** The clock time the ambient loop's fade ends, while it fades. */
-    std::optional<uint32_t> _ambientFadeEnd;
+    /**
+     * The clip asked for the ambient loop, until the loop has it, fails or is
+     * turned off. A loop that ends before it has its clip is played from it
+     * again, which tells a clip that came to nothing from a loop stopped early.
+     */
+    std::shared_ptr<audio::IPendingClip> _ambientClip;
+    /** The clock time the ambient loop's fade started, while it fades. */
+    std::optional<uint32_t> _ambientFadeStart;
+    /** The ambient loop's volume, as a share of the loudest; a fade starts from it. */
+    float _ambientVolume {1.0f};
 
     /** Whether \p area is the one the player follows. */
     bool plays(const Area &area) const { return _area.get() == &area; }
@@ -259,6 +273,17 @@ private:
     /** The background music's sound for the part of the day; empty for none. */
     std::string backgroundTrack() const;
 
+    /** Gives the ambient loop the area's volume for the part of the day. */
+    void applyAmbientVolume();
+
+    /**
+     * Whether \p source sounds. One that fades does until its fade, begun at
+     * \p fadeStart from \p volume, has run for \p duration milliseconds.
+     */
+    bool isSounding(const std::shared_ptr<audio::AudioSource> &source,
+                    std::optional<uint32_t> &fadeStart,
+                    uint32_t duration,
+                    float volume = 1.0f) const;
     /** Whether music sounds, a fading track until its fade ends. */
     bool isMusicPlaying();
     /** Whether the ambient loop sounds, a fading loop until its fade ends. */
@@ -282,6 +307,8 @@ private:
     void switchBattleMusic(bool play, const Track &battle);
     /** Turns the ambient loop on or off; before arrival the request waits for the start. */
     void switchAmbientSound(bool play);
+    /** Ends the ambient loop at once and turns it off. */
+    void stopAmbientSound();
     /** Restarts the background music, stopping a track of \p previousTrack that plays. */
     void restartMusic(int previousTrack);
 };

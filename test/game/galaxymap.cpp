@@ -28,6 +28,7 @@
 #include "reone/gui/control/label.h"
 #include "reone/resource/2da.h"
 #include "reone/scene/graph.h"
+#include "reone/scene/hook.h"
 #include "reone/game/script/routines.h"
 #include "reone/scene/node/model.h"
 #include "reone/script/executioncontext.h"
@@ -134,7 +135,7 @@ std::shared_ptr<Model> newPreviewModel(const std::string &name, bool withCameraH
         0, "root_node", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
     animRootNode->vectorTracks()[ControllerTypes::position].add(0.0f, glm::vec3(0.0f));
     animRootNode->vectorTracks()[ControllerTypes::position].add(1.0f, glm::vec3(4.0f, 0.0f, 0.0f));
-    auto animation = std::make_shared<Animation>(
+    auto animation = newClip(
         "zoomin", 1.0f, 0.0f, "root_node", animRootNode, std::vector<Animation::Event>());
     auto model = std::make_shared<Model>(
         name, 0, rootNode, std::vector<std::shared_ptr<Animation>> {animation}, "", 1.0f);
@@ -319,7 +320,7 @@ TEST_F(GalaxyMapFixture, the_preview_follows_the_chosen_destination) {
     EXPECT_NE(first.get(), second.get());
 }
 
-TEST_F(GalaxyMapFixture, choosing_the_same_destination_again_restarts_its_preview) {
+TEST_F(GalaxyMapFixture, choosing_the_chosen_destination_again_leaves_its_preview_alone) {
     useRealSceneGraph();
     auto planet01 = newPreviewModel("planet_01");
     ON_CALL(_engine.resourceModule().models(), get("planet_01")).WillByDefault(Return(planet01));
@@ -338,11 +339,11 @@ TEST_F(GalaxyMapFixture, choosing_the_same_destination_again_restarts_its_previe
 
     GalaxyMapTestAccess::select(*_map, 0);
 
-    // The same model is still the preview, and its intro is playing from the top.
+    // The same model is still the preview, and its intro is not played again.
     EXPECT_EQ(node.get(), GalaxyMapTestAccess::planetModelNode(*_map).get());
     ASSERT_FALSE(node->animationChannels().empty());
-    EXPECT_FLOAT_EQ(0.0f, node->animationChannels().front().time);
-    EXPECT_FALSE(node->isAnimationFinished());
+    EXPECT_FLOAT_EQ(1.0f, node->animationChannels().front().time);
+    EXPECT_TRUE(node->isAnimationFinished());
 }
 
 TEST_F(GalaxyMapFixture, revisiting_a_destination_reuses_its_cached_preview_and_restarts_it) {
@@ -479,19 +480,12 @@ TEST_F(GalaxyMapFixture, revisiting_a_planet_does_not_stack_cameras_on_its_hook)
     ASSERT_NE(nullptr, first);
 
     auto camerasOnHook = [](const std::shared_ptr<ModelSceneNode> &model) {
-        auto hook = model->getNodeByName("camerahook");
-        if (!hook) {
-            return size_t {0};
-        }
-        size_t count = 0;
-        for (auto *child : hook->children()) {
-            if (child->type() == SceneNodeType::Camera) {
-                ++count;
-            }
-        }
-        return count;
+        const glm::mat4 hook = model->findHook("camerahook").transform();
+        return std::ranges::count_if(model->below(), [&hook](const auto &below) {
+            return below.hung && below.hung->type() == SceneNodeType::Camera && below.hung->absoluteTransform() == hook * below.hung->localTransform();
+        });
     };
-    ASSERT_EQ(1u, camerasOnHook(first));
+    ASSERT_EQ(1, camerasOnHook(first));
 
     // Away and back: the cached preview is initialized a second time, and the
     // camera the first initialization hung off its hook must not still be there.
@@ -499,7 +493,7 @@ TEST_F(GalaxyMapFixture, revisiting_a_planet_does_not_stack_cameras_on_its_hook)
     GalaxyMapTestAccess::select(*_map, 0);
 
     EXPECT_EQ(first.get(), GalaxyMapTestAccess::planetModelNode(*_map).get());
-    EXPECT_EQ(1u, camerasOnHook(first));
+    EXPECT_EQ(1, camerasOnHook(first));
 }
 
 namespace {
@@ -716,16 +710,16 @@ TEST_F(TSLGalaxyMapFixture, a_locked_out_physical_planet_is_still_soft_selected)
     EXPECT_EQ(0, galaxyMap().selectedPlanet());
 }
 
-TEST_F(TSLGalaxyMapFixture, an_unavailable_physical_planet_selects_nothing_when_nothing_was_selected) {
+TEST_F(TSLGalaxyMapFixture, an_unavailable_physical_planet_opens_on_the_first_open_planet) {
     galaxyMap().setAvailable(3, true);
     galaxyMap().setSelectable(3, true);
     ASSERT_EQ(-1, galaxyMap().selectedPlanet());
 
-    // Row 0 is not on the map at all, so it cannot be the opening selection,
-    // and row 3 is not hunted down to stand in for it.
+    // Row 0 is not on the map at all, so it cannot be the opening selection;
+    // with nothing chosen, the first planet travel is open to is.
     _map->prepare(0);
 
-    EXPECT_EQ(-1, galaxyMap().selectedPlanet());
+    EXPECT_EQ(3, galaxyMap().selectedPlanet());
 }
 
 TEST_F(GalaxyMapFixture, k1_still_opens_on_the_planet_the_routine_names) {
@@ -926,8 +920,9 @@ TEST_F(TSLGalaxyMapFixture, escape_leaves_the_map_without_travelling_or_rolling_
 TEST(GalaxyMapShowGuards, the_map_only_takes_over_a_screen_it_can_return_to) {
     EXPECT_TRUE(Game::canPanelTakeScreenFrom(Game::Screen::None));
     EXPECT_TRUE(Game::canPanelTakeScreenFrom(Game::Screen::InGame));
-    EXPECT_TRUE(Game::canPanelTakeScreenFrom(Game::Screen::InGameMenu));
-    EXPECT_TRUE(Game::canPanelTakeScreenFrom(Game::Screen::Conversation));
+
+    EXPECT_FALSE(Game::canPanelTakeScreenFrom(Game::Screen::InGameMenu));
+    EXPECT_FALSE(Game::canPanelTakeScreenFrom(Game::Screen::Conversation));
 
     EXPECT_FALSE(Game::canPanelTakeScreenFrom(Game::Screen::GalaxyMap));
     EXPECT_FALSE(Game::canPanelTakeScreenFrom(Game::Screen::MainMenu));

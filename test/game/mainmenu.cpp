@@ -11,6 +11,9 @@
 #include <gtest/gtest.h>
 #include <fstream>
 
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/quaternion.hpp>
+
 #include "../fixtures/engine.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/mainmenu.h"
@@ -18,6 +21,7 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera.h"
 #include "reone/graphics/model.h"
+#include "reone/gui/sceneinitializer.h"
 #include "reone/resource/2da.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
@@ -33,21 +37,39 @@ using namespace testing;
 namespace reone::game {
 class MainMenuTestAccess {
 public:
-    static void bind(MainMenu &menu, std::shared_ptr<gui::IGUI> gui, std::shared_ptr<gui::Label> label) {
+    static void bind(MainMenu &menu, std::shared_ptr<gui::IGUI> gui, std::shared_ptr<gui::Label> label,
+                     std::shared_ptr<gui::Button> newGame) {
         menu._gui = std::move(gui);
         menu._controls.LBL_3DVIEW = std::move(label);
+        menu._controls.BTN_NEWGAME = std::move(newGame);
     }
-    static void setup(MainMenu &menu) { menu.setup3DView(); }
     static std::shared_ptr<Creature> leader(MainMenu &menu) { return menu._leader; }
 };
 
+// The menu opens on a GUI of its own, with its New Game button and 3D view.
 MainMenu &TestGameModule::installMainMenu(Game &game) {
     game._mainMenu = std::make_unique<MainMenu>(game, game._services);
+    auto &services = game._services;
+    auto gui = std::make_shared<NiceMock<gui::MockGUI>>();
+    auto label = std::make_shared<gui::Label>(*gui, services.scene.graphs, services.graphics, services.resource);
+    auto newGame = std::make_shared<gui::Button>(*gui, services.scene.graphs, services.graphics, services.resource);
+    MainMenuTestAccess::bind(*game._mainMenu, gui, label, newGame);
     return *game._mainMenu;
 }
 } // namespace reone::game
 
 namespace {
+
+// The size of the menu's 3D view in these tests.
+constexpr int kViewWidth = 800;
+constexpr int kViewHeight = 600;
+
+// The projection of a 3D GUI view of that size.
+glm::mat4 guiViewProjection() {
+    return glm::perspective(glm::radians(gui::kGUIViewAngle), kViewWidth / static_cast<float>(kViewHeight),
+                            gui::kGUIViewClipNear, gui::kGUIViewClipFar);
+}
+
 class MenuGraph : public SceneGraph {
 public:
     using SceneGraph::SceneGraph;
@@ -71,8 +93,8 @@ std::shared_ptr<Model> model(const std::string &name) {
     // Nihilus embeds a second camera inside its character subtree.
     auto closeup = std::make_shared<ModelNode>(3, "camerahook", glm::vec3(0, 0, 1.6f), glm::quat(1, 0, 0, 0), true, placement.get());
     placement->addChild(closeup);
-    auto clip = std::make_shared<Animation>("evil", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
-    auto loop = std::make_shared<Animation>("default", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
+    auto clip = newClip("evil", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
+    auto loop = newClip("default", 16.0f, 0.0f, "root", root, std::vector<Animation::Event>());
     auto result = std::make_shared<Model>(name, 0, root, std::vector<std::shared_ptr<Animation>> {clip, loop}, "", 1.0f);
     result->init();
     return result;
@@ -82,10 +104,11 @@ class MainMenuTest : public Test {
 protected:
     void SetUp() override {
         engine.init();
-        resetGraph();
+        graph = std::make_unique<MenuGraph>(kSceneMainMenu, engine.sceneModule().renderPipelineFactory(),
+            engine.options().graphics, engine.graphicsModule().services(), engine.audioModule().services(),
+            engine.resourceModule().services());
         ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(mainGraph));
         ON_CALL(engine.sceneModule().graphs(), get(kSceneMainMenu)).WillByDefault(Invoke([this](const auto &) -> ISceneGraph & { return *graph; }));
-        ON_CALL(engine.sceneModule().graphs(), reset(kSceneMainMenu)).WillByDefault(Invoke([this](const auto &) { resetGraph(); }));
         for (int i = 0; i < 5; ++i) {
             auto name = MenuPresentation {i, std::nullopt}.modelResRef(true);
             models.push_back(model(name));
@@ -100,11 +123,6 @@ protected:
         ON_CALL(engine.resourceModule().twoDas(), get("appearance")).WillByDefault(Return(appearance));
         create(GameID::TSL);
     }
-    void resetGraph() {
-        graph = std::make_unique<MenuGraph>(kSceneMainMenu, engine.sceneModule().renderPipelineFactory(),
-            engine.options().graphics, engine.graphicsModule().services(), engine.audioModule().services(),
-            engine.resourceModule().services());
-    }
     void create(GameID id) {
         game = std::make_unique<Game>(id, "", engine.options(), engine.services(), console);
         menu = &TestGameModule::installMainMenu(*game);
@@ -112,10 +130,12 @@ protected:
         label = std::make_shared<gui::Label>(*gui, engine.sceneModule().graphs(),
             engine.graphicsModule().services(), engine.resourceModule().services());
         gui::Control::Extent extent;
-        extent.width = 800;
-        extent.height = 600;
+        extent.width = kViewWidth;
+        extent.height = kViewHeight;
         label->setExtent(extent);
-        MainMenuTestAccess::bind(*menu, gui, label);
+        auto newGame = std::make_shared<gui::Button>(*gui, engine.sceneModule().graphs(),
+                                                     engine.graphicsModule().services(), engine.resourceModule().services());
+        MainMenuTestAccess::bind(*menu, gui, label, newGame);
     }
     TestEngine engine;
     StubConsole console;
@@ -193,6 +213,7 @@ TEST_F(MainMenuTest, leader_is_copied_to_exactly_one_presentation_and_released_o
         auto runtime = game->newCreature();
         runtime->setGender(gender);
         runtime->setAppearance(0);
+        runtime->setPlayerCreated(true);
         game->party().addMember(kNpcPlayer, runtime);
         game->setGlobalNumber("GBL_MAIN_SITH_LORD", 4);
         TestGameModule::setRuntimeSessionPlayable(*game, true);
@@ -231,25 +252,82 @@ TEST_F(MainMenuTest, cold_entry_keeps_persisted_state_and_k1_keeps_its_original_
     ASSERT_TRUE(graph->camera());
     auto camera = graph->camera()->get().camera();
     ASSERT_TRUE(camera);
-    auto expected = glm::perspective(glm::radians(22.7259998f), 800.0f / 600.0f, 0.1f, 10000.0f);
-    EXPECT_EQ(expected, camera->projection());
+    EXPECT_EQ(guiViewProjection(), camera->projection());
     EXPECT_EQ(glm::vec3(0, -5, 1), glm::vec3(graph->camera()->get().absoluteTransform()[3]));
     auto environment = graph->roots.front().lock();
     environment->update(16.1f);
     EXPECT_TRUE(environment->isAnimationPlaying("default"));
     create(GameID::KotOR);
-    MainMenuTestAccess::setup(*menu);
+    menu->refreshScene();
     ASSERT_EQ(1u, graph->roots.size());
     auto malak = graph->roots.front();
     EXPECT_EQ("mainmenu", malak.lock()->model().name());
     ASSERT_TRUE(graph->camera());
     camera = graph->camera()->get().camera();
     ASSERT_TRUE(camera);
-    float aspect = 800.0f / 600.0f;
-    expected = glm::ortho(-aspect * 1.4f, aspect * 1.4f, -1.4f, 1.4f, kDefaultClipPlaneNear, 10.0f);
-    EXPECT_EQ(expected, camera->projection());
+    // KotOR's menu is framed as TSL's is.
+    EXPECT_EQ(guiViewProjection(), camera->projection());
+}
+
+TEST_F(MainMenuTest, both_menus_stand_in_the_turned_gui_room_a_second_into_their_loop) {
+    auto room = model("gui3d_room");
+    ON_CALL(engine.resourceModule().models(), get("gui3d_room")).WillByDefault(Return(room));
+    for (auto id : {GameID::TSL, GameID::KotOR}) {
+        create(id);
+        menu->refreshScene();
+
+        // The room comes first, turned half round about the up axis.
+        ASSERT_EQ(2u, graph->roots.size());
+        auto roomNode = graph->roots.front().lock();
+        ASSERT_TRUE(roomNode);
+        EXPECT_EQ("gui3d_room", roomNode->model().name());
+        const glm::mat4 &turn = roomNode->localTransform();
+        const glm::vec3 x = turn * glm::vec4(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::vec3 y = turn * glm::vec4(0.0f, 1.0f, 0.0f, 0.0f);
+        EXPECT_NEAR(-1.0f, x.x, 1e-5);
+        EXPECT_NEAR(-1.0f, y.y, 1e-5);
+
+        // The menu's model loops its default animation from a second in.
+        auto menuModel = graph->roots.back().lock();
+        ASSERT_TRUE(menuModel);
+        const auto &channels = menuModel->animationChannels();
+        ASSERT_EQ(1u, channels.size());
+        EXPECT_EQ("default", channels.front().anim->name());
+        EXPECT_NEAR(1.0f, channels.front().time, 1e-5);
+    }
+}
+
+TEST_F(MainMenuTest, k1_menu_shows_the_backdrop_plane_behind_its_camerahook) {
+    // KotOR's mainmenu model hangs its camerahook at (0, -6.11, 1.19), turned
+    // to look along +Y, and stands its backdrop plane, 4.8 tall, at y 5.84;
+    // Override mods put a wider plane there. The camera must reach the plane,
+    // and the plane must fill the view's height.
+    auto root = std::make_shared<ModelNode>(0, "mainmenu", glm::vec3(0.0f), glm::quat(1, 0, 0, 0), true, nullptr);
+    const glm::vec3 hookPosition(0.0f, -6.11f, 1.19f);
+    auto hook = std::make_shared<ModelNode>(1, "camerahook", hookPosition, glm::angleAxis(glm::half_pi<float>(), glm::vec3(1, 0, 0)), true, root.get());
+    root->addChild(hook);
+    auto k1Model = std::make_shared<Model>("mainmenu", 0, root, std::vector<std::shared_ptr<Animation>> {}, "", 1.0f);
+    k1Model->init();
+    ON_CALL(engine.resourceModule().models(), get("mainmenu")).WillByDefault(Return(k1Model));
+    create(GameID::KotOR);
     menu->refreshScene();
-    EXPECT_EQ(malak.lock(), graph->roots.front().lock());
+    ASSERT_TRUE(graph->camera());
+    auto &cameraNode = graph->camera()->get();
+    auto camera = cameraNode.camera();
+    ASSERT_TRUE(camera);
+    glm::mat4 view = glm::inverse(cameraNode.absoluteTransform());
+    auto project = [&](const glm::vec3 &world) {
+        glm::vec4 clip = camera->projection() * view * glm::vec4(world, 1.0f);
+        return glm::vec3(clip) / clip.w;
+    };
+    const glm::vec3 centre(0.0f, 5.84f, hookPosition.z);
+    auto ndc = project(centre);
+    EXPECT_GT(ndc.z, -1.0f);
+    EXPECT_LT(ndc.z, 1.0f);
+    EXPECT_NEAR(0.0f, ndc.x, 1e-4f);
+    EXPECT_NEAR(0.0f, ndc.y, 1e-4f);
+    auto top = project(centre + glm::vec3(0.0f, 0.0f, 2.4f));
+    EXPECT_NEAR(1.0f, top.y, 0.01f);
 }
 
 TEST_F(MainMenuTest, missing_variant_resource_drops_previous_scene_and_leader) {
@@ -286,6 +364,7 @@ TEST_F(MainMenuTest, captures_effective_body_visuals_without_copying_equipment) 
         .field(Gff::Field::newByte("TextureVar", 3)).build();
     auto clothing = game->newItem(*uti, SerializedIdentityContext::templateResource("clothes"));
     auto runtime = game->newCreature();
+    runtime->setPlayerCreated(true);
     TestGameModule::setSnapshotEquipment(*runtime, InventorySlots::body, clothing);
     game->party().addMember(kNpcPlayer, runtime);
     game->setGlobalNumber("GBL_MAIN_SITH_LORD", 4);
@@ -302,24 +381,24 @@ TEST_F(MainMenuTest, captures_effective_body_visuals_without_copying_equipment) 
     EXPECT_EQ(2u, graph->roots.size());
 }
 
-TEST_F(MainMenuTest, replacing_one_scene_releases_its_arena_without_touching_gameplay) {
+TEST_F(MainMenuTest, removing_one_scene_lets_go_of_what_stood_in_it_and_leaves_the_others) {
     SceneGraphs scenes(engine.sceneModule().renderPipelineFactory(), engine.options().graphics,
         engine.graphicsModule().services(), engine.audioModule().services(), engine.resourceModule().services());
     scenes.reserve(kSceneMain);
-    scenes.reserve(kSceneMainMenu);
     auto &main = scenes.get(kSceneMain);
     auto gameplay = main.newModel(models.front(), ModelUsage::Creature);
     main.addRoot(gameplay);
     EXPECT_CALL(engine.graphicsModule().context(), resetReadFramebuffer()).Times(5);
     EXPECT_CALL(engine.graphicsModule().context(), resetDrawFramebuffer()).Times(5);
-    std::weak_ptr<ModelSceneNode> previous;
     for (int i = 0; i < 5; ++i) {
-        scenes.reset(kSceneMainMenu);
-        EXPECT_TRUE(previous.expired());
-        EXPECT_EQ(&main, &scenes.get(kSceneMain));
+        scenes.reserve(kSceneMainMenu);
         auto node = scenes.get(kSceneMainMenu).newModel(models.front(), ModelUsage::GUI);
         scenes.get(kSceneMainMenu).addRoot(node);
-        previous = node;
+        std::weak_ptr<ModelSceneNode> shown = std::exchange(node, nullptr);
+        ASSERT_FALSE(shown.expired());
+        scenes.remove(kSceneMainMenu);
+        EXPECT_TRUE(shown.expired());
+        EXPECT_EQ(&main, &scenes.get(kSceneMain));
     }
 }
 } // namespace

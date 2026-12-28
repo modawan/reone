@@ -17,15 +17,18 @@
 
 #include "reone/audio/di/module.h"
 
+#include "reone/system/profilezone.h"
+
 namespace reone {
 
 namespace audio {
 
 void AudioModule::init() {
+    R_PROFILE_ZONE("AudioModule::init");
     _context = std::make_unique<Context>();
-    _mixer = std::make_unique<AudioMixer>(_options, *_context);
+    _mixer = std::make_unique<AudioMixer>(_options, *_context, [this]() { return _context->now(); });
 
-    _context->init();
+    _context->init(_options.stepped);
 
     _services = std::make_unique<AudioServices>(*_context, *_mixer);
 }

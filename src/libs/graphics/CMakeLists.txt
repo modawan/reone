@@ -20,6 +20,7 @@ set(GLAD_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/extern/glad/include)
 set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/aabb.h
     ${GRAPHICS_INCLUDE_DIR}/animation.h
+    ${GRAPHICS_INCLUDE_DIR}/animationtree.h
     ${GRAPHICS_INCLUDE_DIR}/attachment.h
     ${GRAPHICS_INCLUDE_DIR}/barycentricutil.h
     ${GRAPHICS_INCLUDE_DIR}/camera.h
@@ -41,6 +42,8 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/format/tpcreader.h
     ${GRAPHICS_INCLUDE_DIR}/format/txireader.h
     ${GRAPHICS_INCLUDE_DIR}/framebuffer.h
+    ${GRAPHICS_INCLUDE_DIR}/grass.h
+    ${GRAPHICS_INCLUDE_DIR}/imagequad.h
     ${GRAPHICS_INCLUDE_DIR}/keyframetrack.h
     ${GRAPHICS_INCLUDE_DIR}/lipanimation.h
     ${GRAPHICS_INCLUDE_DIR}/lumautil.h
@@ -51,6 +54,7 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/modelnode.h
     ${GRAPHICS_INCLUDE_DIR}/options.h
     ${GRAPHICS_INCLUDE_DIR}/pbrtextures.h
+    ${GRAPHICS_INCLUDE_DIR}/particles.h
     ${GRAPHICS_INCLUDE_DIR}/pixelutil.h
     ${GRAPHICS_INCLUDE_DIR}/renderbuffer.h
     ${GRAPHICS_INCLUDE_DIR}/shader.h
@@ -65,6 +69,7 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/types.h
     ${GRAPHICS_INCLUDE_DIR}/uniformbuffer.h
     ${GRAPHICS_INCLUDE_DIR}/uniforms.h
+    ${GRAPHICS_INCLUDE_DIR}/visualrandom.h
     ${GRAPHICS_INCLUDE_DIR}/walkmesh.h
     ${GRAPHICS_INCLUDE_DIR}/window.h)
 
@@ -72,6 +77,7 @@ set(GRAPHICS_SOURCES
     ${CMAKE_SOURCE_DIR}/extern/glad/src/gl.c
     ${GRAPHICS_SOURCE_DIR}/aabb.cpp
     ${GRAPHICS_SOURCE_DIR}/animation.cpp
+    ${GRAPHICS_SOURCE_DIR}/animationtree.cpp
     ${GRAPHICS_SOURCE_DIR}/camera.cpp
     ${GRAPHICS_SOURCE_DIR}/context.cpp
     ${GRAPHICS_SOURCE_DIR}/cursor.cpp
@@ -88,12 +94,16 @@ set(GRAPHICS_SOURCES
     ${GRAPHICS_SOURCE_DIR}/format/tpcreader.cpp
     ${GRAPHICS_SOURCE_DIR}/format/txireader.cpp
     ${GRAPHICS_SOURCE_DIR}/framebuffer.cpp
+    ${GRAPHICS_SOURCE_DIR}/grass.cpp
+    ${GRAPHICS_SOURCE_DIR}/imagequad.cpp
     ${GRAPHICS_SOURCE_DIR}/lipanimation.cpp
+    ${GRAPHICS_SOURCE_DIR}/material.cpp
     ${GRAPHICS_SOURCE_DIR}/mesh.cpp
     ${GRAPHICS_SOURCE_DIR}/meshregistry.cpp
     ${GRAPHICS_SOURCE_DIR}/model.cpp
     ${GRAPHICS_SOURCE_DIR}/modelnode.cpp
     ${GRAPHICS_SOURCE_DIR}/pbrtextures.cpp
+    ${GRAPHICS_SOURCE_DIR}/particles.cpp
     ${GRAPHICS_SOURCE_DIR}/pixelutil.cpp
     ${GRAPHICS_SOURCE_DIR}/renderbuffer.cpp
     ${GRAPHICS_SOURCE_DIR}/shader.cpp

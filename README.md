@@ -81,6 +81,10 @@ reone can be configured via the launcher, the configuration file or the command 
 
 The optional configuration file is named "reone.cfg". The launcher writes it and the engine reads it, and writes its log, "engine.log", and its debug window layout, "imgui.ini", beside it. It is kept in the current working directory if one is already there, which is also where it is kept on Windows and macOS. Otherwise, on Linux, it is kept in `~/.config/reone` (`$XDG_CONFIG_HOME/reone` when that is set). See complete list of engine options [here](doc/engine-options.md).
 
+## Mods
+
+Music, speech and other sounds can be replaced with WAV, MP3 and FLAC files. See which files are played and where they go [here](doc/replacing-sounds.md).
+
 ## Contributing
 
 reone is open to contributors. Get in touch with our development team on [Discord](https://discord.gg/6sqSyfn8Jp) if you'd like to work on any of the [open issues](https://github.com/modawan/reone/issues).
@@ -90,6 +94,8 @@ Developer resources:
 - [Project Architecture](doc/project-architecture.md)
 - [Code Style](doc/code-style.md)
 - [Testing](doc/testing.md)
+- [Logging](doc/logging.md)
+- [Profiling](doc/profiling.md)
 - [Tooling](doc/tooling.md)
 - [Learning Resources](doc/learning-resources.md)
 

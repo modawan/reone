@@ -18,6 +18,7 @@
 #include "reone/game/d20/feats.h"
 
 #include <algorithm>
+#include <iterator>
 
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
@@ -80,10 +81,6 @@ static bool isUnarmedSpecialistFeat(FeatType type) {
     return value >= first && value < first + kUnarmedSpecialistRanks;
 }
 
-static bool hasPrerequisite(const Feat &feat, FeatType prerequisite) {
-    return feat.preReqFeat1 == prerequisite || feat.preReqFeat2 == prerequisite;
-}
-
 // A feat is acquired when it is held, given by an effect or chosen.
 static bool isAcquired(
     FeatType type,
@@ -122,176 +119,8 @@ static bool isExcludedForCompanion(const Feat &feat, const std::string &companio
     return level != feat.companionLevels.end() && !level->second;
 }
 
-static std::vector<FeatType> getValidPrerequisites(
-    const Feat &feat,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::vector<FeatType> result;
-    for (const auto &prerequisite : {feat.preReqFeat1, feat.preReqFeat2}) {
-        if (prerequisite && feats.count(*prerequisite) > 0) {
-            result.push_back(*prerequisite);
-        }
-    }
-    return result;
-}
-
-static bool dependsOn(
-    FeatType type,
-    FeatType prerequisite,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats,
-    std::set<FeatType> &visited) {
-
-    if (!visited.insert(type).second) {
-        return false;
-    }
-
-    auto maybeFeat = feats.find(type);
-    if (maybeFeat == feats.end()) {
-        return false;
-    }
-
-    for (auto directPrerequisite : getValidPrerequisites(*maybeFeat->second, feats)) {
-        if (directPrerequisite == prerequisite ||
-            dependsOn(directPrerequisite, prerequisite, feats, visited)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool dependsOn(
-    FeatType type,
-    FeatType prerequisite,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::set<FeatType> visited;
-    return dependsOn(type, prerequisite, feats, visited);
-}
-
-static bool isCoherentSuccessor(
-    const Feat &parent,
-    FeatType parentType,
-    const Feat &child,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    if (hasPrerequisite(child, parentType)) {
-        return true;
-    }
-
-    auto childPrerequisites = getValidPrerequisites(child, feats);
-    return childPrerequisites.empty() && child.pips == parent.pips + 1;
-}
-
-static std::optional<FeatType> getPrerequisiteParent(
-    const Feat &feat,
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    auto prerequisites = getValidPrerequisites(feat, feats);
-    if (prerequisites.size() == 1) {
-        return prerequisites.front();
-    }
-    if (prerequisites.size() != 2) {
-        return std::nullopt;
-    }
-
-    if (dependsOn(prerequisites[0], prerequisites[1], feats)) {
-        return prerequisites[0];
-    }
-    if (dependsOn(prerequisites[1], prerequisites[0], feats)) {
-        return prerequisites[1];
-    }
-    return std::nullopt;
-}
-
-static std::unordered_map<FeatType, FeatType> getDisplayParents(
-    const std::unordered_map<FeatType, std::shared_ptr<Feat>> &feats) {
-
-    std::unordered_map<FeatType, std::vector<FeatType>> successorParents;
-    for (auto &feat : feats) {
-        if (!isValidFeat(feat.second->successor) || feats.count(feat.second->successor) == 0) {
-            continue;
-        }
-
-        const Feat &child = *feats.at(feat.second->successor);
-        if (isCoherentSuccessor(*feat.second, feat.first, child, feats)) {
-            successorParents[feat.second->successor].push_back(feat.first);
-        }
-    }
-
-    std::unordered_map<FeatType, FeatType> result;
-    for (auto &feat : feats) {
-        auto maybeSuccessorParents = successorParents.find(feat.first);
-        if (maybeSuccessorParents != successorParents.end() && maybeSuccessorParents->second.size() == 1) {
-            result.insert({feat.first, maybeSuccessorParents->second.front()});
-            continue;
-        }
-
-        auto prerequisiteParent = getPrerequisiteParent(*feat.second, feats);
-        if (prerequisiteParent) {
-            result.insert({feat.first, *prerequisiteParent});
-        }
-    }
-    return result;
-}
-
-static FeatType getChainRoot(
-    FeatType type,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    FeatType result = type;
-    std::set<FeatType> visited;
-    while (visited.insert(result).second) {
-        auto maybeParent = parents.find(result);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        result = maybeParent->second;
-    }
-    return result;
-}
-
-static int getVisualIndex(
-    FeatType type,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    int result = 0;
-    FeatType current = type;
-    std::set<FeatType> visited;
-    while (visited.insert(current).second) {
-        auto maybeParent = parents.find(current);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        ++result;
-        current = maybeParent->second;
-    }
-    return result;
-}
-
-static bool hasOwnedChainMember(
-    FeatType type,
-    const CreatureAttributes &attributes,
-    const std::unordered_map<FeatType, FeatType> &parents) {
-
-    FeatType current = type;
-    std::set<FeatType> visited;
-    while (visited.insert(current).second) {
-        if (attributes.hasFeat(current)) {
-            return true;
-        }
-
-        auto maybeParent = parents.find(current);
-        if (maybeParent == parents.end()) {
-            break;
-        }
-        current = maybeParent->second;
-    }
-    return false;
-}
-
 void Feats::init(resource::GameID gameId) {
     _tsl = gameId == resource::GameID::TSL;
-
     std::shared_ptr<TwoDA> feats(_twoDas.get("feat"));
     if (!feats) {
         return;
@@ -346,7 +175,6 @@ void Feats::init(resource::GameID gameId) {
         // The next rank of the feat's chain is a row too; none when blank or
         // below zero.
         const FeatType successor = featOrNone("successor").value_or(FeatType::Invalid);
-        int pips = feats->getInt(row, "pips");
         std::optional<int> spellId = feats->getIntOpt(row, "spellid");
 
         auto feat = std::make_shared<Feat>();
@@ -366,7 +194,6 @@ void Feats::init(resource::GameID gameId) {
         feat->minAbilityScores = std::move(minAbilityScores);
         feat->requiredSkill = requiredSkill;
         feat->successor = successor;
-        feat->pips = pips;
         feat->spellId = spellId;
         for (auto column : kCompanionColumns) {
             int level = feats->getInt(row, column);
@@ -483,7 +310,7 @@ bool Feats::canChooseFeat(FeatType type, const FeatChoice &choice) const {
 
 bool Feats::meetsRequirements(const Feat &feat, const FeatChoice &choice) const {
     const CreatureAttributes &attributes = choice.attributes;
-    if (attributes.getAggregateLevel() < feat.minCharLevel) {
+    if (choice.level.value_or(attributes.getAggregateLevel()) < feat.minCharLevel) {
         return false;
     }
     // The base attack bonus is the sum of the classes' bonuses.
@@ -511,43 +338,122 @@ bool Feats::hasPrerequisites(FeatType type, const CreatureAttributes &attributes
     return meetsPrerequisites(*_feats.at(type), attributes, effectFeats, chosen);
 }
 
-std::vector<FeatDisplayEntry> Feats::getLevelUpDisplayEntries(const CreatureAttributes &attributes, const CreatureClass &clazz) const {
-    auto parents = getDisplayParents(_feats);
+// The feats in feat order: first those without prerequisites, then those
+// with only a first prerequisite, then those with both. A feat whose name is
+// string 0 is left out, and so in TSL are the feats no character chooses.
+std::vector<FeatType> Feats::chartOrder() const {
+    std::vector<FeatType> order;
+    order.reserve(_featOrder.size());
+    std::copy_if(_featOrder.begin(), _featOrder.end(), std::back_inserter(order), [this](FeatType type) {
+        return _feats.at(type)->nameStrRef != 0 && !(_tsl && isUnchoosableFeat(type));
+    });
+    auto prerequisiteCount = [this](FeatType type) {
+        const Feat &feat = *_feats.at(type);
+        if (!feat.preReqFeat1) {
+            return 0;
+        }
+        return feat.preReqFeat2 ? 2 : 1;
+    };
+    std::stable_sort(order.begin(), order.end(), [&prerequisiteCount](FeatType left, FeatType right) {
+        return prerequisiteCount(left) < prerequisiteCount(right);
+    });
+    return order;
+}
 
-    std::vector<FeatDisplayEntry> result;
-    for (auto &feat : _feats) {
-        FeatType chainRoot = getChainRoot(feat.first, parents);
-
-        bool owned = attributes.hasFeat(feat.first);
-        bool chainVisible = clazz.isFeatSelectable(chainRoot);
-        bool manualFeatVisible = clazz.isFeatSelectable(feat.first) &&
-                                 (chainVisible || hasOwnedChainMember(feat.first, attributes, parents));
-        bool visible = owned || manualFeatVisible;
-        if (!visible) {
+std::vector<FeatChartRow> Feats::getOwnedFeatChart(const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats) const {
+    const auto order = chartOrder();
+    // A feat an effect gives counts as owned.
+    auto owned = [&attributes, &effectFeats](FeatType type) { return attributes.hasFeat(type, effectFeats); };
+    std::vector<FeatChartRow> result;
+    for (size_t i = 0; i < order.size(); ++i) {
+        const FeatType root = order[i];
+        if (_feats.at(root)->preReqFeat1) {
+            break;
+        }
+        if (!owned(root)) {
             continue;
         }
-
-        FeatDisplayEntry entry;
-        entry.type = feat.first;
-        entry.chainRoot = chainRoot;
-        entry.tier = feat.second->pips;
-        entry.visualIndex = getVisualIndex(feat.first, parents);
-        result.push_back(std::move(entry));
+        FeatChartRow row {root, FeatType::Invalid, FeatType::Invalid};
+        for (size_t j = i + 1; j < order.size() && !(isValidFeat(row[1]) && isValidFeat(row[2])); ++j) {
+            const FeatType follower = order[j];
+            const Feat &followerFeat = *_feats.at(follower);
+            if (followerFeat.preReqFeat1 != root || !owned(follower)) {
+                continue;
+            }
+            // A later follower takes the column of an earlier one.
+            row[followerFeat.preReqFeat2 ? 2 : 1] = follower;
+        }
+        result.push_back(row);
     }
-
-    std::sort(result.begin(), result.end(), [](const auto &left, const auto &right) {
-        if (left.chainRoot != right.chainRoot) {
-            return static_cast<int>(left.chainRoot) < static_cast<int>(right.chainRoot);
-        }
-        if (left.visualIndex != right.visualIndex) {
-            return left.visualIndex < right.visualIndex;
-        }
-        return static_cast<int>(left.type) < static_cast<int>(right.type);
-    });
     return result;
 }
 
-std::vector<FeatType> Feats::addGrantedFeats(CreatureAttributes &attributes, RacialType race, int experience, const std::string &tag, bool newCharacter) const {
+std::vector<FeatChartRow> Feats::getFeatChart(
+    const CreatureAttributes &attributes,
+    const CreatureClass &clazz,
+    const std::string &tag,
+    bool bonus) const {
+
+    // KotOR's chart has no companion rules.
+    const std::string companion = _tsl ? boost::to_lower_copy(tag) : std::string();
+    const auto order = chartOrder();
+
+    std::vector<FeatChartRow> result;
+    for (size_t i = 0; i < order.size(); ++i) {
+        FeatType root = order[i];
+        const Feat &rootFeat = *_feats.at(root);
+        if (rootFeat.preReqFeat1) {
+            break;
+        }
+        bool owned = attributes.hasFeat(root);
+        if (!owned && !clazz.isInFeatTable(root)) {
+            continue;
+        }
+        // The bonus feats screen starts rows with the class's bonus feats,
+        // the other screens with its normal feats.
+        bool shown = (owned && clazz.getFeatGrantedLevel(root)) || (bonus ? clazz.isBonusFeat(root) : clazz.isNormalFeat(root));
+        // A row shown for a companion's own feat shows every follower,
+        // whether or not the character owns it or it is in the class's table.
+        bool companionRow = false;
+        if (rootFeat.companionLevels.count(companion) > 0) {
+            if (isExcludedForCompanion(rootFeat, companion)) {
+                continue;
+            }
+            // Kreia's column never shows a row.
+            if (companion != kKreiaColumn) {
+                companionRow = true;
+                shown = true;
+            }
+        }
+        if (!shown) {
+            continue;
+        }
+
+        FeatChartRow row {root, FeatType::Invalid, FeatType::Invalid};
+        for (size_t j = i + 1; j < order.size(); ++j) {
+            if (isValidFeat(row[1]) && isValidFeat(row[2])) {
+                break;
+            }
+            FeatType follower = order[j];
+            const Feat &followerFeat = *_feats.at(follower);
+            if (followerFeat.preReqFeat1 != root) {
+                continue;
+            }
+            if (!attributes.hasFeat(follower) && !clazz.isInFeatTable(follower) && !companionRow) {
+                continue;
+            }
+            if (isExcludedForCompanion(followerFeat, companion)) {
+                continue;
+            }
+            // A later follower takes the column of an earlier one.
+            row[followerFeat.preReqFeat2 ? 2 : 1] = follower;
+        }
+        result.push_back(row);
+    }
+    return result;
+}
+
+std::vector<FeatType> Feats::addGrantedFeats(CreatureAttributes &attributes, std::optional<RacialType> race, int experience, const std::string &tag, bool newCharacter) const {
     const auto &classLevels = attributes.classLevels();
     assert(!classLevels.empty());
     const CreatureClass &clazz = *classLevels.back().first;
@@ -556,7 +462,7 @@ std::vector<FeatType> Feats::addGrantedFeats(CreatureAttributes &attributes, Rac
     const int jediLevel = attributes.getJediLevel();
     std::string companion(boost::to_lower_copy(tag));
     const std::unordered_set<FeatType> noRaceFeats;
-    const auto &raceFeats = characterLevel == 1 && experience == 0 ? _races.get(race).firstLevelFeats : noRaceFeats;
+    const auto &raceFeats = race && characterLevel == 1 && experience == 0 ? _races.get(*race).firstLevelFeats : noRaceFeats;
 
     // The granted feats are listed whether or not they were held, except
     // that TSL does not list the class's grants of the feats no character

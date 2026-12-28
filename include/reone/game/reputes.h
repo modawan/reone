@@ -78,7 +78,9 @@ public:
     virtual ~IReputes() = default;
 
     virtual State baseState() const = 0;
+    /** A copy of every faction and standing, for a save to hold. */
     virtual State state() const = 0;
+    virtual size_t factionCount() const = 0;
     virtual std::optional<State> parse(const resource::Gff &gff) const = 0;
     virtual void replace(State state) = 0;
 
@@ -116,6 +118,7 @@ public:
 
     State baseState() const override;
     State state() const override;
+    size_t factionCount() const override { return _factions.size(); }
     std::optional<State> parse(const resource::Gff &gff) const override;
     void replace(State state) override;
 

@@ -28,9 +28,11 @@ class Texture;
 namespace scene {
 
 struct GrassProperties {
-    float density {0.0f};
+    float density {0.0f}; /**< clusters on a square metre */
     float quadSize {0.0f};
-    glm::vec4 probabilities {0.0f};
+    glm::vec3 selfIllumColor {0.0f}; /**< lights grass on ground without a lightmap */
+    glm::vec4 probabilities {0.0f};  /**< of the texture's quarters: lower left and right, upper left and right */
+    glm::vec4 tops {1.0f};           /**< how far up each of those its grass reaches */
     std::set<uint32_t> materials;
     std::shared_ptr<graphics::Texture> texture;
 };

@@ -68,7 +68,7 @@ TEST(Jrl, should_parse_categories_and_entries) {
 
     const JRL::Category &cat = jrl.categories[0];
     EXPECT_EQ("test_plot", cat.tag);
-    EXPECT_EQ(42, cat.name.first);
+    EXPECT_EQ(42, cat.name.strRef);
     EXPECT_EQ(2u, cat.priority);
     EXPECT_EQ(3, cat.planetId);
     EXPECT_EQ(4, cat.plotIndex);
@@ -78,13 +78,14 @@ TEST(Jrl, should_parse_categories_and_entries) {
 
     EXPECT_EQ(10u, cat.entries[0].id);
     EXPECT_FALSE(cat.entries[0].end);
-    EXPECT_EQ(-1, cat.entries[0].text.first);
-    EXPECT_EQ("first step", cat.entries[0].text.second);
+    EXPECT_EQ(-1, cat.entries[0].text.strRef);
+    ASSERT_EQ(1ll, cat.entries[0].text.substrings.size());
+    EXPECT_EQ("first step", cat.entries[0].text.substrings[0].text);
     EXPECT_EQ(0.5f, cat.entries[0].xpPercentage);
 
     EXPECT_EQ(20u, cat.entries[1].id);
     EXPECT_TRUE(cat.entries[1].end);
-    EXPECT_EQ(123, cat.entries[1].text.first);
+    EXPECT_EQ(123, cat.entries[1].text.strRef);
     EXPECT_EQ(1.0f, cat.entries[1].xpPercentage);
 }
 

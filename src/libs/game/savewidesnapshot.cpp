@@ -18,6 +18,7 @@
 #include "reone/game/party.h"
 #include "reone/game/reputes.h"
 #include "reone/game/saveprovenance.h"
+#include "reone/game/twodautil.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/gff.h"
@@ -105,13 +106,12 @@ std::set<ResourceId> managedOuterResourceIds() {
 
 std::vector<int> currentSavedMembers(const Party &party) {
     std::vector<int> result;
-    const int controlled = party.persistedState().controlledNpc;
-    for (const auto &member : party.members()) {
-        if (member.npc == kNpcPlayer || member.npc == controlled) continue;
-        if (std::find(result.begin(), result.end(), member.npc) != result.end()) {
+    // Companions are saved in the order they joined.
+    for (int npc : party.companionsInJoinOrder()) {
+        if (std::find(result.begin(), result.end(), npc) != result.end()) {
             throw ValidationException("party contains a duplicate companion member");
         }
-        result.push_back(member.npc);
+        result.push_back(npc);
     }
     if (result.size() > 2) {
         throw ValidationException("party has more than two saved companion members");
@@ -160,7 +160,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildGlobals() const {
     numberValues.reserve(numbers.size());
     for (const auto &[name, value] : numbers) {
         (void)name;
-        if (value < -128 || value > 127) {
+        if (value < Game::kMinGlobalNumber || value > Game::kMaxGlobalNumber) {
             throw ValidationException("global number is outside the signed-byte range");
         }
         // Conversion to uint8_t is defined modulo 256 and therefore preserves
@@ -213,13 +213,45 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     const auto &state = party.persistedState();
     const bool tsl = _game.isTSL();
     const size_t npcCount = tsl ? Party::kK2NpcCount : Party::kK1NpcCount;
-    const size_t cardCount = tsl ? Party::kK2PazaakCardCount
-                                 : Party::kK1PazaakCardCount;
-    if (!party.hasValidPazaakData() || party.pazaakCardCount() != cardCount) {
+    const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    if (!party.hasValidPazaakData() || party.pazaakCardTypes() != cardTypes) {
         throw ValidationException("party has no valid title-specific Pazaak state");
     }
 
     auto result = rootFromShadow(_game, SaveResourceKind::PartyTable);
+    // The map and regeneration switches and the forfeit conditions are kept
+    // in the lists below, never on the table itself.
+    for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITVIOL", "FORFEITCONDS"}) {
+        removeSaveField(*result, field);
+    }
+    // The base items' cost multipliers go into the entries the table was
+    // loaded with, which keep what else the game wrote there. A table without
+    // them starts with a neutral multiplier for each base item.
+    auto baseItemCosts = result->getList(kPartyCostMultiplierList);
+    for (size_t i = 0; i < state.baseItemCostMultipliers.size(); ++i) {
+        auto multiplier = Gff::Field::newFloat("PT_COST_MULT_VAL", state.baseItemCostMultipliers[i]);
+        if (i < baseItemCosts.size()) {
+            put(*baseItemCosts[i], std::move(multiplier));
+        } else {
+            baseItemCosts.push_back(Gff::Builder().type(0).field(std::move(multiplier)).build());
+        }
+    }
+    if (baseItemCosts.empty()) {
+        const int baseItems = getRequiredTwoDA(_game._services.resource.twoDas, "baseitems")->getRowCount();
+        for (int row = 0; row < baseItems; ++row) {
+            baseItemCosts.push_back(Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build());
+        }
+    }
+    put(*result, Gff::Field::newList(kPartyCostMultiplierList, std::move(baseItemCosts)));
+    std::vector<std::shared_ptr<Gff>> itemCosts;
+    for (const auto &[tag, multiplier] : state.itemCostMultipliers) {
+        itemCosts.push_back(Gff::Builder()
+                                .type(0)
+                                .field(Gff::Field::newCExoString("PT_ITEM_COST_TAG", tag))
+                                .field(Gff::Field::newFloat("PT_ITEM_COST_VAL", multiplier))
+                                .build());
+    }
+    put(*result, Gff::Field::newList("PT_ITEM_COST_LST", std::move(itemCosts)));
     if (tsl) {
         put(*result, Gff::Field::newCExoString("PT_PCNAME", state.pcName));
         put(*result, Gff::Field::newDword("PT_ITEM_COMPONEN", state.itemComponent));
@@ -236,8 +268,6 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         for (const char *field : k2Only) removeSaveField(*result, field);
         removeSaveField(*result, "PT_INFLUENCE");
         removeSaveField(*result, "PT_COM_MSG_LIST");
-        removeSaveField(*result, "PT_DISABLEMAP");
-        removeSaveField(*result, "PT_DISABLEREGEN");
     }
 
     put(*result, Gff::Field::newDword(
@@ -271,7 +301,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                 .field(Gff::Field::newByte(
                                     "PT_NPC_AVAIL", state.npcAvailable[npc]))
                                 .field(Gff::Field::newByte(
-                                    "PT_NPC_SELECT", state.npcSelectable[npc]))
+                                    "PT_NPC_SELECT", savedFlagByte(state.npcSelectable[npc])))
                                 .build());
     }
     put(*result, Gff::Field::newList("PT_AVAIL_NPCS", std::move(available)));
@@ -303,7 +333,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                            .field(Gff::Field::newByte(
                                                "PT_PUP_AVAIL", state.puppetAvailable[puppet]))
                                            .field(Gff::Field::newByte(
-                                               "PT_PUP_SELECT", state.puppetSelectable[puppet]))
+                                               "PT_PUP_SELECT", savedFlagByte(state.puppetSelectable[puppet])))
                                            .build());
         }
         put(*result, Gff::Field::newList(
@@ -317,11 +347,20 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
                                     .build());
         }
         put(*result, Gff::Field::newList("PT_INFLUENCE", std::move(influence)));
-        put(*result, Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
-        put(*result, Gff::Field::newInt(
-            "PT_DISABLEREGEN", state.regenerationDisabled));
-        put(*result, Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
-        put(*result, Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
+
+        // The base items' cost multipliers carry the map and regeneration
+        // switches and the pending status reports in their last entry, where
+        // loading reads them.
+        auto multipliers = result->getList(kPartyCostMultiplierList);
+        if (multipliers.empty()) {
+            throw ValidationException("no base item cost multiplier to carry the map and regeneration switches");
+        }
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEMAP", state.mapDisabled));
+        put(*multipliers.back(), Gff::Field::newInt("PT_DISABLEREGEN", state.regenerationDisabled));
+        for (auto &field : _game._statusSummary.savedFields(true)) {
+            put(*multipliers.back(), std::move(field));
+        }
+        put(*result, Gff::Field::newList(kPartyCostMultiplierList, std::move(multipliers)));
     }
 
     const size_t tutorialBytes = tsl ? Party::kTutorialShownBytes : Party::kK1TutorialShownBytes;
@@ -351,15 +390,16 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     put(*result, Gff::Field::newStruct("GlxyMap", std::move(galaxy)));
 
     std::vector<std::shared_ptr<Gff>> cards;
-    for (size_t card = 0; card < cardCount; ++card) {
+    for (size_t card = 0; card < cardTypes; ++card) {
         int count = party.pazaakCardCounts()[card];
-        if (count < 0 || count > 255) {
-            throw ValidationException("Pazaak ownership count is outside byte range");
+        if (count < 0) {
+            throw ValidationException("Pazaak ownership count is negative");
         }
-        cards.push_back(Gff::Builder().type(0)
-                            .field(Gff::Field::newByte("PT_PAZAAKCOUNT", count))
-                            .build());
+        cards.push_back(Gff::Builder().type(0).field(Gff::Field::newInt("PT_PAZAAKCOUNT", count)).build());
     }
+    // After the counts, one entry that is not a card: a byte under the same
+    // label, whether a cheat was used, as PT_CHEAT_USED says.
+    cards.push_back(Gff::Builder().type(0).field(Gff::Field::newByte("PT_PAZAAKCOUNT", _metadata.cheatUsed)).build());
     put(*result, Gff::Field::newList("PT_PAZAAKCARDS", std::move(cards)));
     std::vector<std::shared_ptr<Gff>> sideDeck;
     bool allEmpty = true;
@@ -367,7 +407,7 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
     Party::PazaakCardCounts selectedCounts {};
     for (int card : party.pazaakSideDeck()) {
         allEmpty = allEmpty && card == -1;
-        bool selected = card >= 0 && static_cast<size_t>(card) < cardCount - 1;
+        bool selected = card >= 0 && static_cast<size_t>(card) < cardTypes;
         allSelected = allSelected && selected;
         if (selected) ++selectedCounts[static_cast<size_t>(card)];
         sideDeck.push_back(Gff::Builder().type(0)
@@ -378,23 +418,35 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPartyTable() const {
         throw ValidationException("Pazaak side deck is partially or invalidly selected");
     }
     if (allSelected) {
-        for (size_t card = 0; card < cardCount - 1; ++card) {
+        for (size_t card = 0; card < cardTypes; ++card) {
             if (selectedCounts[card] > party.pazaakCardCounts()[card]) {
                 throw ValidationException("Pazaak side deck exceeds owned card counts");
             }
         }
     }
-    put(*result, Gff::Field::newList("PT_PAZSIDELIST", std::move(sideDeck)));
+    // TSL keeps the party's forfeit conditions, and the one last broken, in
+    // the side deck's last entry.
+    if (tsl && !sideDeck.empty()) {
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITVIOL", state.forfeitViolation));
+        put(*sideDeck.back(), Gff::Field::newInt("FORFEITCONDS", state.forfeitConditions));
+    }
+    put(*result, Gff::Field::newList(kPartySideDeckList, std::move(sideDeck)));
 
     std::vector<std::shared_ptr<Gff>> journal;
     for (const auto &quest : _game._journal.quests()) {
-        journal.push_back(Gff::Builder().type(0)
-                              .field(Gff::Field::newCExoString("JNL_PlotID", quest.plotId))
-                              .field(Gff::Field::newInt("JNL_State", quest.state))
-                              .field(Gff::Field::newDword("JNL_Date", quest.date))
-                              .field(Gff::Field::newDword("JNL_Time", quest.time))
-                              .build());
+        auto record = Gff::Builder()
+                          .type(0)
+                          .field(Gff::Field::newCExoString("JNL_PlotID", quest.plotId))
+                          .field(Gff::Field::newInt("JNL_State", quest.state))
+                          .field(Gff::Field::newDword("JNL_Date", quest.date))
+                          .field(Gff::Field::newDword("JNL_Time", quest.time))
+                          .build();
+        if (quest.shownEntry != quest.state) {
+            put(*record, Gff::Field::newInt("JNL_ShownEntry", quest.shownEntry));
+        }
+        journal.push_back(std::move(record));
     }
+    put(*result, Gff::Field::newInt("JNL_SortOrder", _game._journal.sortOrder()));
     put(*result, Gff::Field::newList("JNL_Entries", std::move(journal)));
 
     const MessageLog &log = _game._messageLog;
@@ -542,36 +594,55 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildPlayerInfo() const {
         .build();
 }
 
+// Every description takes from the session the time played, the cheat flag,
+// the hint turns, the player character's name and the live content, and in TSL
+// when the save was made and its number. One kept from the other title loses
+// the fields this one lacks.
+void SaveWideSnapshotBuilder::putSessionNfoFields(Gff &result) const {
+    put(result, Gff::Field::newDword("TIMEPLAYED", _game._party.persistedState().playedSeconds));
+    put(result, Gff::Field::newByte("CHEATUSED", _metadata.cheatUsed));
+    put(result, Gff::Field::newByte("GAMEPLAYHINT", _metadata.gameplayHint));
+    // Both titles' saves name their character, which the save list shows
+    // them by; KotOR's own saves leave it out, and the list reads theirs from
+    // the save's archive.
+    put(result, Gff::Field::newCExoString("PCNAME", _game._party.playerCharacterName()));
+    if (_game.isTSL()) {
+        put(result, Gff::Field::newDword64("TIMESTAMP", _metadata.timestamp));
+        put(result, Gff::Field::newDword("SAVENUMBER", _metadata.saveNumber));
+        for (size_t i = 0; i < _metadata.storyHints.size(); ++i) {
+            put(result, Gff::Field::newByte("STORYHINT" + std::to_string(i), _metadata.storyHints[i]));
+        }
+        removeSaveField(result, "STORYHINT");
+    } else {
+        put(result, Gff::Field::newByte("STORYHINT", _metadata.storyHint));
+        removeSaveField(result, "TIMESTAMP");
+        removeSaveField(result, "SAVENUMBER");
+        for (size_t i = 0; i < resource::NFO::kSavedStoryHints; ++i) {
+            removeSaveField(result, "STORYHINT" + std::to_string(i));
+        }
+    }
+    for (size_t i = 0; i < _metadata.liveContentNames.size(); ++i) {
+        put(result, Gff::Field::newCExoString(
+                        "LIVE" + std::to_string(i + 1), _metadata.liveContentNames[i]));
+    }
+    put(result, Gff::Field::newByte("LIVECONTENT", _metadata.liveContent));
+}
+
 std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     auto result = rootFromShadow(_game, SaveResourceKind::Nfo);
-    const auto &state = _game._party.persistedState();
     const auto &area = *_game._module->area();
     const auto &templateWorld = _metadata.templateWorld;
-    const std::string areaName = templateWorld        ? templateWorld->areaDisplayName
-                                 : area.localizedName().empty() ? area.name()
-                                                                : area.localizedName();
+    // The area's name as it reads in the game; an area without one has none.
+    const std::string areaName = templateWorld ? templateWorld->areaDisplayName : area.localizedName();
     put(*result, Gff::Field::newCExoString("AREANAME", areaName));
     put(*result, Gff::Field::newCExoString(
                      "LASTMODULE",
-                     templateWorld ? templateWorld->moduleName : _game._module->name()));
-    put(*result, Gff::Field::newDword("TIMEPLAYED", state.playedSeconds));
-    put(*result, Gff::Field::newByte("CHEATUSED", _metadata.cheatUsed));
+                     templateWorld ? templateWorld->moduleName : _game._module->requestedName()));
     put(*result, Gff::Field::newCExoString("SAVEGAMENAME", _metadata.displayName));
-    put(*result, Gff::Field::newByte("GAMEPLAYHINT", _metadata.gameplayHint));
-    for (size_t i = 0; i < _metadata.liveContentNames.size(); ++i) {
-        put(*result, Gff::Field::newCExoString(
-            "LIVE" + std::to_string(i + 1), _metadata.liveContentNames[i]));
-    }
-    put(*result, Gff::Field::newByte("LIVECONTENT", _metadata.liveContent));
-    for (size_t i = 0; i < _metadata.portraits.size(); ++i) {
-        const std::string field = "PORTRAIT" + std::to_string(i);
-        if (_metadata.portraits[i].empty()) {
-            removeSaveField(*result, field);
-        } else {
-            put(*result, Gff::Field::newResRef(field, _metadata.portraits[i]));
-        }
-    }
+    putSessionNfoFields(*result);
+    putPortraits(*result);
     removeSaveField(*result, "PCAUTOSAVE");
+    removeSaveField(*result, "SCREENSHOT");
     // A save without state for its module says where a load starts the party
     // in the freshly built module and when its world time resumes.
     if (templateWorld) {
@@ -586,28 +657,65 @@ std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildNfo() const {
     } else {
         removeSaveField(*result, "AUTOSAVEPARAMS");
     }
+    return result;
+}
 
-    // Both titles' saves name their character, which the save list shows
-    // them by; KotOR's own saves leave it out, and the list reads theirs from
-    // the save's archive.
-    put(*result, Gff::Field::newCExoString("PCNAME", _game._party.playerCharacterName()));
-    if (_game.isTSL()) {
-        removeSaveField(*result, "STORYHINT");
-        put(*result, Gff::Field::newDword64("TIMESTAMP", _metadata.timestamp));
-        put(*result, Gff::Field::newDword("SAVENUMBER", _metadata.saveNumber));
-        for (size_t i = 0; i < _metadata.storyHints.size(); ++i) {
-            put(*result, Gff::Field::newByte(
-                "STORYHINT" + std::to_string(i), _metadata.storyHints[i]));
-        }
-    } else {
-        put(*result, Gff::Field::newByte("STORYHINT", _metadata.storyHint));
-        removeSaveField(*result, "TIMESTAMP");
-        removeSaveField(*result, "SAVENUMBER");
-        for (size_t i = 0; i < 10; ++i) {
-            removeSaveField(*result, "STORYHINT" + std::to_string(i));
+void SaveWideSnapshotBuilder::putPortraits(Gff &result) const {
+    for (size_t i = 0; i < _metadata.portraits.size(); ++i) {
+        const std::string field = "PORTRAIT" + std::to_string(i);
+        if (_metadata.portraits[i].empty()) {
+            removeSaveField(result, field);
+        } else {
+            put(result, Gff::Field::newResRef(field, _metadata.portraits[i]));
         }
     }
+}
+
+// The autosave of entering a module names that module and its area, shows
+// its load screen and keeps how the party arrives there. It has no name of its
+// own. What else the loaded description held it keeps, as any save does.
+std::shared_ptr<Gff> SaveWideSnapshotBuilder::buildModuleEntryNfo() const {
+    const auto &entry = *_metadata.templateWorld;
+    auto result = rootFromShadow(_game, SaveResourceKind::Nfo);
+    removeSaveField(*result, "SAVEGAMENAME");
+    put(*result, Gff::Field::newCExoString("AREANAME", entry.areaDisplayName));
+    put(*result, Gff::Field::newCExoString("LASTMODULE", entry.moduleName));
+    put(*result, Gff::Field::newByte("PCAUTOSAVE", 1));
+    put(*result, Gff::Field::newCExoString("SCREENSHOT", entry.loadScreen));
+    putSessionNfoFields(*result);
+
+    // The status reports pending as the module is left carry over to the
+    // module entered.
+    auto summary = Gff::Builder().type(0).build();
+    for (auto &field : _game._statusSummary.savedFields(_game.isTSL())) {
+        put(*summary, std::move(field));
+    }
+
+    auto params = Gff::Builder().type(0).build();
+    put(*params, Gff::Field::newCExoString("LOADMUSIC", entry.loadMusic));
+    put(*params, Gff::Field::newCExoString("STARTWAYPOINT", entry.startWaypoint));
+    for (size_t i = 0; i < entry.movies.size(); ++i) {
+        put(*params, Gff::Field::newCExoString("MOVIE" + std::to_string(i + 1), entry.movies[i]));
+    }
+    put(*params, Gff::Field::newDword("TIME_YEAR", entry.year));
+    put(*params, Gff::Field::newByte("TIME_MONTH", entry.month));
+    put(*params, Gff::Field::newByte("TIME_DAY", entry.day));
+    put(*params, Gff::Field::newByte("TIME_HOUR", entry.hour));
+    put(*params, Gff::Field::newWord("TIME_MINUTE", entry.minute));
+    put(*params, Gff::Field::newWord("TIME_SECOND", entry.second));
+    put(*params, Gff::Field::newWord("TIME_MILLISECOND", entry.millisecond));
+    put(*params, Gff::Field::newDword("TIME_PAUSEDAY", entry.pauseDay));
+    put(*params, Gff::Field::newDword("TIME_PAUSETIME", entry.pauseTime));
+    put(*params, Gff::Field::newStruct("STATUSSUMMARY", std::move(summary)));
+    put(*result, Gff::Field::newStruct("AUTOSAVEPARAMS", std::move(params)));
+
+    putPortraits(*result);
     return result;
+}
+
+std::shared_ptr<Gff> partyListTail(const Gff &partyTable, const std::string &list) {
+    const auto entries = partyTable.getList(list);
+    return entries.empty() ? nullptr : entries.back();
 }
 
 ByteBuffer SaveWideSnapshotBuilder::availableNpcRecord(
@@ -660,10 +768,11 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
         snapshot.gameId = _game._gameId;
         snapshot.moduleName = _metadata.templateWorld
                                   ? _metadata.templateWorld->moduleName
-                                  : _game._module->name();
+                                  : _game._module->requestedName();
         snapshot.areaName = _metadata.templateWorld
                                 ? _metadata.templateWorld->areaName
                                 : _game._module->area()->name();
+        const bool enteringModule = _metadata.templateWorld && _metadata.templateWorld->enteringModule;
         snapshot.managedOuterResources = managedOuterResourceIds();
 
         auto add = [&](ResourceId id, std::shared_ptr<Gff> gff,
@@ -677,9 +786,17 @@ SaveWideSnapshotResult SaveWideSnapshotBuilder::build() const noexcept {
             }
         };
 
-        add({"globalvars", ResType::Res}, buildGlobals(), "GVT ", true);
+        auto built = [this](SaveWideRecord record) {
+            if (_onRecordBuilt) {
+                _onRecordBuilt(record);
+            }
+        };
         add({"partytable", ResType::Res}, buildPartyTable(), "PT  ", true);
-        add({"savenfo", ResType::Res}, buildNfo(), "NFO ", true);
+        built(SaveWideRecord::PartyTable);
+        add({"globalvars", ResType::Res}, buildGlobals(), "GVT ", true);
+        built(SaveWideRecord::Globals);
+        add({"savenfo", ResType::Res}, enteringModule ? buildModuleEntryNfo() : buildNfo(), "NFO ", true);
+        built(SaveWideRecord::Nfo);
         if (_metadata.templateWorld) {
             add({"pifo", ResType::Ifo}, buildPlayerInfo(), "IFO ", true);
         }
@@ -783,9 +900,16 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
             throw ValidationException("save-wide GFF signature mismatch: " + id.string());
         }
     }
-    if (_metadata.templateWorld &&
-        !snapshot.looseSlotResources.count({"pifo", ResType::Ifo})) {
-        throw ValidationException("a save without its module's state lacks pifo.ifo");
+    if (_metadata.templateWorld) {
+        auto found = snapshot.looseSlotResources.find({"pifo", ResType::Ifo});
+        if (found == snapshot.looseSlotResources.end()) {
+            throw ValidationException("a save without its module's state lacks pifo.ifo");
+        }
+        auto playerInfo = readGff(found->second);
+        if (playerInfo->signature() != "IFO V3.2" ||
+            playerInfo->getList("Mod_PlayerList").size() != 1) {
+            throw ValidationException("a save without its module's state has an invalid pifo.ifo");
+        }
     }
     if (snapshot.looseSlotResources.size() != (_metadata.templateWorld ? 4u : 3u)) {
         throw ValidationException("loose save-wide resource placement is invalid");
@@ -830,11 +954,10 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     auto party = readGff(snapshot.looseSlotResources.at({"partytable", ResType::Res}));
     const size_t npcCount = _game.isTSL() ? Party::kK2NpcCount
                                           : Party::kK1NpcCount;
-    const size_t cardCount = _game.isTSL() ? Party::kK2PazaakCardCount
-                                           : Party::kK1PazaakCardCount;
+    const size_t cardTypes = _game.isTSL() ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
     if (party->getList("PT_AVAIL_NPCS").size() != npcCount ||
-        party->getList("PT_PAZAAKCARDS").size() != cardCount ||
-        party->getList("PT_PAZSIDELIST").size() != Party::kK1PazaakSideDeckSize) {
+        party->getList("PT_PAZAAKCARDS").size() != cardTypes + 1 ||
+        party->getList(kPartySideDeckList).size() != Party::kK1PazaakSideDeckSize) {
         throw ValidationException("generated PARTYTABLE title topology is invalid");
     }
     if (!_game.isTSL() &&
@@ -921,8 +1044,6 @@ void SaveWideSnapshotBuilder::validate(const SaveWideSnapshot &snapshot) const {
     auto nfo = readGff(snapshot.looseSlotResources.at({"savenfo", ResType::Res}));
     const std::string areaDisplayName = _metadata.templateWorld
                                             ? _metadata.templateWorld->areaDisplayName
-                                        : _game._module->area()->localizedName().empty()
-                                            ? _game._module->area()->name()
                                             : _game._module->area()->localizedName();
     if (nfo->getString("LASTMODULE") != snapshot.moduleName ||
         nfo->getString("AREANAME") != areaDisplayName ||

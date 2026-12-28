@@ -64,10 +64,12 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <map>
 
 #include "reone/game/debug.h"
 #include "reone/game/shaperules.h"
 #include "reone/scene/drawdebug.h"
+#include "reone/system/profilezone.h"
 
 namespace reone {
 
@@ -181,47 +183,33 @@ static void drawDebugUniwalk(const Uniwalk &uni) {
     drawdebug::popId();
 }
 
-/// Mark edges that are shared between two faces.
-static void markAdjecent(Uniwalk &uni, uint32_t faceA, uint32_t faceB) {
-    Uniface &a = uni.faces[faceA];
-    Uniface &b = uni.faces[faceB];
-
-    for (uint32_t i = 0; i < 3; ++i) {
-        for (uint32_t j = 0; j < 3; ++j) {
-
-            uint32_t i0 = a.vertices[kTriangleEdges[i][0]];
-            uint32_t i1 = a.vertices[kTriangleEdges[i][1]];
-
-            uint32_t j0 = b.vertices[kTriangleEdges[j][0]];
-            uint32_t j1 = b.vertices[kTriangleEdges[j][1]];
-
-            if (i0 != j1 || i1 != j0) {
-                continue;
-            }
-
-            // i-th edge of face A is the same as j-th edge of face B.
-            a.adjecent[i] = faceB;
-            b.adjecent[j] = faceA;
-        }
-    }
-}
-
 void uniwalkFinalize(struct Uniwalk &uni) {
     // Deduplicate vertices, so that the same vertex gets the same index in all
     // faces. This way we can compare indices of two vertices instead of
-    // calculating distance between them every time.
-    const float eps2 = 0.1f * 0.1f;
+    // calculating distance between them every time. A vertex takes the index
+    // of the last vertex before it that is close to it and kept its own.
+    const float eps = 0.1f;
+    const float eps2 = eps * eps;
     std::vector<uint32_t> dedup(uni.vertices.size(), UINT32_MAX);
+    // Vertices that kept their index, by x, so that only those about as far
+    // along are looked at. Twice the distance leaves room for rounding.
+    std::multimap<float, uint32_t> kept;
     for (uint32_t i = 0; i < uni.vertices.size(); ++i) {
-        if (dedup[i] != UINT32_MAX) {
-            // This vertex, and all following vertices that are close to it are
-            // already deduplicated.
+        const glm::vec3 &vertex = uni.vertices[i];
+        // A vertex without finite coordinates is close to none, and one that is
+        // not a number has no place in the order the others are found by.
+        if (!std::isfinite(vertex.x) || !std::isfinite(vertex.y) || !std::isfinite(vertex.z)) {
             continue;
         }
-        for (uint32_t j = i + 1; j < uni.vertices.size(); ++j) {
-            if (glm::distance2(uni.vertices[i], uni.vertices[j]) < eps2) {
-                dedup[j] = i;
+        const auto end = kept.upper_bound(vertex.x + 2.0f * eps);
+        for (auto it = kept.lower_bound(vertex.x - 2.0f * eps); it != end; ++it) {
+            const uint32_t j = it->second;
+            if (glm::distance2(uni.vertices[j], vertex) < eps2 && (dedup[i] == UINT32_MAX || dedup[i] < j)) {
+                dedup[i] = j;
             }
+        }
+        if (dedup[i] == UINT32_MAX) {
+            kept.emplace(vertex.x, i);
         }
     }
     for (Uniface &face : uni.faces) {
@@ -232,10 +220,32 @@ void uniwalkFinalize(struct Uniwalk &uni) {
         }
     }
 
-    // For each faces, find faces that are adjecent to it.
+    // Edges of all faces by the vertex they start at.
+    struct Edge {
+        uint32_t end;
+        uint32_t face;
+    };
+    std::vector<std::vector<Edge>> edgesFrom(uni.vertices.size());
     for (uint32_t i = 0; i < uni.faces.size(); ++i) {
-        for (uint32_t j = i + 1; j < uni.faces.size(); ++j) {
-            markAdjecent(uni, i, j);
+        for (const auto &edge : kTriangleEdges) {
+            edgesFrom[uni.faces[i].vertices[edge[0]]].push_back({uni.faces[i].vertices[edge[1]], i});
+        }
+    }
+
+    // For each face, find faces that are adjecent to it: an edge they share
+    // runs the other way round in the other face. Where more than two faces
+    // share an edge, each is joined to the last of the others.
+    for (uint32_t i = 0; i < uni.faces.size(); ++i) {
+        Uniface &face = uni.faces[i];
+        for (uint32_t j = 0; j < 3; ++j) {
+            const uint32_t start = face.vertices[kTriangleEdges[j][0]];
+            const auto &edges = edgesFrom[face.vertices[kTriangleEdges[j][1]]];
+            auto shared = std::find_if(edges.rbegin(), edges.rend(), [start, i](const Edge &edge) {
+                return edge.end == start && edge.face != i;
+            });
+            if (shared != edges.rend()) {
+                face.adjecent[j] = shared->face;
+            }
         }
     }
 
@@ -369,8 +379,7 @@ static AStarOpenFace popOpenFace(std::vector<AStarOpenFace> &open) {
 static bool findPathAStar(AStarPath &path, AStarContext &ctx, const Uniwalk &uni,
                           uint32_t fromFace, uint32_t toFace) {
     // Reset the context.
-    ctx.state.resize(uni.faces.size());
-    memset(&ctx.state[0], 0xFF, sizeof(ctx.state[0]) * ctx.state.size());
+    ctx.state.assign(uni.faces.size(), AStarFace {AStarFace::Unvisited, UINT32_MAX});
     ctx.open.resize(0);
 
     // Initialize the algorithm. Find a reverse path - a path from toFace to
@@ -684,7 +693,67 @@ bool pathExists(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to
     return pf.uni.regions[fromFace] == pf.uni.regions[toFace];
 }
 
+static glm::vec3 nearestPointOnSegment(const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &point) {
+    const glm::vec3 side {b - a};
+    const float length2 = glm::dot(side, side);
+    return length2 > 0.0f ? a + glm::clamp(glm::dot(point - a, side) / length2, 0.0f, 1.0f) * side : a;
+}
+
+static glm::vec3 nearestPointOnFace(const Uniwalk &uni, const Uniface &face, const glm::vec3 &point) {
+    const glm::vec3 &a = uni.vertices[face.vertices[0]];
+    const glm::vec3 &b = uni.vertices[face.vertices[1]];
+    const glm::vec3 &c = uni.vertices[face.vertices[2]];
+    const glm::vec3 normal {glm::cross(b - a, c - a)};
+    const float length2 = glm::dot(normal, normal);
+    if (length2 > 0.0f) {
+        const glm::vec3 below {point - glm::dot(point - a, normal) / length2 * normal};
+        if (glm::dot(glm::cross(b - a, below - a), normal) >= 0.0f &&
+            glm::dot(glm::cross(c - b, below - b), normal) >= 0.0f &&
+            glm::dot(glm::cross(a - c, below - c), normal) >= 0.0f) {
+            return below;
+        }
+    }
+    glm::vec3 nearest {nearestPointOnSegment(a, b, point)};
+    for (const glm::vec3 &candidate : {nearestPointOnSegment(b, c, point), nearestPointOnSegment(c, a, point)}) {
+        if (glm::distance2(candidate, point) < glm::distance2(nearest, point)) {
+            nearest = candidate;
+        }
+    }
+    return nearest;
+}
+
+// How far in from the edge of its face the end of a walk lies. A step onto the
+// very edge can count as one onto the wall beside the ground, and is refused.
+static constexpr float kWalkEndInset = 0.01f;
+
+std::optional<glm::vec3> nearestReachablePoint(const Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to) {
+    const uint32_t fromFace = findFaceAt(pf.uni, from);
+    if (fromFace == UINT32_MAX) {
+        return std::nullopt;
+    }
+    std::optional<glm::vec3> nearest;
+    for (size_t i = 0; i < pf.uni.faces.size(); ++i) {
+        if (pf.uni.regions[i] != pf.uni.regions[fromFace]) {
+            continue;
+        }
+        const Uniface &face = pf.uni.faces[i];
+        glm::vec3 candidate {nearestPointOnFace(pf.uni, face, to)};
+        const glm::vec3 inward {face.centroid - candidate};
+        const float length = glm::length(inward);
+        if (length > kWalkEndInset) {
+            candidate += inward * (kWalkEndInset / length);
+        }
+        // No path is found to a point on an upright face, or to one under
+        // another part of the ground.
+        if ((!nearest || glm::distance2(candidate, to) < glm::distance2(*nearest, to)) && pathExists(pf, from, candidate)) {
+            nearest = candidate;
+        }
+    }
+    return nearest;
+}
+
 std::optional<Path> createPath(Pathfinder &pf, const glm::vec3 &from, const glm::vec3 &to) {
+    R_PROFILE_ZONE("createPath");
     for (int32_t i = 0; i < pf.paths.size(); ++i) {
         AStarPath &path = pf.paths[i];
         if (path.active) {

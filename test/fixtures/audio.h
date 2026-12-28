@@ -22,27 +22,31 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
-#include "reone/audio/format/mp3reader.h"
+#include "reone/audio/decoder.h"
+#include "reone/audio/format/mp3decoder.h"
 #include "reone/audio/mixer.h"
+
+#include "system.h"
 
 namespace reone {
 
 namespace audio {
 
-class MockMp3Reader : public Mp3Reader {
+class MockAudioDecoder : public IAudioDecoder, boost::noncopyable {
 public:
-    MockMp3Reader();
-    ~MockMp3Reader();
+    MockAudioDecoder();
+    ~MockAudioDecoder() override;
 
-    MOCK_METHOD(void, load, (IInputStream & stream), (override));
+    MOCK_METHOD(std::optional<AudioClip::Frame>, decode, (), (override));
+    MOCK_METHOD(void, rewind, (), (override));
 };
 
-class MockMp3ReaderFactory : public IMp3ReaderFactory, boost::noncopyable {
+class MockMp3DecoderFactory : public IMp3DecoderFactory, boost::noncopyable {
 public:
-    MockMp3ReaderFactory();
-    ~MockMp3ReaderFactory();
+    MockMp3DecoderFactory();
+    ~MockMp3DecoderFactory() override;
 
-    MOCK_METHOD(std::shared_ptr<Mp3Reader>, create, (), (override));
+    MOCK_METHOD(std::unique_ptr<IAudioDecoder>, create, (IInputStream & mp3), (override));
 };
 
 class MockContext : public IContext, boost::noncopyable {
@@ -57,22 +61,162 @@ public:
     MOCK_METHOD(void, setListenerOrientation, (glm::vec3, glm::vec3), (override));
     MOCK_METHOD(void, setListenerGain, (float), (override));
     MOCK_METHOD(void, setEnvironment, (Environment), (override));
+    MOCK_METHOD(void, setReverbOn, (bool), (override));
     MOCK_METHOD(void, setReverbSend, (AudioSource &, float), (override));
     MOCK_METHOD(bool, rendersObstruction, (), (const, override));
     MOCK_METHOD(void, setObstruction, (AudioSource &, float), (override));
     MOCK_METHOD(void, setAirAbsorption, (AudioSource &, float), (override));
+    MOCK_METHOD(ReverbTier, reverbTier, (), (const, override));
 };
+
+/** Keeps every device the tests open from being heard. A test that opens one by itself calls it first. */
+void useSilentDevices();
+
+/** Waits until the workers have done all they were given. */
+void letWorkersFinish(const JobService &jobs);
 
 /**
  * Opens \p context for a test that needs a real one. OpenAL Soft opens its
  * null backend, which renders nothing, so no sound hardware is needed; any
  * other OpenAL opens its default device. Returns false when no device opens,
- * and the test should then skip.
+ * and the test should then skip. With \p stepped its device plays on only as
+ * the context is told to, where OpenAL Soft is the OpenAL found.
  */
-bool openTestContext(Context &context);
+bool openTestContext(Context &context, bool stepped = false);
 
-/** A short silent mono clip, for a source a test plays without listening to it. */
-std::shared_ptr<AudioClip> silentClip();
+/** The samples in a second of a silent clip, a rate common in the games' sounds. */
+constexpr int kSilentClipRate = 22050;
+
+/** A silent mono clip, for a source a test plays without listening to it. Short unless \p samples says how long. */
+std::shared_ptr<AudioClip> silentClip(size_t samples = 64);
+
+/** A clip being decoded, whose decoding the test ends when it likes. */
+class TestPendingClip : public IPendingClip {
+public:
+    std::optional<std::shared_ptr<AudioClip>> poll() override { return result; }
+
+    std::optional<std::shared_ptr<AudioClip>> result;
+};
+
+/**
+ * A sound for a test to decode: mono, 8 bits. At its default thousand
+ * samples a second a byte of it is a millisecond. Its samples count up, so
+ * that one lost, repeated or out of place shows.
+ */
+class TestSound : public std::enable_shared_from_this<TestSound>, boost::noncopyable {
+public:
+    struct Script {
+        /** How many samples the sound has. */
+        size_t length {0};
+        int sampleRate {1000};
+        /** How many samples a run holds. */
+        size_t runLength {25};
+        /** Decoding throws when it comes to this sample. */
+        std::optional<size_t> failsAt;
+        /** Runs with no samples given before the sound's first sample. */
+        int emptyRunsFirst {0};
+        /** How many times through the sound gives its samples; started over after that, it gives none. */
+        std::optional<int> timesWithSound;
+        /**
+         * At each of these samples, in order, the sound changes between 8
+         * and 16 bits a sample: another format to the device, and the same
+         * sound to the ear.
+         */
+        std::vector<size_t> widthChangesAt;
+        /** What a decoder of the sound says it holds of the sound as stored. */
+        size_t inputBytes {0};
+    };
+
+    explicit TestSound(Script script) :
+        _script(std::move(script)) {
+    }
+
+    /** Opens a decoder of the sound, which keeps the sound. */
+    IncrementalClip::Source source();
+
+    /** The whole sound. */
+    ByteBuffer samples() const;
+
+    /** How far into the sound any decoder of it has come, in samples. */
+    size_t decoded() const { return _decoded; }
+
+    /** While held, a decoder of the sound waits where it is before its next run. */
+    void hold(bool hold) {
+        if (!hold) {
+            _holdAt = 0;
+        }
+        _hold = hold;
+    }
+    /** A decoder of the sound is waiting to be let go. */
+    bool held() const { return _held; }
+    /** At this sample, once, a decoder gives as many runs with no samples as end a job. */
+    void giveNothingAt(size_t sample) { _nothingAt = sample; }
+    /** A decoder that has come to this sample waits there until the sound is no longer held. */
+    void holdAt(size_t sample) {
+        _holdAt = sample;
+        _hold = true;
+    }
+
+    SampleFormat format() const { return SampleFormat {1, _script.sampleRate, SampleType::Uint8}; }
+
+private:
+    class Decoder;
+
+    Script _script;
+    std::atomic<size_t> _decoded {0};
+    std::atomic_bool _hold {false};
+    std::atomic<size_t> _holdAt {0};
+    std::atomic_bool _held {false};
+    std::atomic<size_t> _nothingAt {std::numeric_limits<size_t>::max()};
+};
+
+/**
+ * An OpenAL Soft device that plays only as far as a test tells it to, and
+ * gives the test what it played: mono, kRate samples a second. It needs no
+ * sound hardware. While one is open, OpenAL calls go to it.
+ */
+class TestDevice : boost::noncopyable {
+public:
+    static constexpr int kRate = 8000;
+
+    /** A call a source makes of the device. */
+    enum class Call {
+        State,
+        Processed,
+        Offset,
+        Unqueue,
+        Queue
+    };
+
+    /**
+     * Whether a test can step in between a source's calls of the device, to
+     * have the device play on between two of them. It cannot on Windows,
+     * where those calls do not pass through the test program.
+     */
+    static bool stepsIn();
+    /** Called before each such call a source makes, while it is set. */
+    static std::function<void(Call)> beforeCall;
+    /**
+     * While set, a source started on the device is not started: what a
+     * device that is no longer there does. Only where a test can step in.
+     */
+    static std::atomic_bool startsNothing;
+
+    ~TestDevice();
+
+    /** False when this OpenAL has no such device, and the test should then skip. */
+    bool open();
+
+    /** Plays on for \p samples samples, and gives them. */
+    std::vector<float> play(int samples);
+
+    /** What the device plays for a sample of a test sound. */
+    static float played(char sample) { return (static_cast<unsigned char>(sample) - 128) / 128.0f; }
+
+private:
+    void *_device {nullptr};
+    void *_context {nullptr};
+};
 
 class MockAudioMixer : public IAudioMixer, boost::noncopyable {
 public:
@@ -89,6 +233,7 @@ public:
     MOCK_METHOD(void, setStreamedGroups, (std::set<int>), (override));
     MOCK_METHOD(void, setDryGroups, (std::set<int>), (override));
     MOCK_METHOD(void, setRoomReverb, (bool), (override));
+    MOCK_METHOD(void, setEffectsOn, (bool), (override));
     MOCK_METHOD(void, setObstructionTest, (ObstructionTest), (override));
     MOCK_METHOD(void, invalidateObstruction, (), (override));
     MOCK_METHOD(void, setAmbientGroups, (std::set<int>), (override));
@@ -101,6 +246,8 @@ public:
     MOCK_METHOD(void, setMusicVolume, (float), (override));
     MOCK_METHOD(void, setDucked, (bool, const std::set<int> &), (override));
     MOCK_METHOD(std::shared_ptr<AudioSource>, play, (std::shared_ptr<AudioClip>, AudioType, std::optional<int>, float, bool, std::optional<glm::vec3>, std::optional<SoundDistances>, std::optional<float>), (override));
+    MOCK_METHOD(std::shared_ptr<AudioSource>, playPending, (std::shared_ptr<IPendingClip>, AudioType, std::optional<int>, float, bool, std::optional<glm::vec3>, std::optional<SoundDistances>, std::optional<float>), (override));
+    MOCK_METHOD(std::shared_ptr<AudioSource>, playIncremental, (std::shared_ptr<IncrementalClip>, AudioType, std::optional<int>, float, bool, std::optional<glm::vec3>, std::optional<SoundDistances>, std::optional<float>), (override));
 };
 
 class TestAudioModule : boost::noncopyable {

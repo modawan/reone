@@ -16,6 +16,9 @@
  */
 
 #include "reone/system/binaryreader.h"
+
+#include <boost/core/bit.hpp>
+
 #include "reone/system/exception/endofstream.h"
 
 namespace reone {
@@ -92,7 +95,7 @@ float BinaryReader::readFloat() {
         throw EndOfStreamException();
     }
     boost::endian::conditional_reverse_inplace(val, _endianess, boost::endian::order::native);
-    return *reinterpret_cast<float *>(&val);
+    return boost::core::bit_cast<float>(val);
 }
 
 double BinaryReader::readDouble() {
@@ -101,7 +104,7 @@ double BinaryReader::readDouble() {
         throw EndOfStreamException();
     }
     boost::endian::conditional_reverse_inplace(val, _endianess, boost::endian::order::native);
-    return *reinterpret_cast<double *>(&val);
+    return boost::core::bit_cast<double>(val);
 }
 
 std::string BinaryReader::readString(int len) {
@@ -118,7 +121,7 @@ std::string BinaryReader::readCString(int maxlen) {
 
     std::vector<char> buf;
     buf.resize(maxlen, '\0');
-    _stream.read(&buf[0], maxlen);
+    _stream.read(buf.data(), maxlen);
 
     auto termIter = std::find(buf.begin(), buf.end(), '\0');
     if (termIter == buf.end()) {
@@ -127,11 +130,14 @@ std::string BinaryReader::readCString(int maxlen) {
     auto len = std::distance(buf.begin(), termIter);
     _stream.seek(pos + len + 1);
 
-    return std::string(&buf[0], len);
+    return std::string(buf.data(), len);
 }
 
 ByteBuffer BinaryReader::readBytes(int count) {
     ByteBuffer buf;
+    if (count == 0) {
+        return buf;
+    }
     buf.resize(count);
     if (_stream.read(reinterpret_cast<char *>(&buf[0]), count) != count) {
         throw EndOfStreamException();

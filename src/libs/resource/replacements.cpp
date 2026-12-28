@@ -17,6 +17,8 @@
 
 #include "reone/resource/replacements.h"
 
+#include "reone/resource/container/utils.h"
+
 namespace reone {
 
 namespace resource {
@@ -50,9 +52,41 @@ std::optional<Resource> ResourceReplacements::findResourceReplacement(const Reso
     return Resource {*it->second, std::move(source)};
 }
 
+// The payload is shared, never changed: what is opened reads it on after the
+// replacement is set again or removed.
+std::optional<OpenedResource> ResourceReplacements::openResourceReplacement(const ResourceId &id) const {
+    auto it = _resources.find(id);
+    if (it == _resources.end()) {
+        return std::nullopt;
+    }
+    ResourceSourceRef source;
+    source.form = ResourceSourceForm::Replacement;
+    source.replacementRevision = revision(id);
+    return OpenedResource {
+        std::make_shared<ResourceRange<ByteBuffer>>(it->second, 0, it->second->size(), id.string()),
+        std::move(source)};
+}
+
 uint64_t ResourceReplacements::revision(const ResourceId &id) const {
     auto it = _revisions.find(id);
     return it == _revisions.end() ? 0 : it->second;
+}
+
+std::optional<std::uint64_t> ResourceReplacements::replacementSize(const ResourceId &id) const {
+    auto it = _resources.find(id);
+    if (it == _resources.end()) {
+        return std::nullopt;
+    }
+    return it->second->size();
+}
+
+std::shared_ptr<const IResourceReplacements> ResourceReplacements::snapshot() const {
+    // The payloads are shared, never changed, so only the tables are copied.
+    auto copy = std::make_shared<ResourceReplacements>();
+    copy->_resources = _resources;
+    copy->_revisions = _revisions;
+    copy->_nextRevision = _nextRevision;
+    return copy;
 }
 
 void ResourceReplacements::advanceRevision(const ResourceId &id) {

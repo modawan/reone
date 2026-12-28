@@ -39,20 +39,20 @@ static const ResRef kMaleNameLtrResRef("humanm");
 static const ResRef kFemaleNameLtrResRef("humanf");
 static const ResRef kLastNameLtrResRef("humanl");
 
+/** The most letters each of a random first and last name has. */
+static constexpr int kRandomNameLength = 8;
 /** The most characters a typed name holds. */
 static constexpr size_t kMaxNameLength = 18;
 static constexpr int kEmptyNameStrRef = 42360;
 
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {"BTN_BACK", "BTN_RANDOM", "END_BTN", "MAIN_TITLE_LBL", "NAME_BOX_EDIT", "SUB_TITLE_LBL"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void NameEntry::onGUILoaded() {
     bindControls();
-    showOnlyNamedControls(kPanelControls, kNoTitleControls);
+    showOnlyNamedControls(kPanelControls);
     _input.setMaxLength(kMaxNameLength);
-    _input.setCodePage(codePageOfLanguage(_services.resource.strings.language()));
+    _input.setCodePage(resource::codePageOfLanguage(_services.resource.strings.language()));
 
     _controls.BTN_RANDOM->setOnClick([this]() {
         loadRandomName();
@@ -63,14 +63,15 @@ void NameEntry::onGUILoaded() {
     _controls.BTN_BACK->setOnClick([this]() {
         _charGen.openSteps();
     });
-    // The name box keeps the keyboard: the panel's buttons do not take it
-    // as the pointer comes onto them, so the arrow keys never land on them.
-    for (const auto &button : {_controls.BTN_BACK, _controls.BTN_RANDOM, _controls.END_BTN}) {
-        button->setTakesKeyboardOnHover(false);
-    }
+    followKeyboard(*_gui, {"BTN_RANDOM", "BTN_BACK", "END_BTN"});
 }
 
 void NameEntry::reset() {
+    _gui->clearActiveControl();
+    playEnterSound();
+    // The box takes the keyboard without being highlighted: an edit box is
+    // drawn with its border and text alone.
+    _gui->setActiveControl(*_controls.NAME_BOX_EDIT);
     const std::string &name = _charGen.character().name;
     setText(name);
     if (name.empty()) {
@@ -87,20 +88,21 @@ void NameEntry::confirm() {
         return;
     }
     _charGen.setCharacterName(std::move(name));
-    _charGen.goToNextStep();
-    _charGen.openSteps();
+    _charGen.acceptScreen();
 }
 
 bool NameEntry::handle(const input::Event &event) {
     if (event.type == input::EventType::KeyDown) {
-        // Enter and the keypad's Enter confirm the name, as Done does.
+        // Enter and the keypad's Enter confirm the name, as Done does; their
+        // repeats do nothing.
         const auto key = event.key.code;
         if (key == input::KeyCode::Return || key == input::KeyCode::KeypadEnter) {
-            confirm();
+            if (!event.key.repeat) {
+                confirm();
+            }
             return true;
         }
     }
-    // The typed name stays in the box until Done; Back leaves the character's.
     if (_input.handle(event)) {
         _controls.NAME_BOX_EDIT->setTextMessage(std::string(_buffer.str()));
         return true;
@@ -110,10 +112,14 @@ bool NameEntry::handle(const input::Event &event) {
 
 void NameEntry::loadRandomName() {
     auto gender = _charGen.character().gender;
-    const auto &nameLtrResRef = (gender == Gender::Female) ? kFemaleNameLtrResRef : kMaleNameLtrResRef;
-    auto nameLtr = _services.resource.ltrs.get(nameLtrResRef);
+    const auto &firstNameLtrResRef = (gender == Gender::Female) ? kFemaleNameLtrResRef : kMaleNameLtrResRef;
+    auto firstNameLtr = _services.resource.ltrs.get(firstNameLtrResRef);
     auto lastNameLtr = _services.resource.ltrs.get(kLastNameLtrResRef);
-    setText(nameLtr->randomName(8, {}) + " " + lastNameLtr->randomName(8, {}));
+    // Without the name tables no name is drawn.
+    if (!firstNameLtr || !lastNameLtr) {
+        return;
+    }
+    setText(firstNameLtr->randomName(kRandomNameLength, {}) + " " + lastNameLtr->randomName(kRandomNameLength, {}));
 }
 
 void NameEntry::setText(const std::string &text) {

@@ -17,6 +17,10 @@
 
 #pragma once
 
+// Generated, holding the compiler's version, so a new compiler rebuilds the
+// precompiled headers.
+#include "compilerversion.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -69,6 +73,5 @@
 #include "glm/glm.hpp"
 #include "glm/gtx/euler_angles.hpp"
 #include "glm/gtx/intersect.hpp"
-#include "glm/gtx/matrix_decompose.hpp"
 #include "glm/gtx/norm.hpp"
 #include "glm/gtx/transform.hpp"

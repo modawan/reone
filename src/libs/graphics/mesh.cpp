@@ -48,8 +48,10 @@ void Mesh::init() {
 
     glGenVertexArrays(1, &_vaoId);
     glBindVertexArray(_vaoId);
+    // The attributes below point into whatever buffer is bound, so an empty
+    // mesh binds its own too.
+    glBindBuffer(GL_ARRAY_BUFFER, _vboId);
     if (!_vertexData.empty()) {
-        glBindBuffer(GL_ARRAY_BUFFER, _vboId);
         glBufferData(GL_ARRAY_BUFFER, _vertexData.size() * sizeof(float), &_vertexData[0], GL_STATIC_DRAW);
     }
     if (!indices.empty()) {
@@ -57,8 +59,11 @@ void Mesh::init() {
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(uint16_t), &indices[0], GL_STATIC_DRAW);
     }
 
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, _vertexLayout.stride, reinterpret_cast<void *>(0));
+    // A model mesh with no vertices has no position offset and a stride of -1.
+    if (_vertexLayout.offPosition != -1) {
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, _vertexLayout.stride, reinterpret_cast<void *>(0));
+    }
     if (_vertexLayout.offNormals != -1) {
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, _vertexLayout.stride, reinterpret_cast<void *>(static_cast<size_t>(_vertexLayout.offNormals)));
@@ -95,6 +100,21 @@ void Mesh::init() {
         glVertexAttribPointer(9, 1, GL_FLOAT, GL_FALSE, _vertexLayout.stride, reinterpret_cast<void *>(static_cast<size_t>(_vertexLayout.offMaterial)));
     }
 
+    if (!_instanceLayout.attributes.empty()) {
+        glGenBuffers(1, &_instanceVboId);
+        glBindBuffer(GL_ARRAY_BUFFER, _instanceVboId);
+        for (const auto &attribute : _instanceLayout.attributes) {
+            const auto offset = reinterpret_cast<void *>(attribute.offset);
+            glEnableVertexAttribArray(attribute.location);
+            if (attribute.integer) {
+                glVertexAttribIPointer(attribute.location, attribute.components, GL_INT, _instanceLayout.stride, offset);
+            } else {
+                glVertexAttribPointer(attribute.location, attribute.components, GL_FLOAT, GL_FALSE, _instanceLayout.stride, offset);
+            }
+            glVertexAttribDivisor(attribute.location, 1);
+        }
+    }
+
     glBindVertexArray(0);
 
     // END OpenGL
@@ -128,6 +148,24 @@ void Mesh::update(const std::vector<Vertex> &vertices, const std::vector<Face> &
     glBindVertexArray(0);
 }
 
+static void streamData(uint32_t bufferId, std::span<const std::byte> data) {
+    checkMainThread();
+    if (data.empty()) {
+        return;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, bufferId);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(data.size()), data.data(), GL_STREAM_DRAW);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+void Mesh::streamVertexData(const std::vector<float> &data) {
+    streamData(_vboId, std::as_bytes(std::span(data)));
+}
+
+void Mesh::streamInstanceData(std::span<const std::byte> data) {
+    streamData(_instanceVboId, data);
+}
+
 void Mesh::deinit() {
     if (!_inited) {
         return;
@@ -136,6 +174,7 @@ void Mesh::deinit() {
     glDeleteVertexArrays(1, &_vaoId);
     glDeleteBuffers(1, &_iboId);
     glDeleteBuffers(1, &_vboId);
+    glDeleteBuffers(1, &_instanceVboId);
     _inited = false;
 }
 
@@ -144,6 +183,16 @@ void Mesh::draw(IStatistic &statistic) {
     glDrawElements(
         GL_TRIANGLES,
         static_cast<GLsizei>(3 * _faces.size()),
+        GL_UNSIGNED_SHORT,
+        nullptr);
+    statistic.incrementDrawCalls();
+}
+
+void Mesh::drawFaces(int count, IStatistic &statistic) {
+    glBindVertexArray(_vaoId);
+    glDrawElements(
+        GL_TRIANGLES,
+        static_cast<GLsizei>(3 * std::clamp(count, 0, static_cast<int>(_faces.size()))),
         GL_UNSIGNED_SHORT,
         nullptr);
     statistic.incrementDrawCalls();
@@ -277,16 +326,6 @@ std::vector<glm::vec3> Mesh::vertexCoords() const {
     std::vector<glm::vec3> coords;
     coords.reserve(_vertices.size());
     for (const auto &vertex : _vertices) {
-        coords.push_back(vertex.position);
-    }
-    return coords;
-}
-
-std::vector<glm::vec3> Mesh::faceVertexCoords(const Face &face) const {
-    std::vector<glm::vec3> coords;
-    coords.reserve(3);
-    for (int i = 0; i < 3; ++i) {
-        const auto &vertex = _vertices[face.vertices[i]];
         coords.push_back(vertex.position);
     }
     return coords;

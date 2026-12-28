@@ -75,22 +75,41 @@ Resource ReplacementResources::get(const ResourceId &id) {
     return *data;
 }
 
-std::optional<Resource> ReplacementResources::find(const ResourceId &id) {
-    return findExcludingOwners(id, {});
+// A detached list reads the replacements as they stood when it was taken: one
+// set or removed in the game afterwards does not reach it.
+std::unique_ptr<IResources> ReplacementResources::detached(const std::set<ResourceOwner> &excludedOwners) const {
+    return std::make_unique<ReplacementResources>(_backend->detached(excludedOwners), _replacements.snapshot());
 }
 
-std::optional<Resource> ReplacementResources::findExcludingOwners(
-    const ResourceId &id,
-    const std::set<ResourceOwner> &excludedOwners) {
+std::optional<Resource> ReplacementResources::find(const ResourceId &id) {
     auto replacement = _replacements.findResourceReplacement(id);
     if (replacement) {
         return replacement;
     }
-    auto resource = _backend->findExcludingOwners(id, excludedOwners);
+    auto resource = _backend->find(id);
     if (resource) {
         resource->source.replacementRevision = _replacements.revision(id);
     }
     return resource;
+}
+
+std::optional<OpenedResource> ReplacementResources::open(const ResourceId &id) {
+    auto replacement = _replacements.openResourceReplacement(id);
+    if (replacement) {
+        return replacement;
+    }
+    auto resource = _backend->open(id);
+    if (resource) {
+        resource->source.replacementRevision = _replacements.revision(id);
+    }
+    return resource;
+}
+
+std::optional<std::uint64_t> ReplacementResources::size(const ResourceId &id) const {
+    if (auto size = _replacements.replacementSize(id)) {
+        return size;
+    }
+    return _backend->size(id);
 }
 
 std::optional<ResourceSourceRef> ReplacementResources::locate(const ResourceId &id) const {
@@ -117,6 +136,12 @@ std::vector<ResourceSourceRef> ReplacementResources::explain(const ResourceId &i
         sources.push_back(std::move(source));
     }
     return sources;
+}
+
+ResourceViewIdentity ReplacementResources::viewIdentity(const std::set<ResourceOwner> &excludedOwners) const {
+    auto identity = _backend->viewIdentity(excludedOwners);
+    identity.replacements = _replacements.generation();
+    return identity;
 }
 
 std::uint64_t ReplacementResources::generation() const {

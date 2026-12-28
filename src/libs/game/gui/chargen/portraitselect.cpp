@@ -17,23 +17,25 @@
 
 #include "reone/game/gui/chargen/portraitselect.h"
 
+#include <algorithm>
+
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/chargen.h"
+#include "reone/game/gui/chargen/panel.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/portrait.h"
 #include "reone/game/portraits.h"
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
-#include "reone/gui/sceneinitializer.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/model.h"
-#include "reone/system/randomutil.h"
 
 using namespace reone::audio;
 
@@ -46,7 +48,10 @@ namespace reone {
 
 namespace game {
 
-static constexpr float kModelScale = 0.2f;
+static constexpr char kPortraitLightModel[] = "cghead_light";
+static constexpr char kPortraitLightAnimation[] = "default";
+static constexpr char kMaleCameraHook[] = "camerahookm";
+static constexpr char kFemaleCameraHook[] = "camerahookf";
 
 /** The controls the panel shows in both titles. */
 static const std::unordered_set<std::string> kPanelControls {
@@ -57,8 +62,6 @@ static const std::unordered_set<std::string> kPanelControls {
 static const std::unordered_set<std::string> kTSLPanelControls {
     "LBL_BAR1", "LBL_BAR2", "LBL_BAR3", "LBL_BAR4", "LBL_BAR5", "LBL_BAR6",
     "LBL_BAR7", "LBL_BAR8"};
-/** No further controls, for a title that names none of its own. */
-static const std::unordered_set<std::string> kNoTitleControls;
 
 void PortraitSelection::onGUILoaded() {
     if (!_game.isTSL()) {
@@ -71,34 +74,60 @@ void PortraitSelection::onGUILoaded() {
     setButtonColors(*_controls.BTN_ACCEPT);
     setButtonColors(*_controls.BTN_BACK);
 
+    // A click on an arrow clicks, and the step sounds as an entry gaining
+    // focus.
     _controls.BTN_ARRL->setOnClick([this]() {
-        _currentPortrait--;
-        if (_currentPortrait == -1) {
-            _currentPortrait = static_cast<int>(_portraitRows.size()) - 1;
-        }
-        loadCurrentPortrait();
-        loadHeadModel();
+        stepPortrait(-1);
     });
     _controls.BTN_ARRR->setOnClick([this]() {
-        _currentPortrait = (_currentPortrait + 1) % static_cast<int>(_portraitRows.size());
-        loadCurrentPortrait();
-        loadHeadModel();
+        stepPortrait(1);
     });
     _controls.BTN_ACCEPT->setOnClick([this]() {
+        if (_currentPortrait < 0) {
+            return;
+        }
         Character character(_charGen.character());
+        character.portraitId = currentPortraitRow();
         character.appearance = getAppearanceFromCurrentPortrait();
-        character.portraitId = _portraitRows[_currentPortrait];
         _charGen.setCharacter(std::move(character));
-        _charGen.goToNextStep();
-        _charGen.openSteps();
+        _charGen.acceptScreen();
     });
     _controls.BTN_BACK->setOnClick([this]() {
-        resetCurrentPortrait();
         _charGen.openSteps();
     });
+    followKeyboard(*_gui, {"BTN_BACK", "BTN_ACCEPT", "BTN_ARRR", "BTN_ARRL"});
+}
+
+bool PortraitSelection::handle(const input::Event &event) {
+    if (event.type == input::EventType::KeyDown &&
+        (event.key.code == input::KeyCode::Left || event.key.code == input::KeyCode::Right)) {
+        // A held arrow steps once.
+        if (!event.key.repeat) {
+            stepPortrait(event.key.code == input::KeyCode::Left ? -1 : 1);
+        }
+        return true;
+    }
+    if (!_portraitRows.empty() && clickOnEnter(*this, event, "BTN_ACCEPT")) {
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
+void PortraitSelection::stepPortrait(int step) {
+    const int count = static_cast<int>(_portraitRows.size());
+    if (count == 0) {
+        return;
+    }
+    playEnterSound();
+    _currentPortrait = ((_currentPortrait + step) % count + count) % count;
+    loadCurrentPortrait();
+    showHeadCreature();
 }
 
 void PortraitSelection::setButtonColors(Control &control) {
+    if (_game.isTSL()) {
+        return;
+    }
     Control::Text text(control.text());
     text.color = _baseColor;
     control.setText(std::move(text));
@@ -108,89 +137,132 @@ void PortraitSelection::setButtonColors(Control &control) {
     control.setHilight(std::move(hilight));
 }
 
-void PortraitSelection::loadHeadModel() {
-    auto &sceneGraph = _services.scene.graphs.get(kScenePortraitSelect);
-    float aspect = _controls.LBL_HEAD->extent().width / static_cast<float>(_controls.LBL_HEAD->extent().height);
-
-    SceneInitializer(sceneGraph)
-        .aspect(aspect)
-        .depth(0.1f, 10.0f)
-        .modelSupplier(bind(&PortraitSelection::getCharacterModel, this, std::placeholders::_1))
-        .modelScale(kModelScale)
-        .cameraFromModelNode(_charGen.character().gender == Gender::Male ? "camerahookm" : "camerahookf")
-        .invoke();
-
-    _controls.LBL_HEAD->setSceneName(kScenePortraitSelect);
-}
-
-std::shared_ptr<ModelSceneNode> PortraitSelection::getCharacterModel(ISceneGraph &sceneGraph) {
-    // Create a creature from the current portrait
-
-    std::shared_ptr<Creature> creature =
-        _game.newPresentationCreature(sceneGraph.name());
-    creature->setFacing(-glm::half_pi<float>());
-    creature->setAppearance(getAppearanceFromCurrentPortrait());
-    creature->equip("g_a_clothes01");
-    creature->loadAppearance();
-    creature->updateModelAnimation();
-
-    // Attach creature model to the root scene node
-
-    auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode());
-    auto cameraHook = creatureModel->getNodeByName("camerahook");
-    if (cameraHook) {
-        creature->setPosition(glm::vec3(0.0f, 0.0f, -cameraHook->origin().z));
+void PortraitSelection::buildHeadView() {
+    // The portrait view shows the character on its own at the scene's
+    // origin, pausing, beside the view's light model, which loops its
+    // default animation. The camera hangs from the light's hook for the
+    // gender. Without the light model the view is not set up.
+    auto light = _services.resource.models.get(kPortraitLightModel);
+    if (!light) {
+        return;
     }
-    auto model = sceneGraph.newModel(_services.resource.models.get("cghead_light"), ModelUsage::GUI);
-    model->attach("cghead_light", *creatureModel);
-
-    return model;
+    _characterIdle.stop();
+    _headCreatures.clear();
+    _headCreature.reset();
+    auto &sceneGraph = emptyViewGraph(kScenePortraitSelect);
+    showLightView(
+        *_controls.LBL_HEAD, sceneGraph, light,
+        [](ModelSceneNode &model) {
+            model.playAnimation(kPortraitLightAnimation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+        },
+        _charGen.character().gender == Gender::Male ? kMaleCameraHook : kFemaleCameraHook,
+        glm::mat4 {1.0f}, glm::vec3 {0.0f});
+    showHeadCreature();
 }
 
-const Portrait &PortraitSelection::currentPortrait() const {
-    return _services.game.portraits.portraits()[_portraitRows[_currentPortrait]];
+void PortraitSelection::showHeadCreature() {
+    if (_controls.LBL_HEAD->sceneName().empty()) {
+        return;
+    }
+    auto &sceneGraph = _services.scene.graphs.get(kScenePortraitSelect);
+    if (_headCreature) {
+        if (auto shownModel = std::static_pointer_cast<ModelSceneNode>(_headCreature->sceneNode())) {
+            sceneGraph.removeRoot(*shownModel);
+        }
+    }
+    // A body is built the first time the list shows it, and kept while the
+    // list is open.
+    const int appearance = getAppearanceFromCurrentPortrait();
+    auto &creature = _headCreatures[appearance];
+    if (!creature) {
+        creature = newPreviewCreature(_game, sceneGraph, appearance, _charGen.character().attributes.getEffectiveClass());
+    }
+    _headCreature = creature;
+    // The camera rises along the hook's own up axis by the character's camera
+    // hook height.
+    if (auto camera = sceneGraph.camera(); camera && camera->get().isHanging()) {
+        camera->get().setLocalTransform(glm::translate(glm::vec3 {0.0f, creature->cameraHookHeight(), 0.0f}));
+    }
+    if (auto creatureModel = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode())) {
+        _characterIdle.start(creatureModel);
+        sceneGraph.addRoot(std::move(creatureModel));
+    } else {
+        _characterIdle.stop();
+    }
+}
+
+void PortraitSelection::releaseHeadView() {
+    _characterIdle.stop();
+    _headCreatures.clear();
+    _headCreature.reset();
+    releaseView(*_controls.LBL_HEAD, kScenePortraitSelect);
+}
+
+// The character fidgets again after one second and up to 2.99 seconds more,
+// a whole number of hundredths: one of 300 waits, each as likely.
+IdleCycle::Settings PortraitSelection::portraitIdle() {
+    IdleCycle::Settings settings;
+    settings.pauses = {"pause1"};
+    settings.gestures = {"pause2", "listen"};
+    settings.minWait = 1.0f;
+    settings.waitSteps = 299;
+    settings.waitStep = 0.01f;
+    return settings;
+}
+
+void PortraitSelection::update(float dt) {
+    GameGUI::update(dt);
+    _characterIdle.update(dt);
 }
 
 int PortraitSelection::getAppearanceFromCurrentPortrait() const {
-    switch (_charGen.character().attributes.getEffectiveClass()) {
-    case ClassType::Scoundrel:
-        return currentPortrait().appearanceS;
-    case ClassType::Soldier:
-        return currentPortrait().appearanceL;
-    default:
-        return currentPortrait().appearanceNumber;
-    }
+    const Portrait &portrait = _services.game.portraits.portraits()[currentPortraitRow()];
+    return portraitAppearance(portrait, _charGen.character().attributes.getEffectiveClass());
 }
 
 void PortraitSelection::updatePortraits() {
-    _portraitRows.clear();
-    int sex = _charGen.character().gender == Gender::Female ? 1 : 0;
-    const std::vector<Portrait> &portraits = _services.game.portraits.portraits();
-    for (int row = 0; row < static_cast<int>(portraits.size()); ++row) {
-        // The portrait list offers only portraits whose forpc cell is 1.
-        if (portraits[row].forPC == 1 && portraits[row].sex == sex) {
-            _portraitRows.push_back(row);
-        }
+    // A fidget falls due as the screen opens.
+    _characterIdle.restartWait(true);
+    _portraitRows = playerPortraitRows(_services.game.portraits.portraits(), _charGen.character().gender, true);
+    // Without a portrait to list, the screen shows none and offers neither
+    // the arrows nor Accept.
+    const bool listed = !_portraitRows.empty();
+    _controls.BTN_ARRL->setVisible(listed);
+    _controls.BTN_ARRR->setVisible(listed);
+    _controls.BTN_ACCEPT->setVisible(listed);
+    _controls.LBL_HEAD->setVisible(listed);
+    if (!listed) {
+        _currentPortrait = -1;
+        _characterIdle.stop();
+        _controls.LBL_PORTRAIT->setBorderFill(std::string());
+        return;
     }
-    resetCurrentPortrait();
+    // The list opens at the character's own portrait, or at its first
+    // portrait when the character's is not listed.
+    if (!resetCurrentPortrait()) {
+        _currentPortrait = 0;
+        loadCurrentPortrait();
+        buildHeadView();
+    }
 }
 
-void PortraitSelection::resetCurrentPortrait() {
+bool PortraitSelection::resetCurrentPortrait() {
+    // The list returns to the character's own portrait; with the character's
+    // portrait not listed, the list is left at no portrait.
     const auto &portraitId = _charGen.character().portraitId;
-    auto maybePortrait = portraitId ? std::find(_portraitRows.begin(), _portraitRows.end(), *portraitId) : _portraitRows.end();
-    if (maybePortrait != _portraitRows.end()) {
-        _currentPortrait = static_cast<int>(std::distance(_portraitRows.begin(), maybePortrait));
-        loadCurrentPortrait();
-        loadHeadModel();
-    } else {
+    auto maybeRow = portraitId ? std::find(_portraitRows.begin(), _portraitRows.end(), *portraitId) : _portraitRows.end();
+    if (maybeRow == _portraitRows.end()) {
         _currentPortrait = -1;
+        return false;
     }
+    _currentPortrait = static_cast<int>(std::distance(_portraitRows.begin(), maybeRow));
+    loadCurrentPortrait();
+    buildHeadView();
+    return true;
 }
 
 void PortraitSelection::loadCurrentPortrait() {
-    std::string resRef(currentPortrait().resRef);
-    std::shared_ptr<Texture> portrait(_services.resource.textures.get(resRef, TextureUsage::GUI));
-    _controls.LBL_PORTRAIT->setBorderFill(portrait);
+    _controls.LBL_PORTRAIT->setBorderFill(_services.game.portraits.portraits()[currentPortraitRow()].resRef);
 }
 
 } // namespace game

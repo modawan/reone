@@ -3,13 +3,12 @@
 
 #include "i_fog.glsl"
 #include "i_forcesight.glsl"
-#include "i_hash.glsl"
 #include "i_lighting.glsl"
 #include "i_math.glsl"
 
 #include "i_envmap.glsl"
-#include "i_hashedalpha.glsl"
 #include "i_normalmap.glsl"
+#include "i_punchthrough.glsl"
 #include "i_shadowmap.glsl"
 
 uniform sampler2D sMainTex;
@@ -36,12 +35,8 @@ void main() {
     vec4 mainTexSample = isFeatureEnabled(FEATURE_MAINTEXARRAY)
                              ? texture(sMainTexArray, vec3(uv, uMainTexFrame))
                              : texture(sMainTex, uv);
-    if (!isFeatureEnabled(FEATURE_ENVMAP)) {
-        if (isFeatureEnabled(FEATURE_HASHEDALPHATEST)) {
-            hashedAlphaTest(mainTexSample.a, fragPosWorld.xyz);
-        } else if (mainTexSample.a == 0.0) {
-            discard;
-        }
+    if (!isSurfaceShown(mainTexSample.a * uColor.a)) {
+        discard;
     }
     vec3 normal = normalize(fragNormalWorld);
     if (isFeatureEnabled(FEATURE_NORMALMAP)) {
@@ -49,8 +44,7 @@ void main() {
     } else if (isFeatureEnabled(FEATURE_BUMPMAP)) {
         normal = normalFromBumpMap(sBumpMapArray, uv, fragTBN);
     }
-    vec3 viewPos = uCameraPosition.xyz - fragPosWorld.xyz;
-    vec3 viewDir = normalize(viewPos);
+    vec3 viewDir = normalize(uCameraPosition.xyz - fragPosWorld.xyz);
     vec3 ambient = vec3(0.0);
     vec3 diffuse = uSelfIllumColor.rgb;
     if (isFeatureEnabled(FEATURE_LIGHTMAP)) {
@@ -71,17 +65,21 @@ void main() {
         vec3 lightDir = lightPos / max(1e-4, lightDist);
         float diff = max(0.0, dot(normal, lightDir));
         float attenuation = lightAttenuationQuadratic(uLights[i], lightDist);
-        vec3 lightColor = uLights[i].color.rgb;
+        vec3 lightColor = lightScale(uLights[i], isFeatureEnabled(FEATURE_UNSCALEDLIGHTS)) * uLights[i].color.rgb;
         if (uLights[i].ambientOnly) {
-            ambient += uLights[i].multiplier * attenuation * uAmbientColor.rgb * lightColor;
+            ambient += attenuation * uAmbientColor.rgb * lightColor;
         } else {
-            diffuse += uLights[i].multiplier * diff * attenuation * uDiffuseColor.rgb * lightColor;
+            diffuse += diff * attenuation * uDiffuseColor.rgb * lightColor;
         }
     }
     float shadow = isFeatureEnabled(FEATURE_SHADOWS)
-                       ? getShadow(viewPos, fragPosWorld.xyz, normal, sShadowMap, sShadowMapCube)
+                       ? getShadow(fragPosWorld.xyz, uShadowSoft != 0, sShadowMap, sShadowMapCube)
                        : 0.0;
-    vec3 color = min(vec3(1.0), (ambient + (1.0 - shadow) * max(vec3(0.0), diffuse))) * mainTexSample.rgb;
+    vec3 lighting = min(vec3(1.0), (ambient + (1.0 - shadow) * max(vec3(0.0), diffuse)));
+    if (uIllumination.a > 0.0) {
+        lighting = max(vec3(0.0), lighting + 2.0 * uIllumination.rgb - 1.0);
+    }
+    vec3 color = lighting * mainTexSample.rgb;
     if (uForceSight != 0) {
         color = forceSightGrey(color);
     } else if (isFeatureEnabled(FEATURE_ENVMAP)) {

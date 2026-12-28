@@ -87,11 +87,14 @@ public:
     void setOnUsedScript(std::string script) { _onUsed = std::move(script); }
     /** Appearances marked hostile in placeables.2da read as hostile objects. */
     bool isHostileAppearance() const { return _hostileAppearance; }
+    void setHostileAppearance(bool hostile) { _hostileAppearance = hostile; }
     /** Destruction animation and pending deletion do not change the HP predicate. */
     bool isDead() const override { return !_plot && currentHitPoints() <= 0; }
     bool isLocked() const { return _lock.isLocked(); }
     /** Whether nothing can be done with the placeable by a script's object action: its Static byte is not 0. */
     bool isStatic() const { return _static != 0; }
+    /** Whether the placeable stands in its open state. */
+    bool standsOpen() const;
     /** Whether the placeable shows its closed state. */
     bool isClosed() const;
     bool isNotBlastable() const { return _notBlastable; }
@@ -109,6 +112,14 @@ public:
      */
     void playDialogAnimation(int id, bool looping);
     /**
+     * Shows \p animation, a clip of the stunt model a conversation gives the
+     * placeable, for animation \p id at the stunt model's \p scale: as a loop,
+     * or once and then the default pose. A world-space cut clip plays with
+     * the model at the world origin. The placeable keeps the clip until
+     * showStateAnimation drops it.
+     */
+    void playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping);
+    /**
      * The placeable takes animation \p animation as its state. When the model
      * has the state's loop and does not show it already, the swing from the
      * loop shown to it plays first (opening, closing, switching on or off,
@@ -123,7 +134,11 @@ public:
     float animationLength(int id) const;
     /** Animation \p id plays once on the placeable: a one-shot cut clip or row. */
     bool playsAnimationOnce(int id) const;
-    /** Shows the loop of the placeable's own animation state again, as a conversation lets it go. */
+    /**
+     * Shows the loop of the placeable's own animation state again, as a
+     * conversation lets it go. A stunt clip it was given stops, and the model
+     * returns to where the placeable stands, even when it lacks the loop.
+     */
     void showStateAnimation();
 
     // Traps
@@ -154,6 +169,8 @@ public:
     void armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                  const std::shared_ptr<Trigger> &linkedMine,
                  const std::shared_ptr<Creature> &setter, int blastBonus, bool blast);
+    /** The trap goes off on the caller, or the caller's mine blows at the lock. */
+    void receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal);
 
     // END Traps
 
@@ -293,22 +310,30 @@ public:
     void setLastEnteredId(uint32_t objectId) { _lastEnteredId = objectId; }
     void onClosed(uint32_t closerId);
     void runOnUsed(std::shared_ptr<Object> usedBy);
+    /**
+     * The object that last used this placeable, which GetLastUsedBy reports
+     * outside the OnUsed script too; kObjectInvalid before any use.
+     */
+    uint32_t lastUsedBy() const { return _lastUsedBy; }
+    /** The object that last opened the placeable; kObjectInvalid before any did. */
+    uint32_t lastOpenedBy() const { return _lastOpenedBy; }
+    /** The object that last closed the placeable; kObjectInvalid before any did. */
+    uint32_t lastClosedBy() const { return _lastClosedBy; }
     void runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item);
+    void setOnInvDisturbed(std::string onInvDisturbed) { _onInvDisturbed = std::move(onInvDisturbed); }
+    void setOnClosed(std::string onClosed) { _onClosed = std::move(onClosed); }
     void setOnDialog(std::string onDialog) { _onDialog = std::move(onDialog); }
 
     // END Scripts
 
     void applyDamageEffect(
         int amount,
-        int dealt,
         const std::shared_ptr<Object> &damager,
         std::optional<DamageReaction> reaction) override;
 
 private:
     friend class ModuleSnapshotBuilder;
 
-    /** Count down to a set mine's blast at the lock. */
-    void updateMineBlast(float dt);
     void updateHeartbeat();
     void acquireItemsFrom(Object &source);
     void updateBodyBagPresentation();
@@ -343,6 +368,10 @@ private:
     bool _notBlastable {false};
     bool _groundPile {false};
     uint32_t _appearance {0};
+    /** Whether the placeable is drawn in its tint colour. */
+    uint8_t _useTweakColor {0};
+    /** The placeable's tint colour, a 0xBBGGRR value. */
+    uint32_t _tweakColor {0};
     int _appearanceNameStrRef {-1};
     float _canSeeHeight {kEyeHeight};
     uint8_t _hardness {0};
@@ -350,6 +379,9 @@ private:
     uint8_t _will {0};
     uint8_t _ref {0};
     uint32_t _lastEnteredId {script::kObjectInvalid};
+    uint32_t _lastUsedBy {script::kObjectInvalid};
+    uint32_t _lastOpenedBy {script::kObjectInvalid};
+    uint32_t _lastClosedBy {script::kObjectInvalid};
     bool _hasInventory {false};
     bool _useSearch {false};
     bool _partyInteract {false};
@@ -386,9 +418,11 @@ private:
     std::string _openStateLoop;
     /** The animation whose loop the model shows; -1 while it shows none of its own. */
     int _shownAnimation {-1};
+    /** The stunt model's clip a conversation gave the placeable, held while the model may play it. */
+    std::shared_ptr<graphics::Animation> _stuntAnimation;
     std::shared_ptr<scene::WalkmeshSceneNode> _walkmesh;
     /** The placeable light its appearance carries, if any. */
-    std::shared_ptr<scene::SceneNode> _light;
+    std::shared_ptr<scene::ModelSceneNode> _light;
 
     // Scripts
 

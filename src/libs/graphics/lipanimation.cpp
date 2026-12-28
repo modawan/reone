@@ -26,7 +26,7 @@ bool LipAnimation::getKeyframes(float time, uint8_t &leftShape, uint8_t &rightSh
         return false;
 
     const Keyframe *left = &_keyframes[0];
-    const Keyframe *right = &_keyframes[0];
+    const Keyframe *right = &_keyframes.back();
 
     for (auto &frame : _keyframes) {
         if (time > frame.time) {
@@ -41,7 +41,7 @@ bool LipAnimation::getKeyframes(float time, uint8_t &leftShape, uint8_t &rightSh
     leftShape = left->shape;
     rightShape = right->shape;
 
-    if (&left == &right) {
+    if (left == right) {
         factor = 0.0f;
     } else {
         factor = (time - left->time) / (right->time - left->time);

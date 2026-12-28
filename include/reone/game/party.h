@@ -57,8 +57,14 @@ enum class XPSource {
     Stealth, /**< an area's pool; its payer shows the status summary */
     Console,
     Skill, /**< disarming and recovering mines */
-    Script /**< a script award naming a creature outside the party, or a class gained */
+    Script /**< a script award naming a creature outside the party, a class gained, or in KotOR a quest a script sets */
 };
+
+/**
+ * An amount of experience worked out in floats, kept within int range; a NaN
+ * gives the least int.
+ */
+int experienceInRange(float xp);
 
 enum class RosterKind {
     Npc,
@@ -96,18 +102,20 @@ struct AIScriptRow {
 
 class Party {
 public:
-    // PARTYTABLE.res stores one ownership count per card type plus one spare
-    // entry: KotOR I ships eighteen card types, KotOR II twenty-three.
-    static constexpr size_t kK1PazaakCardCount = 19;
-    static constexpr size_t kK2PazaakCardCount = 24;
-    static constexpr size_t kMaxPazaakCardCount = kK2PazaakCardCount;
+    // The Pazaak card types a collection counts: KotOR I has eighteen, KotOR
+    // II twenty-three.
+    static constexpr size_t kK1PazaakCardTypes = 18;
+    static constexpr size_t kK2PazaakCardTypes = 23;
+    static constexpr size_t kMaxPazaakCardTypes = kK2PazaakCardTypes;
     static constexpr size_t kK1PazaakSideDeckSize = 10;
-    using PazaakCardCounts = std::array<int, kMaxPazaakCardCount>;
+    using PazaakCardCounts = std::array<int, kMaxPazaakCardTypes>;
     using PazaakSideDeck = std::array<int, kK1PazaakSideDeckSize>;
     static constexpr size_t kK1NpcCount = 9;
     static constexpr size_t kK2NpcCount = 12;
     static constexpr size_t kMaxNpcCount = kK2NpcCount;
     static constexpr size_t kMaxPuppetCount = 3;
+    /** The selectability answered for a slot that is not available. */
+    static constexpr int kUnavailableSelectability = 255;
     static constexpr size_t kGalaxyPlanetCount = 16;
     /** PT_TUT_WND_SHOWN holds one bit per tutorial window: six bytes in KotOR, 33 in TSL. */
     static constexpr size_t kK1TutorialShownBytes = 6;
@@ -136,10 +144,11 @@ public:
         int leader {-1};
         std::vector<int> puppetIds;
         std::array<bool, kMaxNpcCount> npcAvailable {};
-        std::array<bool, kMaxNpcCount> npcSelectable {};
+        /** Each slot's selectability, as a script last set it. */
+        std::array<int, kMaxNpcCount> npcSelectable {};
         std::array<int, kMaxNpcCount> influence {};
         std::array<bool, kMaxPuppetCount> puppetAvailable {};
-        std::array<bool, kMaxPuppetCount> puppetSelectable {};
+        std::array<int, kMaxPuppetCount> puppetSelectable {};
         int aiState {0};
         int followState {0};
         uint32_t galaxyPointCount {0};
@@ -153,11 +162,15 @@ public:
         /** The forfeit conditions scripts set, and the last one a party member broke (TSL). */
         int forfeitConditions {0};
         int forfeitViolation {0};
+        /** What scripts scale the cost of an item by, by its tag. */
+        std::map<std::string, float> itemCostMultipliers;
+        /** What the cost of every other item is scaled by, by base item; 1 past the last. */
+        std::vector<float> baseItemCostMultipliers;
 
         PersistedState() {
-            npcSelectable.fill(true);
+            npcSelectable.fill(1);
             influence.fill(kInfluenceNeverSet);
-            puppetSelectable.fill(true);
+            puppetSelectable.fill(1);
         }
     };
 
@@ -167,6 +180,8 @@ public:
         RuntimeObjectRef<Object> lastTarget;
         /** The member's last combat-mode line; none is the idle line. */
         std::optional<int> combatMessage;
+        /** When the member joined: later members count higher. */
+        uint32_t joinOrder {0};
     };
 
     Party(Game &game) :
@@ -193,25 +208,28 @@ public:
     void retireRuntimeSession();
 
     void clear();
-    /** The next member takes the lead; the one leading goes to the back. A new leader's drive starts at rest. */
-    void switchLeader(bool sound = true);
     /**
-     * Rotate the lead, up to three times, to the next member neither dead nor
-     * downed. True when the lead moved; the select sound then plays once.
+     * The count-th member after the leader neither dead nor downed, counted
+     * round the party, takes the lead, as changing character does: the
+     * change-character key (\p count 1), the in-game menus' arrows, and the
+     * leader's death. A negative count counts back as many members
+     * standing: KotOR's left portrait arrow (-1). The lead goes straight to
+     * that member, the party's order kept, in one leader change.
+     * @param sound whether the select sound plays when another member leads
+     * @return whether another member now leads (changeLeader)
      */
-    bool changeToNextLivingMember(bool sound);
+    bool changeToNextLivingMember(int count, bool sound);
     /**
-     * Hands control to the next member standing, as the change-character key
-     * does; with no one else standing, control stays where it is.
+     * The member at party place \p place (1 or 2: the ones the HUD's and the
+     * in-game menus' portrait buttons show) takes the lead (changeLeader)
+     * when it can: it is there, neither dead nor downed.
+     * @param sound whether the select sound plays when it takes the lead
+     * @return whether another member now leads (changeLeader)
      */
-    bool selectNextStandingMember();
-    /** Hands control to the member at index; one who is absent or down cannot take it. */
-    bool selectStandingMember(int index);
-    /** Hands control to the member standing who comes before the leader, the last in the party's order. */
-    bool selectPreviousStandingMember();
+    bool changeToMember(int place, bool sound);
 
     bool isEmpty() const;
-    bool isSoloMode() const { return _solo; }
+    bool isSoloMode() const { return _persistedState.soloMode; }
 
     int getSize() const;
     std::shared_ptr<Creature> getLeader() const;
@@ -255,6 +273,11 @@ public:
     void setForfeitConditions(int conditions) { _persistedState.forfeitConditions = conditions; }
     int lastForfeitViolation() const { return _persistedState.forfeitViolation; }
     void setLastForfeitViolation(int condition) { _persistedState.forfeitViolation = condition; }
+    float itemCostMultiplier(const Item &item) const;
+    /** Scales the cost of every item with the tag, in lower case, by the multiplier. */
+    void setItemCostMultiplier(const std::string &tag, float multiplier) {
+        _persistedState.itemCostMultipliers.insert_or_assign(tag, multiplier);
+    }
 
     /**
      * A companion's base influence by its tag (influence.2da, TSL); none for a
@@ -302,8 +325,7 @@ public:
 
     /**
      * Hand the lead to a member, with no select sound. For kNpcPlayer a
-     * downed player character is stood up first and made raiseable, even when
-     * it already leads.
+     * downed player character is stood up first, even when it already leads.
      *
      * @param npc roster NPC number, or kNpcPlayer for the player character
      * @return false when an NPC number names no member, true otherwise
@@ -321,14 +343,23 @@ public:
      *
      * @param sound whether the new leader makes its select sound
      */
-    void setPartyLeaderByIndex(int index, bool sound = true);
+    void setPartyLeaderByIndex(int index, bool sound);
     /**
-     * The member at \p index takes the lead, as setPartyLeaderByIndex hands
-     * it, and a new leader's drive starts at rest.
+     * The player hands the lead to the member at \p index in one leader
+     * change, as changing character does: the members ahead of it move to
+     * the back in their order, and a new leader's drive starts at rest.
      *
      * @param sound whether the new leader makes its select sound
+     * @return whether another member now leads, this one or the one a leader's
+     *         script handed the lead on to: never for an index outside the
+     *         party or an entry naming nothing
      */
-    void changeLeader(int index, bool sound = true);
+    bool changeLeader(int index, bool sound = true);
+    /**
+     * The player character takes the lead, with no select sound, as a
+     * conversation's hand-off gives it: a new leader's drive starts at rest.
+     */
+    void changeLeaderToPlayerCharacter();
     void setPlayer(const std::shared_ptr<Creature> &player);
     void setActualPlayer(const std::shared_ptr<Creature> &player) { _actualPlayer = player; }
     /** Leaving solo mode ends the party's stealth. */
@@ -395,6 +426,21 @@ public:
     bool isRetainedRuntimeRepresentation(const Creature &creature) const;
 
     std::shared_ptr<Creature> getMemberByNPC(int npc) const;
+    /** TSL: GetFirstPC starts the walk of the companions in the party that GetNextPC takes. */
+    void startPCWalk() {
+        _nextPC = 0;
+        _pcWalk.clear();
+    }
+    /**
+     * The next companion in the party, in the order they joined, of at most
+     * two; none after them. One who leaves the party during the walk keeps its
+     * place in it.
+     */
+    std::shared_ptr<Creature> nextPC();
+    /** The companions in the party, the player character and a companion under control left out, in the order they joined. */
+    std::vector<int> companionsInJoinOrder() const;
+    /** The companions in \p npcs, in the party, joined in that order, before any other member. */
+    void setJoinOrder(const std::vector<int> &npcs);
     std::shared_ptr<Creature> getMember(int index) const;
     int getNPCByMemberIndex(int index) const;
 
@@ -414,19 +460,22 @@ public:
 
     /** Persistent PartyTable selection policy for an available slot. */
     bool isRosterSelectable(const RosterIdentity &identity) const;
+    /** The selectability last set for an available slot, as it was given; 255 for a slot not available. */
+    int rosterSelectability(const RosterIdentity &identity) const;
     bool setRosterSelectable(
         const RosterIdentity &identity,
-        bool selectable);
+        int selectability);
 
     /**
-     * Add or replace the detached persistent record from a live creature.
-     * This does not implicitly bind the supplied module object.
+     * Make a slot available with a detached persistent record of a live
+     * creature. A slot already available keeps its record, and false is
+     * returned. This does not implicitly bind the supplied module object.
      */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::shared_ptr<Creature> &creature);
 
-    /** Copy an authored UTC into a detached persistent roster record. */
+    /** As above, with the record copied from an authored UTC. */
     bool addAvailableRosterRecord(
         const RosterIdentity &identity,
         const std::string &blueprint);
@@ -454,6 +503,16 @@ public:
     /** Whether the party's items hold one the player has not yet seen. */
     bool hasNewItems() const;
     std::shared_ptr<Creature> getAvailableMember(int npc) const;
+    /**
+     * The party is now in module \p name, or in none when it is empty: KotOR's
+     * in-game menus browse the roster in three modules and TSL's equipment
+     * screen pages through it in one.
+     */
+    void enterModule(const std::string &name);
+    /** Whether KotOR's in-game menus browse the roster in the current module. */
+    bool isRosterBrowsed() const { return _rosterBrowsed; }
+    /** Whether TSL's equipment screen pages through the roster in the current module. */
+    bool isRosterPaged() const { return _rosterPaged; }
     std::shared_ptr<Creature> getAvailableMember(
         int npc, bool loadIfMissing);
 
@@ -613,11 +672,14 @@ public:
 
     // END Held counts
 
+    /** Whether what a creature carries is the party's: a party member's or a player character's. */
+    bool holdsPartyItems(const Creature &creature) const;
     /**
-     * Credits, chemicals (TSL), components (TSL) and pazaak cards a creature
-     * acquires are counted, not kept.
+     * Credits, chemicals (TSL) and components (TSL) a creature acquires are
+     * counted, not kept. So are pazaak cards that come to the party
+     * (\p partyHeld); any other creature keeps them.
      */
-    bool isCountedItem(const Item &item) const;
+    bool isCountedItem(const Item &item, bool partyHeld) const;
     /**
      * A creature acquires a counted item: credits, chemicals and components
      * become its counts, a party member's gained through the leader, who is
@@ -628,14 +690,15 @@ public:
     /**
      * The player, read as a party member's, carries a counted item: credits,
      * chemicals and components become the party's, up to kMaxHeldCount, and
-     * the player is told each change; pazaak cards are acquired as any
-     * creature's are. The caller discards the item.
+     * the player is told each change; pazaak cards join the party's
+     * collection. The caller discards the item.
      */
     void acquireCountedItemAsPlayer(Creature &player, const Item &item);
     /**
      * Whether an item \p receiver receives is counted rather than kept: a
      * creature counts what isCountedItem names, and the creature possessing a
-     * container item counts the credits and pazaak cards put into it.
+     * container item counts the credits put into it, and for the party the
+     * pazaak cards too.
      */
     bool countsReceivedItem(const Object &receiver, const Item &item) const;
     /**
@@ -646,17 +709,17 @@ public:
      */
     void acquireReceivedItem(Object &receiver, const Item &item);
 
-    // Pazaak state stored in PARTYTABLE.res. The final ownership slot is retained
-    // verbatim even though side decks only use the card-type IDs before it.
+    // The party's Pazaak collection, a count of each card type, and its side
+    // deck, which names card types.
     bool hasValidPazaakData() const { return _pazaakDataValid; }
     const PazaakCardCounts &pazaakCardCounts() const { return _pazaakCardCounts; }
-    /// Number of ownership entries the loaded table actually carries.
-    size_t pazaakCardCount() const { return _pazaakCardCount; }
+    /// Number of card types the collection counts.
+    size_t pazaakCardTypes() const { return _pazaakCardTypes; }
     const PazaakSideDeck &pazaakSideDeck() const { return _pazaakSideDeck; }
     void setPazaakData(
         PazaakCardCounts counts,
         PazaakSideDeck sideDeck,
-        size_t cardCount = kK1PazaakCardCount);
+        size_t cardTypes = kK1PazaakCardTypes);
     void setPazaakSideDeck(PazaakSideDeck sideDeck);
     /** Takes up to count cards of one kind from the collection. */
     void removePazaakCards(int card, int count);
@@ -667,29 +730,59 @@ public:
 
     // Experience
     //
-    // The party pool records every award at its face value. Each award pays
-    // the companions travelling with the party and the creature under the
-    // player's control their own share (npc.2da PercentXP); roster companions
-    // who were away catch up with the pool when they are brought into the
-    // world.
+    // The party pool records every award as paid. Each award pays the
+    // companions travelling with the party and the creature under the player's
+    // control their own share (npc.2da PercentXP); roster companions who were
+    // away catch up with the pool when they are brought into the world.
 
     int xp() const { return _xp; }
 
     /**
-     * Record an award in the pool and pay it, with the TSL companion bonus,
-     * to the travelling companions and the creature under the player's
-     * control; feedback and the Status Summary follow the award source.
+     * Record an award, with the TSL companion bonus, in the pool and pay it to
+     * the travelling companions and the creature under the player's control;
+     * feedback and the Status Summary follow the award source. A companion
+     * paid then levels up by itself as levelUpByItself rules.
+     *
+     * @return the award with the bonus; 0 when nothing is awarded
      */
-    void awardXP(int amount, XPSource source);
-    /** The TSL mentor's bonus on an award, paid to the recipients but not recorded in the pool. */
+    int awardXP(int amount, XPSource source);
+    /** The TSL mentor's bonus on an award. */
     int companionXPBonus(int amount) const;
     /** Set the pool; current members take it as their experience. */
     void setXP(int xp);
     /**
      * A roster companion brought into the world is paid up to its joining
-     * experience plus its share of the pool.
+     * experience plus its share of the pool. When it is paid, it then levels
+     * up by itself as levelUpByItself rules.
      */
     void catchUpExperience(int npc, Creature &creature);
+    /**
+     * The Auto Level Up NPCs rule: while the option is on, a creature that is
+     * not player-created and can level up gains every level it can by itself,
+     * its new level floating over it (Creature::autoLevelUp).
+     *
+     * It is applied at the events that can let a companion level up: to each
+     * follower an award pays, to a companion caught up as it is brought into
+     * the world, to a TSL companion gaining a class by script, and to every
+     * companion when the option is turned on (levelUpCompanionsByThemselves).
+     * It also holds for the followers while play shows the main interface
+     * (levelUpFollowersByThemselves), as for one knocked out when it was paid.
+     */
+    void levelUpByItself(Creature &creature);
+    /**
+     * The player character's new level or alignment moves every companion with
+     * a creature through its influence (Creature::recomputeInfluenceAlignment).
+     */
+    void recomputeCompanionInfluence();
+    /** TSL: so does a change in the player character's lasting Charisma modifier. */
+    void updateCompanionInfluence();
+    /** Every companion travelling with the party levels up by itself (levelUpByItself). */
+    void levelUpCompanionsByThemselves();
+    /**
+     * Every party member standing that is neither under the player's control
+     * nor the player character levels up by itself (levelUpByItself).
+     */
+    void levelUpFollowersByThemselves();
 
     // END Experience
 
@@ -769,6 +862,8 @@ public:
      * While no conversation is under way, once the furthest follower falls
      * seven metres behind, the follow points are recomputed; when the nearest
      * follower faces against the leader's way, the formation also swaps sides.
+     * The follow anchor follows the leader every update, conversation or not,
+     * as updateFollowAnchor() says.
      */
     void updateFollowPath();
     /**
@@ -854,8 +949,16 @@ private:
     std::shared_ptr<Creature> _player;
     std::shared_ptr<Creature> _actualPlayer;
     std::map<int, std::shared_ptr<Creature>> _npcBindings;
+    /** How far GetNextPC has walked the companions in the party. */
+    int _nextPC {0};
+    /** The companions of the walk under way, those who left the party since included. */
+    std::vector<int> _pcWalk;
+    /** The join order the next member to join takes. */
+    uint32_t _nextJoinOrder {0};
     std::vector<Member> _members;
-    bool _solo {false};
+    /** Whether the current module browses the roster (KotOR) or pages through it (TSL); see enterModule. */
+    bool _rosterBrowsed {false};
+    bool _rosterPaged {false};
     int _gold {0};
     int _xp {0};
     GalaxyMapState _galaxyMap;
@@ -863,7 +966,7 @@ private:
     int _returnStrRef {kDefaultReturnStrRef};
     int _returnQueryStrRef {kDefaultReturnQueryStrRef};
     bool _pazaakDataValid {false};
-    size_t _pazaakCardCount {kK1PazaakCardCount};
+    size_t _pazaakCardTypes {kK1PazaakCardTypes};
     PazaakCardCounts _pazaakCardCounts {};
     PazaakSideDeck _pazaakSideDeck {};
     PersistedState _persistedState;
@@ -883,6 +986,8 @@ private:
     float _followAnchorFacing {0.0f};
     /** Seconds of world time since a follower last ran k_hen_retreat, up to the retreat interval. */
     float _retreatScriptTimer {0.0f};
+    /** The player character's Charisma modifier the companions' alignments were last worked out with. */
+    std::optional<int> _influenceCharisma;
 
     // END Follow path
 
@@ -906,7 +1011,11 @@ private:
     void syncMembersXP();
     /** Pay a creature its share of an award. */
     void receiveExperience(Creature &creature, int amount);
-    /** A companion added to the roster starts from the pool. */
+    /**
+     * A companion added to the roster counts as its own level, no longer
+     * balanced, and starts from the pool, and from at least its level's
+     * experience.
+     */
     void applyJoiningExperience(int npc, Creature &creature);
     /**
      * A companion added to the roster joins the player character's faction;

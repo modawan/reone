@@ -132,8 +132,6 @@ private:
 
     bool handleKeyDown(const input::KeyEvent &event);
     bool handleKeyUp(const input::KeyEvent &event);
-    bool handleMouseButtonDown(const input::MouseButtonEvent &event);
-    bool handleMouseButtonUp(const input::MouseButtonEvent &event);
 };
 
 } // namespace game

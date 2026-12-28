@@ -32,11 +32,10 @@ namespace reone {
 
 namespace scene {
 
-void WalkmeshSceneNode::initBounds() {
-    for (size_t i = 0; i < _walkmesh->faces.size(); ++i) {
-        for (const glm::vec3 &vertex : _walkmesh->getFace(i).vertices) {
-            _aabb.expand(vertex);
-        }
+void WalkmeshSceneNode::growBounds(AABB &bounds) const {
+    const glm::mat4 toWorld {absoluteTransform()};
+    for (const auto &vertex : _walkmesh->vertices) {
+        bounds.expand(glm::vec3(toWorld * glm::vec4(vertex, 1.0f)));
     }
 }
 
@@ -85,7 +84,7 @@ void WalkmeshSceneNode::render(IRenderPass &pass) {
     Material material;
     material.type = MaterialType::Walkmesh;
     material.faceCulling = FaceCullMode::Back;
-    pass.draw(*_mesh, material, _absTransform, _absTransformInv);
+    pass.draw(*_mesh, material, absoluteTransform(), absoluteTransformInverse());
 }
 
 } // namespace scene

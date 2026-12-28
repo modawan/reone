@@ -20,11 +20,15 @@
 #include "modulediscovery.h"
 #include "odysseyroots.h"
 #include "modulemount.h"
+#include "provider/models.h"
 #include "resources.h"
 #include "saveworkingstate.h"
 #include "types.h"
 
 namespace reone {
+
+class IClock;
+class IJobService;
 
 namespace graphics {
 
@@ -37,7 +41,20 @@ namespace resource {
 class Gff;
 class IResources;
 class ITwoDAs;
+class TwoDA;
 class PreparedModuleLoadTestFactory;
+
+/**
+ * What a module was prepared against.
+ *
+ * The view is the game's source list as it stood, past the outgoing module's
+ * sources, when the list preparation read from was detached from it. The
+ * saved state is the one preparation was given.
+ */
+struct ModulePreparationIdentity {
+    ResourceViewIdentity view;
+    std::shared_ptr<const SaveWorkingState> workingState;
+};
 
 /**
  * A module mount and its required structural records, prepared without
@@ -90,6 +107,46 @@ private:
     std::shared_ptr<Gff> _areaAre;
     std::shared_ptr<Gff> _areaGit;
     bool _structurallyValidated {false};
+    /** None for a plan that was never inspected. */
+    std::optional<ModulePreparationIdentity> _identity;
+    // The sources preparation mounted, open, in the order it mounted them,
+    // and what mounting them reported. Set only on an inspected candidate;
+    // the commit mounts these and opens nothing again.
+    std::optional<std::vector<ResourceContainerPair>> _mounts;
+    ModuleMountReport _mountReport;
+    // The rooms the area's layout names, and the list the candidate was
+    // inspected in, kept for reading the rooms' models ahead through it once
+    // the game has the candidate; none where rooms are not read ahead.
+    std::vector<std::string> _rooms;
+    std::shared_ptr<IResources> _roomSources;
+    // The models of those rooms, being read on the workers since the game
+    // was handed the candidate. They go with the candidate: to the model
+    // provider at the commit, or nowhere.
+    std::shared_ptr<ModelPreparation> _roomModels;
+};
+
+/**
+ * A module being prepared. Letting go of it gives the preparation up.
+ */
+class IModulePreparation {
+public:
+    virtual ~IModulePreparation() = default;
+
+    /**
+     * The candidate once it is prepared, handed over once; nothing while it
+     * is not. Throws what preparing it threw. It never prepares the module
+     * where it is asked: one the workers had no room for is handed over again
+     * once they have some. It throws when they have had none for two seconds
+     * since they first refused it, or at once when they have ended. One they
+     * have taken is never given up for the time it waited.
+     */
+    virtual std::unique_ptr<PreparedModuleLoad> poll() = 0;
+    /**
+     * Waits for the candidate. If the workers refused the job, the caller
+     * prepares it unless poll() has already reported a terminal failure.
+     * Both calls rethrow a reported failure and return nothing after success.
+     */
+    virtual std::unique_ptr<PreparedModuleLoad> wait() = 0;
 };
 
 /**
@@ -119,6 +176,60 @@ struct ModuleSaveRules {
     /** Entering the module discards the saved state of every module in this group. */
     std::optional<int> deleteSaveGroupOnEnter;
     ModuleAutosave autosaveOnEnter {ModuleAutosave::Never};
+    /** The string naming the module in the autosave of entering it; none without one. */
+    std::optional<int> areaName;
+};
+
+/**
+ * What planning a module reads, taken from the game at one moment: enough to
+ * say which sources the module is made of, without opening any of them.
+ *
+ * Nothing here changes once it is taken: the saved state is frozen and the
+ * save table is the decoded one in use then.
+ */
+struct ModulePlanInput {
+    std::string name;
+    GameID game {GameID::KotOR};
+    std::filesystem::path gamePath;
+    OdysseyResourceRoots odysseyRoots;
+    std::shared_ptr<const SaveWorkingState> workingState;
+    /** The module save table, or none where the game has none. */
+    std::shared_ptr<const TwoDA> moduleSaveTable;
+};
+
+/**
+ * Everything preparing a module reads, taken from the game at one moment:
+ * what its plan needs, and the resources the module is inspected through.
+ *
+ * Preparation works from this alone, so it can be handed to another thread.
+ * One cannot be made without its resources.
+ */
+struct ModulePreparationInput {
+    ModulePlanInput plan;
+    /**
+     * The mounted sources without the outgoing module's: a detached list
+     * with the replacements as they stood.
+     */
+    std::unique_ptr<IResources> resources;
+    /** What the game's list rested on when resources was detached from it. */
+    ResourceViewIdentity view;
+    /**
+     * Whether the candidate keeps resources and the rooms of the area's
+     * layout, for the rooms' models to be read ahead through it.
+     */
+    bool readsRoomModelsAhead {false};
+
+    /** @throws std::invalid_argument when given no resources */
+    ModulePreparationInput(ModulePlanInput plan,
+                           std::unique_ptr<IResources> resources,
+                           ResourceViewIdentity view) :
+        plan(std::move(plan)),
+        resources(std::move(resources)),
+        view(std::move(view)) {
+        if (!this->resources) {
+            throw std::invalid_argument("Module preparation needs its resources captured");
+        }
+    }
 };
 
 class IResourceDirector {
@@ -163,9 +274,35 @@ public:
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState) = 0;
 
+    /**
+     * Starts preparing the destination module as prepareModuleLoad does,
+     * from what the game holds now, and returns at once: the caller asks the
+     * preparation for the candidate while it goes on with its frames.
+     *
+     * A director with no workers prepares the module here and hands back a
+     * preparation that is already done.
+     */
+    virtual std::unique_ptr<IModulePreparation> beginModulePreparation(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState);
+
     /** Publish a previously prepared module mount. */
     virtual void commitModuleLoad(
         std::unique_ptr<PreparedModuleLoad> candidate) = 0;
+
+    /**
+     * Whether preparing the candidate now, for a game entering its module
+     * with the given saved state, could give a different result: the sources
+     * or replacements have changed, or the saved state holds different saved
+     * forms of that module from the state it was prepared with.
+     *
+     * Asked once the state the game will enter with is settled and before the
+     * commit, so a stale candidate is prepared again while the module being
+     * left is still whole.
+     */
+    virtual bool isPreparationStale(
+        const PreparedModuleLoad &candidate,
+        const std::shared_ptr<const SaveWorkingState> &enteringWith) const = 0;
     virtual std::optional<Resource> findSaveMetadata(const ResourceId &id) = 0;
     virtual std::optional<Resource> findSaveWorking(const ResourceId &id) = 0;
     virtual std::unordered_set<ResourceId> saveWorkingResourceIds() const = 0;
@@ -193,14 +330,20 @@ public:
                      IResources &resources,
                      IResources &auxResources,
                      ITwoDAs &twoDas,
-                     OdysseyResourceRoots odysseyRoots = {}) :
+                     OdysseyResourceRoots odysseyRoots = {},
+                     IJobService *jobs = nullptr,
+                     IClock *clock = nullptr,
+                     Models *models = nullptr) :
         _gameId(gameId),
         _gamePath(gamePath),
         _odysseyRoots(std::move(odysseyRoots)),
         _graphicsOpt(graphicsOpt),
         _resources(resources),
         _auxResources(auxResources),
-        _twoDas(twoDas) {
+        _twoDas(twoDas),
+        _jobs(jobs),
+        _clock(clock),
+        _models(models) {
         if (!_odysseyRoots.nwmFiles) {
             _odysseyRoots.nwmFiles = defaultOdysseyResourceRoots(_gamePath).nwmFiles;
         }
@@ -226,8 +369,27 @@ public:
     std::unique_ptr<PreparedModuleLoad> prepareModuleLoad(
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState) override;
+    std::unique_ptr<IModulePreparation> beginModulePreparation(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState) override;
     void commitModuleLoad(
         std::unique_ptr<PreparedModuleLoad> candidate) override;
+
+    /** Takes what preparing the named module will read. Reads the game; preparing does not. */
+    ModulePreparationInput captureModulePreparation(
+        const std::string &name,
+        std::shared_ptr<const SaveWorkingState> workingState);
+    /**
+     * Prepares a module from what was captured for it and nothing else, so it
+     * is unaffected by anything the game does meanwhile. It has no director
+     * to read from: prepareModuleLoad is the one that reads the game.
+     */
+    static std::unique_ptr<PreparedModuleLoad> prepareCapturedModule(
+        ModulePreparationInput input);
+    bool isPreparationStale(
+        const PreparedModuleLoad &candidate,
+        const std::shared_ptr<const SaveWorkingState> &enteringWith) const override;
+
     std::optional<Resource> findSaveMetadata(const ResourceId &id) override;
     std::optional<Resource> findSaveWorking(const ResourceId &id) override;
     std::unordered_set<ResourceId> saveWorkingResourceIds() const override;
@@ -254,8 +416,27 @@ private:
     IResources &_resources;
     IResources &_auxResources;
     ITwoDAs &_twoDas;
+    /**
+     * Where a module is prepared, and what says how long it has been refused
+     * there. Without them it is prepared on the calling thread.
+     */
+    IJobService *_jobs;
+    IClock *_clock;
+    /**
+     * What reads the room models of a module being prepared ahead of its
+     * commit, and takes them at the commit. Without it none are read ahead.
+     */
+    Models *_models;
 
     std::unique_ptr<SaveSessionState> _saveSession;
+
+    /**
+     * Whether the game's sources or replacements have changed since the
+     * candidate was prepared, or it was prepared for another list, so that
+     * preparing it now could give a different result. The saved state is not
+     * part of this question: the commit asks it, and has no state to compare.
+     */
+    bool sourcesChangedSince(const PreparedModuleLoad &candidate) const;
 
     bool bucketed() const { return usesBucketedLookup(_gameId); }
 
@@ -278,18 +459,21 @@ private:
     std::unique_ptr<SaveSessionState> buildSaveSession(const SaveSlotDescriptor &slot);
     void commitSaveSession(std::unique_ptr<SaveSessionState> candidate);
 
-    std::unique_ptr<PreparedModuleLoad> planModuleLoad(
+    /** Takes what planning the named module will read. */
+    ModulePlanInput captureModulePlan(
         const std::string &name,
         std::shared_ptr<const SaveWorkingState> workingState);
-    ModuleMountReport mountModuleLoad(
-        const PreparedModuleLoad &candidate,
-        bool temporary);
+    static std::unique_ptr<PreparedModuleLoad> planModuleLoad(
+        const ModulePlanInput &input);
+    /** Mounts the candidate's plan into a list: the game's at a commit, a detached one while preparing. */
+    static ModuleMountReport mountModuleLoad(
+        IResources &resources,
+        const PreparedModuleLoad &candidate);
     void logModuleMount(
         const PreparedModuleLoad &candidate,
         const ModuleMountReport &report) const;
 
-    std::vector<ModuleSearchRoot> moduleSearchRoots();
-    void addStagedModuleSources(
+    static void addStagedModuleSources(
         const std::string &moduleRoot,
         const std::shared_ptr<const SaveWorkingState> &workingState,
         RuntimeModuleSourceIndex &index);

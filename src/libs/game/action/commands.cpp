@@ -16,6 +16,7 @@
  */
 
 #include <cmath>
+#include <optional>
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
@@ -56,16 +57,9 @@ void runCommandAsActor(const ExecutionContext &command, Object &actor) {
     auto executionCtx = std::make_unique<ExecutionContext>(command);
 
     // ExecutionContext may be applied to another actor - update the Caller
-    // argument to match. We keep other arguments intact because this is a
-    // continuation of the original context.
-    //
-    // For example, if a context starts as an onOpen script of a door, saves
-    // state, and reassigns itself via AssignCommand to a character - this
-    // continuation should to keep LastOpenedBy argument and return it via
-    // GetLastOpenedBy routine.
-    //
-    // Besides the Caller, scripts do not seem to use other arguments with
-    // AssignCommand.
+    // argument to match. We keep other arguments, such as the script
+    // parameters, intact because this is a continuation of the original
+    // context.
 
     bool foundCaller = false;
     for (Argument &arg : executionCtx->args) {
@@ -81,6 +75,11 @@ void runCommandAsActor(const ExecutionContext &command, Object &actor) {
     }
 
     std::shared_ptr<ScriptProgram> program(command.savedState->program);
+    // The command runs as part of the script it came from, which the log names.
+    std::optional<ScriptRunner::NamedRun> named;
+    if (auto *runner = actor.game().scriptRunnerOrNull()) {
+        named.emplace(*runner, program->name());
+    }
     VirtualMachine(program, std::move(executionCtx)).run();
 }
 

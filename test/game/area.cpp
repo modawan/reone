@@ -20,6 +20,7 @@
 
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/graphics.h"
 #include "../fixtures/scene.h"
 
 #include "reone/game/game.h"
@@ -29,8 +30,12 @@
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/room.h"
+#include "reone/graphics/animation.h"
+#include "reone/graphics/model.h"
+#include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/scene/collision.h"
+#include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/system/exception/validation.h"
 
@@ -42,12 +47,20 @@ void reone::game::TestGameModule::setDoorClosedWalkmesh(Door &door, std::shared_
     door._walkmeshClosed = std::move(walkmesh);
 }
 
+void reone::game::TestGameModule::loadAreaARE(Area &area, const resource::generated::ARE &are) {
+    area.loadARE(are);
+}
+
 bool reone::game::TestGameModule::isSafeLocationPoint(const Area &area, const glm::vec3 &point, const Creature &creature) {
     return area.isSafeLocationPoint(point, creature);
 }
 
 glm::vec3 reone::game::TestGameModule::placedCreaturePosition(const Area &area, const glm::vec3 &position, const Creature &creature) {
     return area.placedCreaturePosition(position, creature);
+}
+
+void reone::game::TestGameModule::updateReleasedPresentation(Area &area, float dt) {
+    area.updateReleasedPresentation(dt);
 }
 
 namespace {
@@ -69,27 +82,40 @@ void addWall(graphics::Walkmesh &walkmesh, float x) {
     walkmesh.materials.insert(walkmesh.materials.end(), 2, kWallMaterial);
 }
 
+/** A game with an area that has nothing in it. */
+struct AreaFixture {
+    TestEngine engine;
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::shared_ptr<Area> area;
+
+    AreaFixture() {
+        engine.init();
+        ON_CALL(engine.sceneModule().graphs(), get(_))
+            .WillByDefault(ReturnRef(sceneGraph));
+        game = std::make_unique<Game>(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+        area = game->newArea();
+    }
+
+    void load(const resource::generated::ARE &are) {
+        TestGameModule::loadAreaARE(*area, are);
+    }
+};
+
 // A room with a wall across a walk from the origin along x, and a door with
 // its own wall across it, each at a distance. The walk is settled as one
 // stretch over the room, at ground level.
-struct WallsFixture {
-    TestEngine engine;
-    NiceMock<scene::MockSceneGraph> sceneGraph;
+struct WallsFixture : AreaFixture {
     Room room {"room", glm::vec3(0.0f), nullptr, nullptr};
     std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
     std::shared_ptr<graphics::Walkmesh> doorWalkmesh {std::make_shared<graphics::Walkmesh>()};
     std::shared_ptr<scene::WalkmeshSceneNode> roomNode;
     std::shared_ptr<scene::WalkmeshSceneNode> doorNode;
-    StubConsole console;
-    std::unique_ptr<Game> game;
-    std::shared_ptr<Area> area;
     std::shared_ptr<Door> door;
     std::shared_ptr<Creature> walker;
 
     WallsFixture(float roomWallAt, float doorWallAt) {
-        engine.init();
-        ON_CALL(engine.sceneModule().graphs(), get(_))
-            .WillByDefault(ReturnRef(sceneGraph));
         auto &surfaces = dynamic_cast<MockSurfaces &>(engine.services().game.surfaces);
         ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
         ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
@@ -108,8 +134,6 @@ struct WallsFixture {
                 return scene::RoomWalkEnd::Dest;
             }));
 
-        game = std::make_unique<Game>(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
-        area = game->newArea();
         door = game->newDoor();
         doorNode->setUser(*door);
         TestGameModule::setDoorClosedWalkmesh(*door, doorNode);
@@ -117,6 +141,29 @@ struct WallsFixture {
         walker = game->newCreature();
     }
 };
+
+TEST(Area, a_released_effect_goes_once_the_last_particle_of_its_emitter_has) {
+    AreaFixture fixture;
+    scene::TestScene effects;
+    auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
+    scene::addEmitterNode(*root, 1, "OmenEmitter01", graphics::ModelNode::Emitter::UpdateMode::Single, 1.0f);
+    scene::ShownModel shown(std::make_shared<graphics::Model>("omen", 0, root, std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f), *effects.scene, glm::mat4(1.0f));
+    auto &effect = *shown;
+    const std::vector<const scene::ModelSceneNode *> effectAlone {&effect};
+    effect.update(0.5f);
+    fixture.area->releaseEffectModel(std::move(shown));
+
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    EXPECT_EQ(effectAlone, scene::standingModels(*effects.scene));
+    // The particle dies in the first of these, and is taken away in the next.
+    effect.update(0.5f);
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    EXPECT_EQ(effectAlone, scene::standingModels(*effects.scene));
+
+    effect.update(0.0f);
+    TestGameModule::updateReleasedPresentation(*fixture.area, 0.0f);
+    EXPECT_TRUE(scene::standingModels(*effects.scene).empty());
+}
 
 TEST(Area, get_object_by_tag_should_keep_insertion_order) {
     TestEngine engine;
@@ -170,6 +217,59 @@ TEST(Area, get_object_by_tag_should_keep_insertion_order) {
     EXPECT_EQ(dead1, area->getObjectByTag(tag, 1));
     EXPECT_EQ(alive2, area->getObjectByTag(tag, 2));
     EXPECT_EQ(dead3, area->getObjectByTag(tag, 3));
+}
+
+// Scripts compare an area's tag: the sonic emitter on the Manaan sea floor
+// acts only where GetTag(GetArea(...)) is "manm28ab" or "manm28ad".
+TEST(Area, takes_its_tag_from_the_are) {
+    AreaFixture fixture;
+    resource::generated::ARE are;
+    are.Tag = "manm28ab";
+    fixture.load(are);
+
+    EXPECT_EQ("manm28ab", fixture.area->tag());
+}
+
+// The area file names the quarters of the grass's texture as they lie in the
+// picture, and the grass takes them from the lower left.
+TEST(Area, gives_grass_the_odds_of_each_quarter_of_its_texture) {
+    AreaFixture fixture;
+    resource::generated::ARE are;
+    are.Grass_Prob_LL = 0.1f;
+    are.Grass_Prob_LR = 0.2f;
+    are.Grass_Prob_UL = 0.3f;
+    are.Grass_Prob_UR = 0.4f;
+    fixture.load(are);
+
+    EXPECT_EQ(glm::vec4(0.1f, 0.2f, 0.3f, 0.4f), fixture.area->grass().probabilities);
+}
+
+TEST(Area, draws_each_quarter_of_its_grass_texture_as_far_up_as_it_has_grass) {
+    AreaFixture fixture;
+    // Solid below and clear above.
+    ByteBuffer pixels(4 * 2 * 1, '\xff');
+    pixels.resize(4 * 2 * 2, '\0');
+    const auto texture = graphics::makeTexture(2, 2, graphics::PixelFormat::RGBA8, pixels);
+    EXPECT_CALL(fixture.engine.resourceModule().textures(), get("grass", graphics::TextureUsage::Sprite))
+        .WillOnce(Return(texture));
+    resource::generated::ARE are;
+    are.Grass_TexName = "Grass";
+    fixture.load(are);
+
+    EXPECT_EQ(texture, fixture.area->grass().texture);
+    EXPECT_EQ(glm::vec4(1.0f, 1.0f, 0.0f, 0.0f), fixture.area->grass().tops);
+}
+
+TEST(Area, loads_without_the_grass_texture_it_names) {
+    AreaFixture fixture;
+    EXPECT_CALL(fixture.engine.resourceModule().textures(), get("missing", graphics::TextureUsage::Sprite))
+        .WillOnce(Return(nullptr));
+    resource::generated::ARE are;
+    are.Grass_TexName = "missing";
+
+    EXPECT_NO_THROW(fixture.load(are));
+
+    EXPECT_FALSE(fixture.area->grass().texture);
 }
 
 TEST(Area, failed_room_attachment_rolls_back_area_ownership) {

@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/system/functionref.h"
+
 #include "types.h"
 #include "uniformbuffer.h"
 
@@ -49,13 +51,17 @@ struct UniformsFeatureFlags {
     static constexpr int water = 1 << 8;
     static constexpr int fog = 1 << 9;
     static constexpr int fixedsize = 1 << 10;
-    static constexpr int hashedalphatest = 1 << 11;
-    static constexpr int premulalpha = 1 << 12;
+    static constexpr int additive = 1 << 12;
     static constexpr int envmapcube = 1 << 13;
     static constexpr int staticobj = 1 << 14;
     static constexpr int shell = 1 << 15;
     static constexpr int forceglow = 1 << 16;
     static constexpr int maintexarray = 1 << 17;
+    static constexpr int punchthrough = 1 << 18;
+    static constexpr int unscaledlights = 1 << 19;
+    static constexpr int hologram = 1 << 20;
+    static constexpr int hologramarray = 1 << 21;
+    static constexpr int composite = 1 << 22;
 };
 
 struct alignas(16) GlobalUniformsLight {
@@ -65,6 +71,8 @@ struct alignas(16) GlobalUniformsLight {
     float radius {1.0f};
     int ambientOnly {0};
     int dynamicType {0};
+    /** How far the light has faded in, 0 to 1; the multiplier includes it. */
+    float fade {1.0f};
 };
 
 struct GlobalUniforms {
@@ -121,13 +129,15 @@ struct LocalUniforms {
     glm::vec4 diffuseColor;
     glm::vec4 selfIllumColor;
     glm::vec4 forceSightColor;
+    glm::vec4 illumination; /**< rgb an object's illumination colour, a 1 when it is on */
     int featureMask;
     int bumpMapFrame;
     float bumpMapScale;
     float waterAlpha;
     float billboardSize;
     float shellOffset;
-    int mainTexFrame; /**< the frame of a main texture that cycles through frames */
+    int mainTexFrame;  /**< the frame of a main texture that cycles through frames */
+    int hologramFrame; /**< the frame of a hologram texture that cycles through frames */
 
     LocalUniforms() {
         reset();
@@ -142,6 +152,7 @@ struct LocalUniforms {
         diffuseColor = glm::vec4(1.0f);
         selfIllumColor = glm::vec4(0.0f);
         forceSightColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        illumination = glm::vec4(0.0f);
         featureMask = 0;
         bumpMapFrame = 0;
         bumpMapScale = 1.0f;
@@ -149,6 +160,7 @@ struct LocalUniforms {
         billboardSize = 1.0f;
         shellOffset = 0.0f;
         mainTexFrame = 0;
+        hologramFrame = 0;
     }
 };
 
@@ -160,28 +172,16 @@ struct DanglyUniforms {
     glm::vec4 positions[kMaxDanglyVertices] {glm::vec4(0.0f)};
 };
 
-struct alignas(16) ParticleUniformsParticle {
-    glm::vec4 positionFrame {0.0f};
-    glm::vec4 right {1.0f, 0.0f, 0.0f, 0.0f};
-    glm::vec4 up {0.0f, 0.0f, 1.0f, 0.0f};
-    glm::vec4 color {1.0f};
-    glm::vec2 size {1.0f};
-};
-
-struct ParticleUniforms {
+struct alignas(16) ParticleUniforms {
     glm::ivec2 gridSize {0};
-    ParticleUniformsParticle particles[kMaxParticles];
-};
-
-struct alignas(16) GrassUniformsCluster {
-    glm::vec4 positionVariant {0.0f}; /**< fourth component is a variant (0-3) */
-    glm::vec2 lightmapUV {0.0f};
 };
 
 struct GrassUniforms {
     glm::vec2 quadSize {0.0f};
     float radius {0.0f};
-    GrassUniformsCluster clusters[kMaxGrassClusters];
+    float fullRadius {0.0f};
+    alignas(16) glm::vec4 tops {1.0f};
+    glm::vec4 selfIllumColor {0.0f};
 };
 
 struct alignas(16) TextUniformsCharacter {
@@ -228,20 +228,25 @@ class IUniforms {
 public:
     virtual ~IUniforms() = default;
 
-    virtual void setGlobals(const std::function<void(GlobalUniforms &)> &block) = 0;
-    virtual void setLocals(const std::function<void(LocalUniforms &)> &block) = 0;
-    virtual void setBones(const std::function<void(BoneUniforms &)> &block) = 0;
+    virtual void setGlobals(FunctionRef<void(GlobalUniforms &)> block) = 0;
+    virtual void setLocals(FunctionRef<void(LocalUniforms &)> block) = 0;
+    virtual void setBones(FunctionRef<void(BoneUniforms &)> block) = 0;
     /**
      * Uploads the positions of a dangly mesh's vertices, up to
-     * kMaxDanglyVertices of them. The rest of the block keeps whatever an
-     * earlier mesh left there, which the shader does not read.
+     * kMaxDanglyVertices of them. The rest of the block is left unwritten;
+     * the shader does not read it.
      */
     virtual void setDangly(const std::vector<glm::vec4> &positions) = 0;
-    virtual void setParticles(const std::function<void(ParticleUniforms &)> &block) = 0;
-    virtual void setGrass(const std::function<void(GrassUniforms &)> &block) = 0;
-    virtual void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) = 0;
-    virtual void setText(const std::function<void(TextUniforms &)> &block) = 0;
-    virtual void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) = 0;
+    virtual void setParticles(FunctionRef<void(ParticleUniforms &)> block) = 0;
+    virtual void setGrass(FunctionRef<void(GrassUniforms &)> block) = 0;
+    virtual void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) = 0;
+    /**
+     * Uploads the first \p count characters of a line of text, up to
+     * kMaxTextChars. The rest of the block is left unwritten; the shader does
+     * not read it.
+     */
+    virtual void setText(FunctionRef<void(TextUniforms &)> block, int count) = 0;
+    virtual void setScreenEffect(FunctionRef<void(ScreenEffectUniforms &)> block) = 0;
 };
 
 class Uniforms : public IUniforms, boost::noncopyable {
@@ -255,15 +260,15 @@ public:
     void init();
     void deinit();
 
-    void setGlobals(const std::function<void(GlobalUniforms &)> &block) override;
-    void setLocals(const std::function<void(LocalUniforms &)> &block) override;
-    void setBones(const std::function<void(BoneUniforms &)> &block) override;
+    void setGlobals(FunctionRef<void(GlobalUniforms &)> block) override;
+    void setLocals(FunctionRef<void(LocalUniforms &)> block) override;
+    void setBones(FunctionRef<void(BoneUniforms &)> block) override;
     void setDangly(const std::vector<glm::vec4> &positions) override;
-    void setParticles(const std::function<void(ParticleUniforms &)> &block) override;
-    void setGrass(const std::function<void(GrassUniforms &)> &block) override;
-    void setWalkmesh(const std::function<void(WalkmeshUniforms &)> &block) override;
-    void setText(const std::function<void(TextUniforms &)> &block) override;
-    void setScreenEffect(const std::function<void(ScreenEffectUniforms &)> &block) override;
+    void setParticles(FunctionRef<void(ParticleUniforms &)> block) override;
+    void setGrass(FunctionRef<void(GrassUniforms &)> block) override;
+    void setWalkmesh(FunctionRef<void(WalkmeshUniforms &)> block) override;
+    void setText(FunctionRef<void(TextUniforms &)> block, int count) override;
+    void setScreenEffect(FunctionRef<void(ScreenEffectUniforms &)> block) override;
 
 private:
     bool _inited {false};

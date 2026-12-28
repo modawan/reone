@@ -17,20 +17,19 @@
 
 #pragma once
 
+#include <array>
+
+#include "reone/graphics/visualrandom.h"
 #include "reone/scene/render/pipeline.h"
 
 #include "fogproperties.h"
 #include "node/camera.h"
-#include "node/dummy.h"
-#include "node/emitter.h"
-#include "node/grass.h"
-#include "node/light.h"
-#include "node/mesh.h"
 #include "node/model.h"
 #include "node/sound.h"
 #include "node/trigger.h"
 #include "node/walkmesh.h"
 #include "user.h"
+#include "windproperties.h"
 
 namespace reone {
 
@@ -57,7 +56,14 @@ struct ResourceServices;
 
 namespace scene {
 
+class EmitterSceneNode;
+class GrassSceneNode;
+class LightSceneNode;
+class MeshSceneNode;
+class ModelNodeSceneNode;
+
 struct Collision;
+struct GrassProperties;
 
 /**
  * Which faces of a room walkmesh a vertical probe through a point meets. Each
@@ -139,10 +145,31 @@ class ISceneGraph {
 public:
     virtual ~ISceneGraph() = default;
 
+    /** Advances the scene and everything in it by \p dt seconds. */
     virtual void update(float dt) = 0;
+    /**
+     * Advances the scene by \p dt seconds, but its models, grass and sounds by
+     * \p rootsDt, or not at all for none.
+     */
+    virtual void update(float dt, std::optional<float> rootsDt) = 0;
+    /**
+     * Keeps an event that a clip of \p model has reached for the model's
+     * listener, which hears of it in the scene's update, once every model has
+     * moved and before what is drawn is picked out.
+     */
+    virtual void queueAnimationEvent(ModelSceneNode &model, const std::string &name) = 0;
     virtual graphics::Texture &render(const glm::ivec2 &dim) = 0;
 
+    /** Takes everything out of the scene but its camera. */
     virtual void clear() = 0;
+    /**
+     * Drops \p leaving, its parts and what hangs from it from the lists the
+     * graph draws and lights by. The graph does this for its roots, and a model
+     * for what comes off it.
+     */
+    virtual void forget(const SceneNode &leaving) = 0;
+    /** Random numbers for a new part of the scene, different each time. */
+    virtual graphics::VisualRandom newRandom() = 0;
 
     /** Turns on or off the speed blur, which blends each frame with earlier ones. */
     virtual void setSpeedBlur(bool enabled) = 0;
@@ -158,8 +185,12 @@ public:
     virtual void clearForceSight() = 0;
     /** The Force Sight glow's pulse, between 0.5 and 1. */
     virtual float forceSightPulse() const = 0;
-    /** Seconds the scene has been shown for, a pause included: texture procedures run on it. */
-    virtual float textureTime() const = 0;
+    /**
+     * Seconds the scene has been shown for, a pause included: texture
+     * procedures run on it. A double, so that a long session's frames still
+     * add to it.
+     */
+    virtual double textureTime() const = 0;
 
     virtual bool testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const = 0;
     /**
@@ -179,6 +210,8 @@ public:
      */
     virtual bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const = 0;
     virtual bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const = 0;
+    /** As testWalk, passing over the walkmeshes of every user in \p excluded. */
+    virtual bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const = 0;
     /**
      * Where the line first meets what stops a camera: a face of a room
      * model's AABB mesh, in any room, shown or not, of a camera surface
@@ -189,6 +222,11 @@ public:
      * line.
      */
     virtual bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const = 0;
+    /**
+     * Where the line first meets a drawn mesh of an enabled room model, water
+     * and other see-through meshes included; none when it meets none.
+     */
+    virtual std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const = 0;
     /**
      * The first room walkmesh, in layout order, with a walk-check face on the
      * vertical through a point, within a thousand units above and below it.
@@ -268,6 +306,11 @@ public:
     virtual bool isFogEnabled() const = 0;
     virtual void setFog(FogProperties fog) = 0;
 
+    virtual void setWind(WindProperties wind) = 0;
+    virtual void setBlendedModelOrder(BlendedModelOrder order) = 0;
+    /** The wind's velocity at a point, gusts included. */
+    virtual glm::vec3 windAt(const glm::vec3 &position) const = 0;
+
     virtual void setWalkableSurfaces(std::set<uint32_t> surfaces) = 0;
     virtual void setWalkcheckSurfaces(std::set<uint32_t> surfaces) = 0;
     virtual void setLineOfSightSurfaces(std::set<uint32_t> surfaces) = 0;
@@ -288,8 +331,8 @@ public:
      */
     virtual void setRoomTest(std::weak_ptr<const RoomTest> test) = 0;
 
-    virtual void setActiveCamera(CameraSceneNode *camera) = 0;
-    virtual void setUpdateRoots(bool update) = 0;
+    /** Sets the camera the scene is seen through, which the graph holds until another is set, or none. */
+    virtual void setActiveCamera(std::shared_ptr<CameraSceneNode> camera) = 0;
 
     virtual void setRenderAABB(bool render) = 0;
     virtual void setRenderWalkmeshes(bool render) = 0;
@@ -309,22 +352,20 @@ public:
     virtual void removeRoot(GrassSceneNode &node) = 0;
     virtual void removeRoot(SoundSceneNode &node) = 0;
 
+    /** Calls \p visit with each model that is a root, in the order they were added. */
+    virtual void forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const = 0;
+
     // END Roots
 
-    // Factory methods
+    // Factory methods. The caller holds what they make.
 
     virtual std::shared_ptr<CameraSceneNode> newCamera() = 0;
     virtual std::shared_ptr<ModelSceneNode> newModel(std::shared_ptr<graphics::Model> model, ModelUsage usage) = 0;
     virtual std::shared_ptr<WalkmeshSceneNode> newWalkmesh(std::shared_ptr<graphics::Walkmesh> walkmesh) = 0;
     virtual std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) = 0;
     virtual std::shared_ptr<SoundSceneNode> newSound() = 0;
-    virtual std::shared_ptr<DummySceneNode> newDummy(graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<MeshSceneNode> newMesh(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) = 0;
-    virtual std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) = 0;
-    virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) = 0;
-    virtual std::shared_ptr<GrassClusterSceneNode> newGrassCluster(GrassSceneNode &grass) = 0;
+    /** Grass on the ground of \p aabbNode, which stands at \p place in the world. */
+    virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place) = 0;
 
     // END Factory methods
 };
@@ -346,11 +387,22 @@ public:
         _resourceSvc(resourceSvc) {
     }
 
-    void update(float dt) override;
+    void update(float dt) override { update(dt, dt); }
+    void update(float dt, std::optional<float> rootsDt) override;
+    void queueAnimationEvent(ModelSceneNode &model, const std::string &name) override;
     graphics::Texture &render(const glm::ivec2 &dim) override;
+
+    using RenderPipelineSource = std::function<std::shared_ptr<IRenderPipeline>(RendererType, glm::ivec2)>;
+
+    /**
+     * Renders through the pipelines \p source hands out for each renderer
+     * and size, rather than through pipelines of its own.
+     */
+    void setRenderPipelineSource(RenderPipelineSource source) { _renderPipelineSource = std::move(source); }
 
     void renderShadows(IRenderPass &pass);
     void renderOpaque(IRenderPass &pass);
+    void renderOrderedBlended(IRenderPass &pass);
     void renderTransparent(IRenderPass &pass);
     void renderLensFlares(IRenderPass &pass);
 
@@ -365,8 +417,7 @@ public:
         return *_activeCamera;
     }
 
-    void setActiveCamera(CameraSceneNode *camera) override { _activeCamera = camera; }
-    void setUpdateRoots(bool update) override { _updateRoots = update; }
+    void setActiveCamera(std::shared_ptr<CameraSceneNode> camera) override { _activeCamera = std::move(camera); }
 
     void setRenderAABB(bool render) override { _renderAABB = render; }
     void setRenderWalkmeshes(bool render) override { _renderWalkmeshes = render; }
@@ -375,6 +426,8 @@ public:
     // Roots
 
     void clear() override;
+    void forget(const SceneNode &leaving) override;
+    graphics::VisualRandom newRandom() override { return _random.split(); }
 
     void setSpeedBlur(bool enabled) override { _frameEffects.speedBlur = enabled; }
     void setSpeedBlurRatio(float ratio) override { _frameEffects.speedBlurRatio = ratio; }
@@ -387,7 +440,7 @@ public:
         }
     }
     float forceSightPulse() const override;
-    float textureTime() const override { return _textureTime; }
+    double textureTime() const override { return _textureTime; }
 
     void addRoot(std::shared_ptr<ModelSceneNode> node) override;
     void addRoot(std::shared_ptr<WalkmeshSceneNode> node) override;
@@ -400,6 +453,8 @@ public:
     void removeRoot(TriggerSceneNode &node) override;
     void removeRoot(GrassSceneNode &node) override;
     void removeRoot(SoundSceneNode &node) override;
+
+    void forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const override;
 
     // END Roots
 
@@ -437,6 +492,14 @@ public:
 
     // END Fog
 
+    // Wind
+
+    void setWind(WindProperties wind) override;
+    void setBlendedModelOrder(BlendedModelOrder order) override { _blendedModelOrder = order; }
+    glm::vec3 windAt(const glm::vec3 &position) const override;
+
+    // END Wind
+
     // Shadows
 
     // Off by option means the frame has no shadow light at all, so the pass and
@@ -445,11 +508,11 @@ public:
     // not otherwise perturb the scene. Out of line because this header only
     // forward-declares GraphicsOptions.
     bool hasShadowLight() const override;
-    bool isShadowLightDirectional() const override { return _shadowLight->isDirectional(); }
+    bool isShadowLightDirectional() const override { return _shadowLight->directional; }
 
-    glm::vec3 shadowLightPosition() const { return _shadowLight->origin(); }
+    glm::vec3 shadowLightPosition() const { return _shadowLight->position; }
     float shadowStrength() const { return _shadowStrength; }
-    float shadowRadius() const { return _shadowLight->radius(); }
+    float shadowRadius() const { return _shadowLight->radius; }
 
     // END Shadows
 
@@ -459,7 +522,9 @@ public:
     uint32_t walkmeshRevision() const override { return _walkmeshRevision; }
     bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const override;
     bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const override;
+    bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const override;
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
+    std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(std::set<uint32_t> surfaces) override { _cameraSurfaces = std::move(surfaces); }
     std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const override;
     std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const override;
@@ -491,15 +556,7 @@ public:
     std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) override;
     std::shared_ptr<SoundSceneNode> newSound() override;
 
-    std::shared_ptr<DummySceneNode> newDummy(graphics::ModelNode &modelNode) override;
-    std::shared_ptr<MeshSceneNode> newMesh(ModelSceneNode &model, graphics::ModelNode &modelNode) override;
-    std::shared_ptr<LightSceneNode> newLight(ModelSceneNode &model, graphics::ModelNode &modelNode) override;
-
-    std::shared_ptr<EmitterSceneNode> newEmitter(graphics::ModelNode &modelNode) override;
-    std::shared_ptr<ParticleSceneNode> newParticle(EmitterSceneNode &emitter) override;
-
-    std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) override;
-    std::shared_ptr<GrassClusterSceneNode> newGrassCluster(GrassSceneNode &grass) override;
+    std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place) override;
 
     // END Factory methods
 
@@ -518,20 +575,27 @@ private:
     audio::AudioServices &_audioSvc;
     resource::ResourceServices &_resourceSvc;
 
-    std::unique_ptr<IRenderPipeline> _renderPipeline;
+    RenderPipelineSource _renderPipelineSource;
+    std::shared_ptr<IRenderPipeline> _renderPipeline;
+    glm::ivec2 _renderPipelineSize {0};
     FrameEffects _frameEffects;
     float _forceSightPhase {0.0f}; /**< seconds into the current Force Sight pulse */
-    float _textureTime {0.0f};
-
-    bool _updateRoots {true};
+    double _textureTime {0.0};
 
     bool _renderAABB {false};
     bool _renderWalkmeshes {false};
     bool _renderTriggers {false};
 
-    std::set<std::shared_ptr<SceneNode>> _nodes;
+    struct AnimationEvent {
+        std::shared_ptr<ModelSceneNode> model;
+        std::string name;
+    };
+    std::vector<AnimationEvent> _animationEvents; /**< in the order models and their clips are stepped, until their listeners hear of them */
 
-    CameraSceneNode *_activeCamera {nullptr};
+    /** Gives the wind and each emitter random numbers of their own. The seed is arbitrary. */
+    graphics::VisualRandom _random {1};
+
+    std::shared_ptr<CameraSceneNode> _activeCamera;
     std::vector<LightSceneNode *> _flareLights;
 
     // Roots
@@ -564,13 +628,22 @@ private:
     std::vector<MeshSceneNode *> _transparentMeshes;
     /** The transparent meshes that write their depth before they are blended. */
     std::vector<MeshSceneNode *> _blendedDepthMeshes;
+    /**
+     * The blended meshes that write their depth, in the order they are
+     * drawn over the opaque picture: a room's first, the background and
+     * then by texture from the most solid to the least; then each model's,
+     * those with no faded mesh before those with one, by its kind and from
+     * the farthest to the nearest, a model's own in the order its file
+     * holds them.
+     */
+    std::vector<MeshSceneNode *> _orderedBlendedMeshes;
+    BlendedModelOrder _blendedModelOrder {BlendedModelOrder::CharactersFirst};
+
+    void sortOrderedBlendedMeshes();
     std::vector<MeshSceneNode *> _shellMeshes;
     std::vector<MeshSceneNode *> _shadowMeshes;
     std::vector<LightSceneNode *> _lights;
     std::vector<EmitterSceneNode *> _emitters;
-
-    std::vector<std::pair<SceneNode *, std::vector<SceneNode *>>> _opaqueLeafs;
-    std::vector<std::pair<SceneNode *, std::vector<SceneNode *>>> _transparentLeafs;
 
     // END Leafs
 
@@ -587,7 +660,14 @@ private:
     bool _shadowActive {false};
     float _shadowStrength {0.0f};
 
-    LightSceneNode *_shadowLight {nullptr};
+    /** The light that casts the shadows. They fade out from where it was once it has left the scene. */
+    struct ShadowLight {
+        const LightSceneNode *light {nullptr}; /**< null once it has left */
+        glm::vec3 position {0.0f};
+        float radius {0.0f};
+        bool directional {false};
+    };
+    std::optional<ShadowLight> _shadowLight;
 
     glm::mat4 _shadowLightSpace[graphics::kNumShadowLightSpace] {glm::mat4(1.0f)};
     glm::vec4 _shadowCascadeFarPlanes {glm::vec4(0.0f)};
@@ -599,6 +679,23 @@ private:
     FogProperties _fog;
 
     // END Fog
+
+    // Wind
+
+    /** How strong the wind is in each square, from 0 to 1. */
+    using WindField = std::array<std::array<float, kNumWindCells>, kNumWindCells>;
+
+    WindField randomWindField();
+
+    void updateWind(float dt);
+
+    graphics::VisualRandom _windRandom {_random.split()};
+    WindProperties _wind;
+    /** The wind passes from the first field to the second over each gust. */
+    std::array<WindField, 2> _windFields {};
+    float _gustTime {0.0f}; /**< seconds into the current gust */
+
+    // END Wind
 
     // Surfaces
 
@@ -615,6 +712,9 @@ private:
     // END Surfaces
 
     void cullRoots();
+    void signalAnimationEvents();
+    void updateGrass(float dt);
+    void cullGrass();
 
     /** Which walkmeshes a line-of-sight test considers. */
     enum class LineOfSightScope {
@@ -631,11 +731,11 @@ private:
     bool testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, LineOfSightScope scope, Collision &outCollision) const;
 
     /**
-     * Where the ray from origin along dir first meets the opaque, drawn
-     * meshes of an enabled room model, within maxDistance; none when it
-     * reaches that far unobstructed.
+     * Where the ray from origin along dir first meets one of \p meshes of an
+     * enabled room model, within maxDistance; none when it reaches that far
+     * unobstructed.
      */
-    std::optional<float> nearestDrawnRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) const;
+    std::optional<float> nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const;
     /** Keeps the blocking surfaces in step with the walkable and walk-check ones. */
     void updateBlockingSurfaces();
     const FloorStacking &floorStacking() const;
@@ -644,11 +744,14 @@ private:
 
     void refresh();
     /**
-     * Collects the meshes, lights and emitters under a node. Under a model
-     * that is culled but rendered, only its lights are collected. A light is
-     * collected when \p roomTest, if any, passes at its position.
+     * Collects the meshes, lights and emitters of a model and of those that
+     * hang from it. Of a model that is culled but rendered, only its lights
+     * are collected. A light is collected when \p roomTest, if any, passes at
+     * its position.
      */
-    void refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromModel(ModelSceneNode &model, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromMesh(MeshSceneNode &mesh);
 
     /** Moves the walkmesh revision on when a walkmesh root has come, gone, been switched or moved. */
     void updateWalkmeshRevision();
@@ -657,18 +760,22 @@ private:
     void updateFlareLights();
     void updateSounds();
 
-    void prepareOpaqueLeafs();
-    void prepareTransparentLeafs();
-
     void computeLightSpaceMatrices();
 
-    std::vector<LightSceneNode *> computeClosestLights(int count, const std::function<bool(const LightSceneNode &, float)> &pred) const;
+    /**
+     * Up to \p count lights that \p pred takes, given each one's squared
+     * distance to the camera, nearest first. If \p onGround, the distance is
+     * across the ground, lights go by their priority first, and in an area
+     * that lays floors over floors, a light that is not directional with a
+     * floor between it and the camera is left out.
+     */
+    std::vector<LightSceneNode *> computeClosestLights(int count, bool onGround, const std::function<bool(const LightSceneNode &, float)> &pred) const;
+    /** Whether a level walkmesh face lies between \p light and the camera. */
+    bool isFloorBetweenLightAndCamera(const LightSceneNode &light) const;
 
     template <class T, class... Params>
     std::shared_ptr<T> newSceneNode(Params... params) {
-        auto node = std::make_shared<T>(params..., *this, _graphicsSvc, _audioSvc, _resourceSvc);
-        _nodes.insert(node);
-        return node;
+        return std::make_shared<T>(params..., *this, _graphicsSvc, _audioSvc, _resourceSvc);
     }
 };
 

@@ -19,19 +19,26 @@
 
 namespace reone {
 
-static constexpr int kNumThreadPoolThreads = 2;
-
 void SystemModule::init() {
-    _threadPool = std::make_unique<ThreadPool>(kNumThreadPoolThreads);
-    _threadPool->init();
+    JobServiceOptions jobOptions;
+    jobOptions.workers = _jobWorkers;
+    _jobs = std::make_unique<JobService>(jobOptions);
+    _jobs->init();
 
-    _services = std::make_unique<SystemServices>(_clock, *_threadPool);
+    _services = std::make_unique<SystemServices>(_clock, *_jobs);
+}
+
+void SystemModule::stopJobs() {
+    if (_jobs) {
+        _jobs->shutdown();
+    }
 }
 
 void SystemModule::deinit() {
+    stopJobs();
     _services.reset();
 
-    _threadPool.reset();
+    _jobs.reset();
 }
 
 } // namespace reone

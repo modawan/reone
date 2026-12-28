@@ -134,6 +134,7 @@ void StatusSummary::onGUILoaded() {
     centerRootInCanvas(_game.isTSL() ? 800 : 640, _game.isTSL() ? 600 : 480);
 
     _ok = findControl<Button>("BTN_OK");
+    followKeyboard(*_gui, {"BTN_OK"});
     for (size_t i = 0; i < _rows.size(); ++i) {
         auto &row = _rows[i];
         row.icon = findControl<Label>(kIconTags[i]);
@@ -173,6 +174,10 @@ bool StatusSummary::presentPending() {
     }
     layoutDisplayedBatch();
     _visible = true;
+    // The pointer goes to the middle of OK, and back where it was as the
+    // summary closes.
+    _pointerReturn = pointAtControl("BTN_OK");
+    hoverOnOpening(_game.pointerPosition());
     // A summary that reports a journal update asks for its tutorial window.
     const auto &displayed = _accumulator.displayed();
     if (displayed && displayed->entry(StatusSummaryCategory::Journal).active) {
@@ -186,6 +191,13 @@ bool StatusSummary::handle(const input::Event &event) {
         return false;
     }
 
+    // Escape and Return close it as OK does.
+    if (event.type == input::EventType::KeyDown && !event.key.repeat &&
+        (event.key.code == input::KeyCode::Escape || event.key.code == input::KeyCode::Return ||
+         event.key.code == input::KeyCode::KeypadEnter)) {
+        clickControl("BTN_OK");
+        return true;
+    }
     // Status Summary is modal. The GUI receives the event first, then the
     // whole event is consumed even when it landed outside an active control.
     GameGUI::handle(event);
@@ -198,11 +210,26 @@ void StatusSummary::acknowledge() {
     }
     _accumulator.acknowledge();
     clearPresentation();
+    returnPointer();
+    // Closing the summary gives play the keys.
+    _game.setInputClass(InputClass::Play);
+    _game.endStatusSummaryPause();
     _game.finishStatusSummaryCycle();
 }
 
 void StatusSummary::reset() {
+    const bool shown = _visible;
     clearPresentation();
+    if (shown) {
+        returnPointer();
+    }
+}
+
+void StatusSummary::returnPointer() {
+    if (_pointerReturn) {
+        _game.movePointerTo(*_pointerReturn);
+        _pointerReturn.reset();
+    }
 }
 
 void StatusSummary::clearPresentation() {
@@ -286,7 +313,7 @@ void StatusSummary::layoutDisplayedBatch() {
             const auto &side = entry.amount > 0
                                    ? _rows[static_cast<size_t>(StatusSummaryCategory::LightSideShift)]
                                    : _rows[static_cast<size_t>(StatusSummaryCategory::DarkSideShift)];
-            row.icon->setBorderFill(side.icon->border().fill);
+            row.icon->copyBorderFill(side.icon->border());
         }
         row.icon->setVisible(true);
         placed.push_back(*row.icon);
@@ -322,7 +349,7 @@ void StatusSummary::layoutDisplayedBatch() {
         description.setVisible(true);
         placed.push_back(description);
 
-        if (_flash && displayed->flashes(category, tsl)) {
+        if (_flash && displayed->flashes(category)) {
             _flash(category);
         }
 

@@ -47,8 +47,6 @@ void LightSceneNode::init() {
 }
 
 void LightSceneNode::update(float dt) {
-    SceneNode::update(dt);
-
     // Fading
     bool fading = _modelNode.light()->fading;
     if (_active) {
@@ -67,11 +65,11 @@ void LightSceneNode::update(float dt) {
 }
 
 void LightSceneNode::renderLensFlare(IRenderPass &pass, const ModelNode::LensFlare &flare) {
-    std::shared_ptr<Camera> camera(_sceneGraph.camera()->get().camera());
+    std::shared_ptr<Camera> camera(graph().camera()->get().camera());
     if (!camera) {
         return;
     }
-    auto texture = _resourceSvc.textures.get(flare.textureName);
+    auto texture = resourceServices().textures.get(flare.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }

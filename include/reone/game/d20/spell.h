@@ -158,7 +158,7 @@ struct Spell {
     /**
      * The places on the menus the power is on, one for each filled slot cell
      * in the order friendly, hostile and passive, each with the power's
-     * priority.
+     * priority. The power charts place the power by its first.
      */
     std::vector<SpellMenuPlace> menuPlaces;
     std::shared_ptr<graphics::Model> projModel;
@@ -178,7 +178,7 @@ struct Spell {
     std::array<std::string, 3> castVisuals;
     /**
      * Target kinds a hostile power menu does not offer the power against.
-     * Talent selection also tests it against the requested inclusion.
+     * A talent selection that asks for exclusions takes the powers with them.
      */
     uint32_t exclusion {0};
 

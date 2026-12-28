@@ -9,27 +9,32 @@
 
 #include <gtest/gtest.h>
 
+#include "reone/game/game.h"
+#include "reone/game/object/minigameobject.h"
 #include "reone/game/turret.h"
+#include "reone/game/types.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/options.h"
-#include "reone/scene/graph.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/modelnode.h"
 
-#include "../fixtures/audio.h"
-#include "../fixtures/graphics.h"
-#include "../fixtures/resource.h"
+#include "../fixtures/engine.h"
+#include "../fixtures/game.h"
 #include "../fixtures/scene.h"
 
-using namespace reone::audio;
+using namespace reone;
 using namespace reone::game;
 using namespace reone::graphics;
 using namespace reone::resource;
 using namespace reone::scene;
 
-TEST(TurretGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
-    TurretGunTimer timer(0.3f);
+using testing::_;
+using testing::AnyNumber;
+using testing::Return;
+using testing::ReturnRef;
+
+TEST(MinigameGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
+    MinigameGunTimer timer(0.3f);
 
     EXPECT_TRUE(timer.ready());
     EXPECT_TRUE(timer.tryFire());
@@ -37,8 +42,8 @@ TEST(TurretGunTimer, first_shot_is_free_then_the_rate_of_fire_gates) {
     EXPECT_FALSE(timer.tryFire());
 }
 
-TEST(TurretGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
-    TurretGunTimer timer(0.3f);
+TEST(MinigameGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
+    MinigameGunTimer timer(0.3f);
     ASSERT_TRUE(timer.tryFire());
 
     timer.update(0.2f);
@@ -49,8 +54,23 @@ TEST(TurretGunTimer, cooldown_expires_after_the_rate_of_fire_elapses) {
     EXPECT_TRUE(timer.tryFire());
 }
 
-TEST(TurretGunTimer, a_zero_rate_of_fire_never_gates) {
-    TurretGunTimer timer(0.0f);
+TEST(MinigameGunTimer, a_gun_that_keeps_firing_is_as_fast_at_any_frame_rate) {
+    for (int framesPerSecond : {10, 60, 144}) {
+        // At 10 frames a second, two or three shots are due in each.
+        MinigameGunTimer timer(0.04f);
+        int shots = 0;
+        for (int i = 0; i < 10 * framesPerSecond; ++i) {
+            timer.update(1.0f / framesPerSecond);
+            for (bool fires = timer.tryFire(); fires; fires = timer.catchUp()) {
+                ++shots;
+            }
+        }
+        EXPECT_NEAR(shots, 250, 3) << framesPerSecond;
+    }
+}
+
+TEST(MinigameGunTimer, a_zero_rate_of_fire_never_gates) {
+    MinigameGunTimer timer(0.0f);
 
     EXPECT_TRUE(timer.tryFire());
     EXPECT_TRUE(timer.tryFire());
@@ -62,21 +82,21 @@ TEST(TurretBullet, advances_along_its_direction_at_the_authored_speed) {
     bullet.speed = 300.0f;
     bullet.lifespan = 3.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.5f));
 
     EXPECT_NEAR(bullet.position.y, 150.0f, 1e-3f);
     EXPECT_FLOAT_EQ(bullet.life, 0.5f);
 }
 
-TEST(TurretBullet, is_culled_once_it_outlives_its_lifespan) {
+TEST(TurretBullet, flies_to_the_end_of_its_lifespan_and_is_culled) {
     TurretBullet bullet;
     bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
     bullet.speed = 300.0f;
     bullet.lifespan = 1.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.9f));
+    ASSERT_TRUE(bullet.advance(0.2f));
+    EXPECT_NEAR(bullet.position.y, 300.0f, 1e-3f);
     EXPECT_FALSE(bullet.advance(0.2f));
 }
 
@@ -86,42 +106,7 @@ TEST(TurretBullet, an_expired_bullet_is_culled_on_the_next_step) {
 
     bullet.expire();
 
-    ASSERT_TRUE(bullet.advance(0.01f)); // the muzzle frame is presented first
     EXPECT_FALSE(bullet.advance(0.01f));
-}
-
-// Firing and bullet integration run in the same tick, so without a held first
-// step every bolt is carried speed*dt down range before it is ever drawn, and
-// never appears at the barrel that fired it.
-
-TEST(TurretBullet, the_first_step_presents_the_muzzle_without_moving) {
-    TurretBullet bullet;
-    bullet.position = glm::vec3(1.285f, 2.067f, 0.736f); // authored bullethook0
-    bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
-    bullet.speed = 300.0f;
-    bullet.lifespan = 3.0f;
-
-    ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
-
-    EXPECT_NEAR(bullet.position.x, 1.285f, 1e-4f);
-    EXPECT_NEAR(bullet.position.y, 2.067f, 1e-4f);
-    EXPECT_NEAR(bullet.position.z, 0.736f, 1e-4f);
-    EXPECT_FLOAT_EQ(bullet.life, 0.0f);
-    EXPECT_FALSE(bullet.atMuzzle);
-}
-
-TEST(TurretBullet, flight_resumes_normally_after_the_muzzle_frame) {
-    TurretBullet bullet;
-    bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
-    bullet.speed = 300.0f;
-    bullet.lifespan = 3.0f;
-
-    bullet.advance(1.0f / 60.0f);
-    bullet.advance(1.0f / 60.0f);
-    bullet.advance(1.0f / 60.0f);
-
-    // Two integrating steps, not three: the muzzle frame is held.
-    EXPECT_NEAR(bullet.position.y, 2.0f * 300.0f / 60.0f, 1e-3f);
 }
 
 // A bolt model's origin is not its tail. mgb_ebonleft draws from -1.953 to
@@ -167,7 +152,7 @@ TEST(TurretBullet, the_clearance_follows_the_bolt_heading_not_a_world_axis) {
     EXPECT_NEAR(bullet.position.y, 2.067f, 1e-3f);
 }
 
-TEST(TurretBullet, clearance_does_not_consume_the_muzzle_frame_or_alter_speed) {
+TEST(TurretBullet, clearance_does_not_alter_speed) {
     TurretBullet bullet;
     bullet.position = glm::vec3(0.0f, 2.067f, 0.0f);
     bullet.direction = glm::vec3(0.0f, 1.0f, 0.0f);
@@ -176,12 +161,7 @@ TEST(TurretBullet, clearance_does_not_consume_the_muzzle_frame_or_alter_speed) {
     bullet.position += bullet.direction * turretMuzzleClearance(-1.953f);
     float spawnY = bullet.position.y;
 
-    // Still a held first frame: placement is not a movement step.
-    ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
-    EXPECT_NEAR(bullet.position.y, spawnY, 1e-4f);
-    EXPECT_FLOAT_EQ(bullet.life, 0.0f);
-
-    // Flight then runs at the authored speed, unchanged by the displacement.
+    // Flight runs at the authored speed, unchanged by the displacement.
     ASSERT_TRUE(bullet.advance(1.0f / 60.0f));
     EXPECT_NEAR(bullet.position.y, spawnY + 300.0f / 60.0f, 1e-3f);
     EXPECT_NEAR(bullet.life, 1.0f / 60.0f, 1e-5f);
@@ -201,7 +181,7 @@ TEST(TurretBullet, clearance_keeps_the_banks_distinct_and_symmetric) {
     EXPECT_NEAR(left.y, right.y, 1e-4f);
 }
 
-TEST(TurretBullet, both_banks_hold_their_own_muzzle_on_the_first_frame) {
+TEST(TurretBullet, both_banks_fire_from_their_own_muzzle) {
     // The authored gun bank hooks of mgf_turret, carrying mgg_turret's
     // bullethook0: distinct, symmetric, 2.57 units apart.
     TurretBullet left;
@@ -245,15 +225,8 @@ TEST(TurretProjectile, a_bolt_fired_level_travels_and_points_down_model_y) {
 }
 
 TEST(TurretProjectile, the_visual_long_axis_follows_the_direction_of_travel) {
-    TurretAim aim;
-    MinigamePlayerSpec player;
-    player.tunnelInfinite = glm::vec3(1.0f, 0.0f, 1.0f);
-    aim.configure(player);
-    aim.addYaw(glm::radians(70.0f));
-    aim.addPitch(glm::radians(25.0f));
-
     TurretBullet bullet;
-    bullet.orientation = aim.orientation();
+    bullet.orientation = turretOrientation(glm::vec3(25.0f, 0.0f, 70.0f));
     bullet.direction = turretFireDirection(bullet.orientation);
 
     // The model's +Y axis, once transformed, must coincide with travel.
@@ -300,13 +273,8 @@ TEST(TurretProjectile, both_gun_banks_of_one_actor_fire_in_the_same_direction) {
 
 TEST(TurretProjectile, aiming_adds_no_rotation_beyond_the_aim_itself) {
     // A bolt fired at neutral aim must not be rotated at all.
-    MinigamePlayerSpec player;
-    player.tunnelInfinite = glm::vec3(1.0f, 0.0f, 1.0f);
-    TurretAim aim;
-    aim.configure(player);
-
     TurretBullet bullet;
-    bullet.orientation = aim.orientation();
+    bullet.orientation = turretOrientation(glm::vec3(0.0f));
 
     glm::mat4 transform = turretBulletTransform(bullet);
     glm::mat3 basis(transform);
@@ -323,7 +291,6 @@ TEST(TurretProjectile, a_bolt_advances_along_its_oriented_direction) {
     bullet.speed = 300.0f;
     bullet.lifespan = 3.0f;
 
-    ASSERT_TRUE(bullet.advance(0.0f)); // muzzle frame
     ASSERT_TRUE(bullet.advance(0.1f));
 
     // Yawed 90 degrees, +Y maps onto -X.
@@ -437,7 +404,6 @@ TEST(TurretProjectile, the_drawn_bolt_and_its_collision_path_share_one_heading) 
     EXPECT_NEAR(drawnAxis.y, bullet.direction.y, 1e-5f);
     EXPECT_NEAR(drawnAxis.z, bullet.direction.z, 1e-5f);
 
-    bullet.advance(1.0f / 60.0f); // muzzle frame
     glm::vec3 before = bullet.position;
     bullet.advance(1.0f / 60.0f);
     glm::vec3 travelled = glm::normalize(bullet.position - before);
@@ -500,6 +466,85 @@ TEST(TurretCollision, ray_misses_a_sphere_beyond_the_sensing_radius) {
     EXPECT_TRUE(rayIntersectsSphere(origin, direction, glm::vec3(0.0f, 500.0f, 0.0f), 40.0f, 600.0f));
 }
 
+namespace {
+
+// A target of four models in the way of a bullet that flies along x for half of
+// the update. The nearest model, at -8, is all hull; the others also have, two
+// units behind their hulls, the part that KotOR's bullets hit. Neither game's
+// nearest comes first or last.
+struct TargetFixture : TestScene {
+    TestEngine engine;
+    StubConsole console;
+    Turret::Actor target;
+    Turret::Bullet bullet;
+
+    TargetFixture() {
+        engine.init();
+        for (const auto &[x, hasPart] : {std::pair {0.0f, true}, std::pair {-4.0f, true}, std::pair {-8.0f, false}, std::pair {4.0f, true}}) {
+            auto root = reone::graphics::makeNode(0, "root", false, nullptr);
+            addSquareNode(*root, 1, "hull");
+            if (hasPart) {
+                auto behind = std::make_shared<ModelNode>(2, "behind", glm::vec3(2.0f, 0.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+                root->addChild(behind);
+                addSquareNode(*behind, 3, "hitbullet");
+            }
+            auto model = scene->newModel(std::make_shared<Model>("fighter", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Minigame);
+            model->setLocalTransform(glm::translate(glm::vec3(x, 0.0f, 0.0f)));
+            target.models.push_back(std::move(model));
+        }
+        bullet.sim.previousPosition = glm::vec3(-10.0f, 0.1f, 0.0f);
+        bullet.sim.position = glm::vec3(10.0f, 0.1f, 0.0f);
+        bullet.step = 0.5f;
+    }
+};
+
+} // namespace
+
+TEST(TurretCollision, a_bullet_hits_the_nearest_hull_in_tsl_and_the_nearest_part_for_it_in_kotor) {
+    for (const auto &[id, x, part] : {std::tuple {GameID::TSL, -8.0f, "hull"}, std::tuple {GameID::KotOR, -2.0f, "hitbullet"}}) {
+        SCOPED_TRACE(part);
+        TargetFixture fixture;
+        Game game(id, "", fixture.engine.options(), fixture.engine.services(), fixture.console);
+        const Turret turret(game, fixture.engine.services());
+        fixture.target.object = game.newObject<MinigameObject>(kSceneMain, game, fixture.engine.services());
+        fixture.target.velocity = glm::vec3(0.0f, 0.0f, 0.25f);
+
+        const auto hit = TestGameModule::bulletHits(turret, fixture.bullet, fixture.target, 1.0f);
+
+        ASSERT_TRUE(hit);
+        EXPECT_EQ(part, hit->part);
+        EXPECT_EQ(glm::vec3(-1.0f, 0.0f, 0.0f), hit->normal);
+        EXPECT_NEAR(x, hit->position.x, 1e-5f);
+        // The bullet meets the target where that is on the way up, and the hit
+        // is told for where the target ends up: an eighth of a unit higher at
+        // the start of the bullet's path, and no higher at its end.
+        const float share = (x + 10.0f) / 20.0f;
+        EXPECT_NEAR(0.125f * (1.0f - share), hit->position.z, 1e-5f);
+
+        fixture.bullet.shooter = fixture.target.id();
+        EXPECT_FALSE(TestGameModule::bulletHits(turret, fixture.bullet, fixture.target, 1.0f)) << "its own bullet";
+    }
+}
+
+// They burst when it hits.
+TEST(TurretProjectile, a_bolt_flies_with_its_emitters_off) {
+    TargetFixture fixture;
+    EXPECT_CALL(fixture.engine.sceneModule().graphs(), get(_)).Times(AnyNumber()).WillRepeatedly(ReturnRef(*fixture.scene));
+    auto root = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
+    auto bolt = addSquareNode(*root, 1, "bolt");
+    addEmitterNode(*bolt, 2, "burst", ModelNode::Emitter::UpdateMode::Explosion, 1.0f);
+    EXPECT_CALL(fixture.engine.resourceModule().models(), get("mgb_bolt"))
+        .WillOnce(Return(std::make_shared<Model>("mgb_bolt", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f)));
+    Game game(GameID::KotOR, "", fixture.engine.options(), fixture.engine.services(), fixture.console);
+    Turret turret(game, fixture.engine.services());
+
+    const auto shot = TestGameModule::acquireBulletNode(turret, "mgb_bolt");
+
+    ASSERT_TRUE(shot);
+    EXPECT_FALSE(shot->findPart("burst")->isEnabled());
+    EXPECT_TRUE(shot->findPart("bolt")->isEnabled());
+}
+
 // A destroyed fighter keeps its authored "die" animation on screen for that
 // animation's own length, then everything it owns is retired. Without the
 // retirement the fighter's fx_ref engine flares, lights and emitters survive
@@ -524,14 +569,7 @@ namespace {
 // A fighter shaped like mgf_sithfighter: a hull mesh, an explosion emitter, a
 // reference node the loader hangs an engine flare on, and a plain hook the
 // minigame attaches a gun bank model to.
-struct FighterFixture {
-    MockRenderPipelineFactory pipelineFactory;
-    GraphicsOptions graphicsOpt;
-    TestGraphicsModule graphicsModule;
-    TestAudioModule audioModule;
-    TestResourceModule resourceModule;
-    std::unique_ptr<SceneGraph> scene;
-
+struct FighterFixture : TestScene {
     std::shared_ptr<ModelNode> root;
     std::shared_ptr<Model> model;
     std::shared_ptr<ModelSceneNode> node;
@@ -542,14 +580,6 @@ struct FighterFixture {
     std::shared_ptr<ModelSceneNode> gun;
 
     FighterFixture() {
-        graphicsModule.init();
-        audioModule.init();
-        resourceModule.init();
-        scene = std::make_unique<SceneGraph>("test", pipelineFactory, graphicsOpt,
-                                             graphicsModule.services(),
-                                             audioModule.services(),
-                                             resourceModule.services());
-
         root = std::make_shared<ModelNode>(0, "fighter", glm::vec3(0.0f),
                                            glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
 
@@ -581,11 +611,11 @@ struct FighterFixture {
 
         flareModel = makeSimpleModel("fx_ref");
         flare = makeModelSceneNode(flareModel);
-        node->attach("omenref05", *flare);
+        node->attach("omenref05", flare);
 
         gunModel = makeSimpleModel("mgg_null");
         gun = makeModelSceneNode(gunModel);
-        node->attach("gunbank0", *gun);
+        node->attach("gunbank0", gun);
     }
 
     std::shared_ptr<Model> makeSimpleModel(const std::string &name) {
@@ -597,10 +627,7 @@ struct FighterFixture {
     }
 
     std::shared_ptr<ModelSceneNode> makeModelSceneNode(std::shared_ptr<Model> m) {
-        auto n = std::make_shared<ModelSceneNode>(m, ModelUsage::Creature, *scene,
-                                                  graphicsModule.services(),
-                                                  audioModule.services(),
-                                                  resourceModule.services());
+        auto n = makeNode<ModelSceneNode>(m, ModelUsage::Creature);
         n->init();
         return n;
     }
@@ -608,15 +635,19 @@ struct FighterFixture {
 
 } // namespace
 
-// Rail detachment. Emitter particles are children of the emitter that spawned
-// them, so a wreck still attached to the looping rail hook carries its whole
-// explosion along with it. These cover the transform bookkeeping the detach
-// depends on; the wiring itself is exercised in the engine.
+// Rail detachment. Particles go with the emitter that spawned them, so a wreck
+// still on the looping rail hook carries its whole explosion along with it.
 
 namespace {
 
-// A rail carrying a fighter on its "modelhook", the way loadEnemies builds it.
+// A rail in the scene that carries a fighter with a gun on its "modelhook", as
+// a follower of a turret.
 struct RailFixture : FighterFixture {
+    TestEngine engine;
+    StubConsole console;
+    std::unique_ptr<Game> game;
+    std::unique_ptr<Turret> turret;
+    Turret::Follower follower;
     std::shared_ptr<Model> railModel;
     std::shared_ptr<ModelSceneNode> rail;
 
@@ -629,7 +660,17 @@ struct RailFixture : FighterFixture {
         railModel = std::make_shared<Model>("m12ab_mgt02", 0, railRoot,
                                             std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
         rail = makeModelSceneNode(railModel);
-        rail->attach("modelhook", *node);
+        rail->hang("modelhook", node);
+        scene->addRoot(rail);
+
+        engine.init();
+        EXPECT_CALL(engine.sceneModule().graphs(), get(_)).Times(AnyNumber()).WillRepeatedly(ReturnRef(*scene));
+        game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), engine.services(), console);
+        turret = std::make_unique<Turret>(*game, engine.services());
+        follower.trackNode = rail;
+        follower.models.push_back(node);
+        follower.gunBanks.emplace_back(MinigameGunBankSpec());
+        follower.gunBanks.back().modelNode = gun;
     }
 
     // Where the rail's hook has carried the fighter to.
@@ -638,7 +679,7 @@ struct RailFixture : FighterFixture {
     }
 
     void moveRail(const glm::vec3 &to) {
-        rail->getNodeByName("modelhook")->setLocalTransform(glm::translate(to));
+        holdNode(*rail, "modelhook", {.place = to});
     }
 };
 
@@ -647,12 +688,8 @@ struct RailFixture : FighterFixture {
 TEST(TurretDestruction, a_wreck_keeps_the_pose_it_died_in_when_it_leaves_the_rail) {
     RailFixture fixture;
     fixture.moveRail(glm::vec3(40.0f, 12.0f, -3.0f));
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
 
-    // What detachEnemyFromTrack does: capture the world pose, drop the hook
-    // attachment, then re-root at that pose.
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
 
     EXPECT_NEAR(fixture.fighterWorldPos().x, 40.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().y, 12.0f, 1e-4f);
@@ -662,9 +699,7 @@ TEST(TurretDestruction, a_wreck_keeps_the_pose_it_died_in_when_it_leaves_the_rai
 TEST(TurretDestruction, the_rail_no_longer_carries_a_detached_wreck) {
     RailFixture fixture;
     fixture.moveRail(glm::vec3(40.0f, 12.0f, -3.0f));
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
 
     // The rail keeps looping; the wreck must not follow it any more.
     fixture.moveRail(glm::vec3(500.0f, -250.0f, 90.0f));
@@ -672,6 +707,38 @@ TEST(TurretDestruction, the_rail_no_longer_carries_a_detached_wreck) {
     EXPECT_NEAR(fixture.fighterWorldPos().x, 40.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().y, 12.0f, 1e-4f);
     EXPECT_NEAR(fixture.fighterWorldPos().z, -3.0f, 1e-4f);
+}
+
+TEST(TurretDestruction, a_follower_that_is_released_goes_with_its_rail_and_all_on_it) {
+    RailFixture fixture;
+    const std::vector<std::weak_ptr<ModelSceneNode>> models {fixture.rail, fixture.node, fixture.gun, fixture.flare};
+    for (auto *held : {&fixture.rail, &fixture.node, &fixture.gun, &fixture.flare}) {
+        held->reset();
+    }
+    for (const auto &model : models) {
+        ASSERT_FALSE(model.expired());
+    }
+
+    TestGameModule::releaseFollowerNodes(*fixture.turret, fixture.follower);
+
+    EXPECT_TRUE(standingModels(*fixture.scene).empty());
+    for (const auto &model : models) {
+        EXPECT_TRUE(model.expired());
+    }
+}
+
+TEST(TurretGuns, a_gun_swapped_in_takes_the_place_of_the_last) {
+    RailFixture fixture;
+    const std::weak_ptr<ModelSceneNode> last = std::exchange(fixture.gun, nullptr);
+    EXPECT_CALL(fixture.engine.resourceModule().models(), get("mgg_new")).WillOnce(Return(fixture.makeSimpleModel("mgg_new")));
+
+    auto &bank = fixture.follower.gunBanks.front();
+    fixture.turret->setGunModel(fixture.follower, bank, "mgg_new");
+
+    EXPECT_TRUE(last.expired());
+    ASSERT_TRUE(bank.modelNode);
+    EXPECT_EQ("mgg_new", bank.modelNode->model().name());
+    EXPECT_EQ(bank.modelNode.get(), fixture.node->getAttachment("gunbank0"));
 }
 
 TEST(TurretDestruction, a_live_fighter_still_rides_its_rail) {
@@ -686,16 +753,14 @@ TEST(TurretDestruction, a_live_fighter_still_rides_its_rail) {
 
 TEST(TurretDestruction, detaching_leaves_the_death_effects_running) {
     RailFixture fixture;
-    glm::mat4 atDeath = fixture.node->absoluteTransform();
-    fixture.rail->getNodeByName("modelhook")->removeAllChildren();
-    fixture.node->setLocalTransform(atDeath);
+    TestGameModule::detachFromTrack(*fixture.turret, fixture.follower);
     turretDisableReferenceAttachments(*fixture.node);
 
     // Only the engine flare goes out. The explosion emitter, the hull and the
     // wreck itself must all survive the detach so the blast can play.
     EXPECT_TRUE(fixture.node->isEnabled());
-    EXPECT_TRUE(fixture.node->getNodeByName("explode")->isEnabled());
-    EXPECT_TRUE(fixture.node->getNodeByName("sith_wing")->isEnabled());
+    EXPECT_TRUE(fixture.node->findPart("explode")->isEnabled());
+    EXPECT_TRUE(fixture.node->findPart("sith_wing")->isEnabled());
     EXPECT_FALSE(fixture.flare->isEnabled());
 }
 
@@ -718,8 +783,8 @@ TEST(TurretDestruction, the_hull_survives_for_its_death_animation) {
     // attachments are switched off.
     EXPECT_TRUE(fighter.node->isEnabled());
     EXPECT_TRUE(fighter.gun->isEnabled());
-    EXPECT_TRUE(fighter.node->getNodeByName("sith_wing")->isEnabled());
-    EXPECT_TRUE(fighter.node->getNodeByName("explode")->isEnabled());
+    EXPECT_TRUE(fighter.node->findPart("sith_wing")->isEnabled());
+    EXPECT_TRUE(fighter.node->findPart("explode")->isEnabled());
 }
 
 TEST(TurretDestruction, disabling_the_flare_twice_is_harmless) {

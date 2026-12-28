@@ -1,25 +1,40 @@
 /* Copyright (c) 2026 The reone project contributors */
 
+#include <chrono>
+#include <thread>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "../fixtures/archive.h"
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/modelfiles.h"
 #include "../fixtures/scene.h"
+#include "../fixtures/system.h"
 
+#include "reone/game/action/wait.h"
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/graphics/format/tgareader.h"
+#include "reone/graphics/model.h"
+#include "reone/graphics/options.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/layout.h"
+#include "reone/resource/provider/models.h"
+#include "reone/resource/provider/textures.h"
+#include "reone/resource/replacementresources.h"
+#include "reone/resource/replacements.h"
 #include "reone/resource/saveworkingstate.h"
 #include "reone/scene/node/camera.h"
+#include "reone/system/jobs.h"
 #include "reone/system/stream/memoryinput.h"
+#include "reone/system/stream/memoryoutput.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -96,6 +111,10 @@ void reone::game::TestGameModule::processPendingSave(Game &game) {
     game.processPendingSave();
 }
 
+LoadScreenHints &reone::game::TestGameModule::loadScreenHints(Game &game) {
+    return game._loadScreenHints;
+}
+
 std::shared_ptr<const SaveWorkingState>
 reone::game::TestGameModule::prepareCurrentModuleWorkingState(
     Game &game, const std::string &destination) {
@@ -132,6 +151,18 @@ void reone::game::TestGameModule::clearSnapshotPlayers(Game &game) {
 void reone::game::TestGameModule::setTransitionInProgress(
     Game &game, bool inProgress) {
     game._transitionInProgress = inProgress;
+}
+
+int reone::game::TestGameModule::loadFrames(const Game &game) {
+    return game._loadFrames;
+}
+
+std::chrono::steady_clock::duration reone::game::TestGameModule::longestLoadGap(const Game &game) {
+    return game._longestLoadGap;
+}
+
+void reone::game::TestGameModule::retireActiveModule(Game &game) {
+    game.retireActiveModuleRuntime();
 }
 
 void reone::game::TestGameModule::setSaveInProgress(
@@ -183,6 +214,10 @@ SaveWideSnapshotResult saveWideSnapshot(
 struct SaveFixture : Test {
     void SetUp() override {
         engine.init();
+        // A save shows the module's load screen; these tests are about what a
+        // save and a load do, not what they draw: the fixture has no scene to
+        // render.
+        engine.options().graphics.sceneRender = false;
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sceneGraph));
         portraitRows.push_back({"po_live_player", 0, -1, -1, true, 0});
@@ -194,6 +229,13 @@ struct SaveFixture : Test {
         // A failed load lands on the main menu.
         TestGameModule::installMainMenu(*game);
         area = game->newArea();
+        // A game update frames the area's third-person camera, so the area has
+        // its cameras, each with a scene node.
+        ON_CALL(sceneGraph, newCamera()).WillByDefault(Invoke([this]() {
+            return std::make_shared<scene::CameraSceneNode>(
+                sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
+        }));
+        area->initCameras(glm::vec3(0.0f), 0.0f);
         player = game->newCreature();
         TestGameModule::setPortraitRow(*player, portraitRows.front());
         TestGameModule::configureModuleSnapshot(
@@ -343,6 +385,95 @@ TEST_F(SaveFixture, first_unsaved_manual_save_is_deferred_and_adopted_without_re
     EXPECT_EQ(42u, terminalResults[0].slot);
 }
 
+TEST_F(SaveFixture, a_save_shows_only_the_party_it_has_now) {
+    // The game was loaded from a save that showed two companions, who have
+    // since left the party.
+    auto nfo = Gff::Builder()
+                   .field(Gff::Field::newResRef("PORTRAIT0", "po_old_player"))
+                   .field(Gff::Field::newResRef("PORTRAIT1", "po_old_companion1"))
+                   .field(Gff::Field::newResRef("PORTRAIT2", "po_old_companion2"))
+                   .field(Gff::Field::newByte("LIVECONTENT", 2))
+                   .build();
+    game->captureSaveResourceShadow({SaveResourceKind::Nfo, {}}, *nfo);
+
+    game->requestManualSave(42, "Alone");
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(1, capturedMetadata.size());
+    EXPECT_EQ("po_live_player", capturedMetadata[0].portraits[0]);
+    EXPECT_EQ("", capturedMetadata[0].portraits[1]);
+    EXPECT_EQ("", capturedMetadata[0].portraits[2]);
+    // The loaded game's content is still carried over.
+    EXPECT_EQ(2, capturedMetadata[0].liveContent);
+}
+
+// A save takes a hint, a gameplay hint until the game in progress holds the
+// module's state, and keeps the turns past it.
+TEST_F(SaveFixture, a_save_takes_a_hint_before_it_keeps_the_turns) {
+    auto table = TwoDA::Builder()
+                     .columns({"gameplayhint", "storyhint"})
+                     .row({"10", "20"})
+                     .row({"11", "21"})
+                     .row({"12", "22"})
+                     .build();
+    auto &hints = TestGameModule::loadScreenHints(*game);
+    hints.load(*table, std::nullopt);
+    ASSERT_EQ(10, hints.nextGameplayHint());
+
+    ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(1, capturedMetadata.size());
+    EXPECT_EQ(2, capturedMetadata[0].gameplayHint);
+    EXPECT_EQ(0, capturedMetadata[0].storyHint);
+    EXPECT_EQ(12, hints.nextGameplayHint());
+}
+
+// Quitting while a save is checked, or a frame that can't be shown then, is no
+// reason to leave the save half in its place.
+TEST_F(SaveFixture, quitting_or_a_failed_frame_while_a_save_is_checked_waits_for_its_end) {
+    int frames = 0;
+    bool quit = true;
+    game->setLoadFramePump([&]() -> bool {
+        ++frames;
+        if (!quit) {
+            throw std::runtime_error("injected frame failure");
+        }
+        return false;
+    });
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &moduleName) {
+        return moduleSnapshot(moduleName);
+    };
+    seams.captureSaveWide = [](const Game &, SaveMetadataInput) {
+        return saveWideSnapshot();
+    };
+    int framesBefore = 0;
+    int framesAfter = 0;
+    seams.publish = [&](SaveSlotPackageInput input) {
+        framesBefore = frames;
+        input.onStep();
+        framesAfter = frames;
+        SaveSlotPublishResult result;
+        result.publishedSlot = input.target;
+        result.committedWorkingState = std::make_shared<const SaveWorkingState>();
+        result.durable = true;
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    for (int saves = 1; saves <= 2; ++saves) {
+        ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+        TestGameModule::processPendingSave(*game);
+
+        EXPECT_GT(framesAfter, framesBefore);
+        ASSERT_TRUE(game->lastSaveResult());
+        EXPECT_EQ(SaveStatus::DurableSuccess, game->lastSaveResult()->status);
+        EXPECT_EQ(saves, publishedAdoptions);
+        quit = false;
+    }
+}
+
 TEST_F(SaveFixture, developer_request_reports_one_deferred_completion) {
     TestGameModule::initConsole(*game);
 
@@ -427,6 +558,37 @@ TEST_F(SaveFixture, quick_auto_same_slot_overwrite_and_save_as_keep_source_coher
     EXPECT_LT(terminalResults[1].requestId, terminalResults[2].requestId);
     EXPECT_LT(terminalResults[2].requestId, terminalResults[3].requestId);
     EXPECT_LT(terminalResults[3].requestId, terminalResults[4].requestId);
+}
+
+TEST_F(SaveFixture, save_goes_to_the_directory_its_slot_has_whatever_the_suffix) {
+    auto addSave = [this](const std::string &directoryName) {
+        auto directory = root.path / "saves" / directoryName;
+        std::filesystem::create_directories(directory);
+        test::detail::writeFile(directory / "SAVEGAME.sav", "x");
+        auto nfo = Gff::Builder().field(Gff::Field::newCExoString("SAVEGAMENAME", "Named")).build();
+        const auto bytes = GffWriter(GffFileFormat::v32("NFO "), *nfo).toBytes();
+        test::detail::writeFile(directory / "savenfo.res", std::string(bytes.begin(), bytes.end()));
+    };
+    addSave("000000 - Renamed quicksave");
+    addSave("000001 Renamed autosave");
+    addSave("000010 - Renamed by hand");
+    addSave("000011");
+
+    ASSERT_EQ(SaveStatus::Accepted, game->requestQuickSave().status);
+    TestGameModule::processPendingSave(*game);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestAutoSave().status);
+    TestGameModule::processPendingSave(*game);
+    ASSERT_EQ(SaveStatus::Accepted, game->requestSave({SaveKind::Developer, 10, "Console", true}).status);
+    TestGameModule::processPendingSave(*game);
+    // A new save goes into its own folder, beside another of its number.
+    ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(11, "Manual").status);
+    TestGameModule::processPendingSave(*game);
+
+    ASSERT_EQ(4u, packageTargets.size());
+    EXPECT_EQ("000000 - Renamed quicksave", packageTargets[0].directory.filename());
+    EXPECT_EQ("000001 Renamed autosave", packageTargets[1].directory.filename());
+    EXPECT_EQ("000010 - Renamed by hand", packageTargets[2].directory.filename());
+    EXPECT_EQ("000011 - Game10", packageTargets[3].directory.filename());
 }
 
 TEST_F(SaveFixture, loose_passthrough_comes_only_from_the_current_source_slot) {
@@ -745,6 +907,759 @@ TEST_F(SaveFixture, transition_snapshot_failure_aborts_before_source_teardown) {
     EXPECT_EQ(0, workingAdoptions);
 }
 
+// The loading picture is shown before the work of leaving a module starts,
+// and that work finds the module's screen as it was: a load it gives up has
+// nothing to put back.
+TEST_F(SaveFixture, loading_picture_is_up_through_the_leaving_work_with_the_screen_as_it_was) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    int framesBeforeSnapshot = 0;
+    auto screenAtSnapshot = Game::Screen::None;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &game, const std::string &) {
+        framesBeforeSnapshot = frames;
+        screenAtSnapshot = game.currentScreen();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, screenAtSnapshot);
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// Leaving a module brings the loading picture up once: no second first frame
+// is shown before the load commits, by when the screen is the loading screen
+// whatever the leaving work opened.
+TEST_F(SaveFixture, loading_picture_comes_up_once_and_the_loading_screen_replaces_what_the_leaving_work_opened) {
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [this](const Game &, const std::string &moduleName) {
+        // As an exit script that opens the party selection does.
+        TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::PartySelection));
+        return moduleSnapshot(moduleName);
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    int framesBeforeCommit = 0;
+    auto screenAtCommit = Game::Screen::None;
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, commitModuleLoad(_))
+        .WillOnce(Invoke([&](std::unique_ptr<PreparedModuleLoad>) {
+            framesBeforeCommit = frames;
+            screenAtCommit = game->currentScreen();
+            throw ResourceNotFoundException("stop at the commit");
+        }));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, framesBeforeCommit);
+    EXPECT_EQ(Game::Screen::Loading, screenAtCommit);
+}
+
+// Quitting as the loading screen comes up gives the load up before any of the
+// leaving work has run.
+TEST_F(SaveFixture, quitting_as_the_loading_screen_comes_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return false;
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A loading screen that fails to come up gives the load up as the leaving
+// work does: the game stays in the module it was leaving.
+TEST_F(SaveFixture, loading_screen_that_fails_to_come_up_leaves_the_module_untouched) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::InGame));
+    auto sourceModule = game->module();
+    int frames = 0;
+    game->setLoadFramePump([&frames]() -> bool {
+        ++frames;
+        throw std::runtime_error("injected frame failure");
+    });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_TRUE(game->hasPlayableRuntimeSession());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A loading screen that will not load leaves the load's frames empty: the
+// screen being left is not drawn in its place, and is drawn again once the
+// load is over.
+TEST_F(SaveFixture, load_frames_stay_empty_without_a_loading_screen_and_the_screen_draws_again_after) {
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::MainMenu));
+    int screenDraws = 0;
+    EXPECT_CALL(engine.graphicsModule().uniforms(), setGlobals(_))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&screenDraws](const auto &) { ++screenDraws; }));
+    int frames = 0;
+    game->setLoadFramePump([&]() {
+        ++frames;
+        game->renderLoadFrame();
+        return true;
+    });
+    int drawsAtSnapshot = -1;
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [&](const Game &, const std::string &) {
+        drawsAtSnapshot = screenDraws;
+        game->renderLoadFrame();
+        ModuleSnapshotResult result;
+        result.error = ModuleSnapshotError::EncodingFailure;
+        result.message = "injected snapshot failure";
+        return result;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+
+    EXPECT_EQ(1, frames);
+    EXPECT_EQ(0, drawsAtSnapshot);
+    EXPECT_EQ(0, screenDraws);
+    game->renderLoadFrame();
+    EXPECT_EQ(1, screenDraws);
+}
+
+// A preparation the test finishes when it chooses.
+struct HeldPreparation : IModulePreparation {
+    struct State {
+        std::string module;
+        std::unique_ptr<PreparedModuleLoad> candidate;
+        std::exception_ptr failure;
+        int polls {0};
+        bool letGo {false};
+    };
+
+    explicit HeldPreparation(std::shared_ptr<State> state) :
+        state(std::move(state)) {
+    }
+    ~HeldPreparation() override { state->letGo = true; }
+
+    std::unique_ptr<PreparedModuleLoad> poll() override {
+        ++state->polls;
+        if (state->failure) {
+            std::rethrow_exception(state->failure);
+        }
+        return std::move(state->candidate);
+    }
+    std::unique_ptr<PreparedModuleLoad> wait() override { return poll(); }
+
+    std::shared_ptr<State> state;
+};
+
+struct TransitionFixture : SaveFixture {
+    void SetUp() override {
+        SaveFixture::SetUp();
+        EXPECT_CALL(engine.resourceModule().director(), beginModulePreparation(_, _))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](const std::string &name, std::shared_ptr<const SaveWorkingState>) {
+                begun.push_back(std::make_shared<HeldPreparation::State>());
+                begun.back()->module = name;
+                return std::make_unique<HeldPreparation>(begun.back());
+            }));
+        EXPECT_CALL(engine.guiModule().guis(), updateClock(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](float dt) { guiClock += dt; }));
+    }
+
+    // The fixture has no area to build: a load is followed as far as its
+    // commit, which says what was published and ends it there.
+    void stopAtCommit() {
+        EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_))
+            .WillOnce(Invoke([this](std::unique_ptr<PreparedModuleLoad> candidate) {
+                committedModules.push_back(candidate->moduleName());
+                throw ResourceNotFoundException("stop at the commit");
+            }));
+    }
+
+    void finish(HeldPreparation::State &state) {
+        state.candidate = PreparedModuleLoadTestFactory::validated(
+            state.module, destinationIfo, destinationAre, destinationGit);
+    }
+
+    // The destination's layout names three rooms, each read slower than a
+    // step is given, so that every frame reads one. The fixture still has no
+    // area to build: reading the last room ends the load there, at the main
+    // menu, which asks for the model of its view. A second module committed
+    // after it is stopped at its commit.
+    void stopAtLastRoom() {
+        for (const char *name : {"room_a", "room_b", "room_c"}) {
+            layout->rooms.push_back({name, glm::vec3(0.0f)});
+        }
+        EXPECT_CALL(engine.resourceModule().layouts(), get("area_b"))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(layout));
+        EXPECT_CALL(engine.resourceModule().models(), get("mainmenu")).Times(AnyNumber());
+        EXPECT_CALL(engine.resourceModule().models(), get(StartsWith("room_")))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](const std::string &name) -> std::shared_ptr<graphics::Model> {
+                roomsRead.push_back(name);
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                if (name == "room_c") {
+                    throw ResourceNotFoundException("stop at the last room");
+                }
+                return nullptr;
+            }));
+        EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_))
+            .Times(AtMost(2))
+            .WillOnce(Invoke([this](std::unique_ptr<PreparedModuleLoad> candidate) {
+                committedModules.push_back(candidate->moduleName());
+            }))
+            .WillOnce(Invoke([this](std::unique_ptr<PreparedModuleLoad> candidate) {
+                committedModules.push_back(candidate->moduleName());
+                throw ResourceNotFoundException("stop at the commit");
+            }));
+    }
+
+    // Takes a scheduled transition to module_b past the leaving of its
+    // source, into the frames that read its rooms.
+    void leaveForModuleB() {
+        game->scheduleModuleTransition("module_b", "");
+        game->update(0.25f);
+        finish(*begun[0]);
+        game->update(0.25f);
+    }
+
+    // Ends the game and says whether the transition's preparation had been
+    // let go by the time the game let go of the mixer, which its destructor
+    // does while every part of the game is still there.
+    bool letGoBeforeTheServicesWhenTheGameEnds() {
+        bool letGo = false;
+        EXPECT_CALL(engine.audioModule().mixer(), setObstructionTest(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([&](auto) { letGo = begun[0]->letGo; }));
+        area.reset();
+        player.reset();
+        game.reset();
+        return letGo;
+    }
+
+    std::vector<std::shared_ptr<HeldPreparation::State>> begun;
+    std::vector<std::string> committedModules;
+    std::shared_ptr<Layout> layout {std::make_shared<Layout>()};
+    std::vector<std::string> roomsRead;
+    float guiClock {0.0f};
+};
+
+// A scheduled transition is taken up and its destination prepared while the
+// frames go on: the module being left is held as it is, with none of the
+// leaving work done, until the destination is there.
+TEST_F(TransitionFixture, scheduled_transition_waits_for_its_destination_with_the_world_held_and_the_frames_going_on) {
+    auto sourceModule = game->module();
+    const auto worldTime = game->worldTimeMilliseconds();
+    stopAtCommit();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    const float clockAtTakeUp = guiClock;
+    game->update(0.25f);
+    game->update(0.25f);
+
+    ASSERT_EQ(1u, begun.size());
+    EXPECT_TRUE(game->isTransitionPending());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_EQ(worldTime, game->worldTimeMilliseconds());
+    EXPECT_FLOAT_EQ(clockAtTakeUp + 0.5f, guiClock);
+    EXPECT_EQ(3, begun[0]->polls);
+
+    finish(*begun[0]);
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+    EXPECT_EQ(1u, capturedGroups.size());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+}
+
+// Only the request the game still stands by publishes: asked for a module,
+// then another, then the first again, the earlier requests are let go, and
+// the first one's destination turning up last changes nothing.
+TEST_F(TransitionFixture, superseded_transition_is_let_go_and_its_destination_never_published) {
+    stopAtCommit();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    game->scheduleModuleTransition("module_c", "");
+    game->update(0.25f);
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+
+    ASSERT_EQ(3u, begun.size());
+    EXPECT_TRUE(begun[0]->letGo);
+    EXPECT_TRUE(begun[1]->letGo);
+    EXPECT_FALSE(begun[2]->letGo);
+    EXPECT_TRUE(game->isTransitionPending());
+
+    finish(*begun[2]);
+    game->update(0.25f);
+    finish(*begun[0]);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+    EXPECT_EQ(1, begun[0]->polls);
+    EXPECT_EQ(1u, capturedGroups.size());
+}
+
+// A transition taken up in a session does not outlive it: a game restored or
+// ended meanwhile lets the request go, with none of the leaving work done.
+TEST_F(TransitionFixture, transition_taken_up_is_let_go_when_its_session_ends) {
+    EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_)).Times(0);
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    ASSERT_TRUE(game->isTransitionPending());
+
+    game->resetGame();
+    finish(*begun[0]);
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    ASSERT_EQ(1u, begun.size());
+    EXPECT_TRUE(begun[0]->letGo);
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
+// A transition whose source module is retired while it waits, in the same
+// session, is let go: the destination prepared for it is never published.
+// Its scheduling still stands, so it is taken up again, with no module to
+// leave, and that request may publish.
+TEST_F(TransitionFixture, transition_whose_source_is_retired_while_it_waits_is_let_go) {
+    stopAtCommit();
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    ASSERT_EQ(1u, begun.size());
+    const std::weak_ptr<Module> source = game->module();
+    const auto session = TestGameModule::runtimeSessionGeneration(*game);
+
+    TestGameModule::retireActiveModule(*game);
+    ASSERT_TRUE(source.expired());
+    ASSERT_EQ(session, TestGameModule::runtimeSessionGeneration(*game));
+    finish(*begun[0]);
+    game->update(0.25f);
+
+    EXPECT_TRUE(begun[0]->letGo);
+    EXPECT_EQ(1, begun[0]->polls);
+    EXPECT_TRUE(committedModules.empty());
+    ASSERT_EQ(2u, begun.size());
+    ASSERT_TRUE(game->isTransitionPending());
+
+    finish(*begun[1]);
+    game->update(0.25f);
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+}
+
+// A destination that cannot be prepared ends the transition where it was
+// taken up, and the wait for it reaches neither clock, however many frames it
+// took: the module lives through the frame it was taken up in and no more.
+TEST_F(TransitionFixture, transition_whose_destination_fails_leaves_the_module_untouched) {
+    auto sourceModule = game->module();
+    const auto worldTime = game->worldTimeMilliseconds();
+    EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_)).Times(0);
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    ASSERT_TRUE(game->isTransitionPending());
+    (void)game->consumeTimingDiscontinuity();
+    game->update(0.5f);
+    game->update(0.125f);
+
+    begun[0]->failure = std::make_exception_ptr(ResourceNotFoundException("destination missing"));
+    // The frame goes on in the module once the request has ended. The
+    // fixture's party cannot stand a frame of the world, so it is held as a
+    // loading screen holds it.
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::Loading));
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+    EXPECT_EQ(sourceModule, game->module());
+    EXPECT_TRUE(capturedGroups.empty());
+    EXPECT_TRUE(game->hasPlayableRuntimeSession());
+    EXPECT_EQ(worldTime, game->worldTimeMilliseconds());
+    EXPECT_FLOAT_EQ(0.25f, game->worldClockStep());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
+// The world's clock takes no step in a frame a transition holds, whether it
+// waits or reads its rooms, however long the frame is and whatever the last
+// frame played gave. The module it could not leave then goes through the time
+// of the frame it was first taken up in, a newer scheduling having taken its
+// place or not.
+TEST_F(TransitionFixture, frames_a_transition_holds_give_the_world_no_step) {
+    stopAtLastRoom();
+    // The fixture's party cannot stand a frame of the world, so it is held as
+    // a loading screen holds it.
+    TestGameModule::setCurrentScreen(*game, static_cast<int>(Game::Screen::Loading));
+    game->update(0.5f);
+    ASSERT_FLOAT_EQ(0.5f, game->worldClockStep());
+
+    game->scheduleModuleTransition("module_b", "");
+    for (const float frameTime : {0.25f, 0.125f, 1.0f}) {
+        game->update(frameTime);
+        ASSERT_TRUE(game->isTransitionPending());
+        EXPECT_FLOAT_EQ(0.0f, game->worldClockStep());
+    }
+    game->scheduleModuleTransition("module_c", "");
+    game->update(0.5f);
+    ASSERT_EQ(2u, begun.size());
+    EXPECT_FLOAT_EQ(0.0f, game->worldClockStep());
+    begun[1]->failure = std::make_exception_ptr(ResourceNotFoundException("destination missing"));
+    game->update(0.125f);
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_FLOAT_EQ(0.25f, game->worldClockStep());
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    finish(*begun[2]);
+    for (const float frameTime : {0.125f, 0.5f}) {
+        game->update(frameTime);
+        ASSERT_TRUE(game->isTransitionPending());
+        EXPECT_FALSE(game->module());
+        EXPECT_FLOAT_EQ(0.0f, game->worldClockStep());
+    }
+}
+
+// A fade the area's music left under way goes on in the frames a transition
+// holds, as in a load's own: by the clock, however many frames there are, and
+// to its end and no sooner.
+TEST_F(TransitionFixture, fades_go_on_in_the_frames_a_transition_holds) {
+    std::vector<std::shared_ptr<audio::AudioSource>> tracks;
+    EXPECT_CALL(engine.audioModule().mixer(), play(_, _, _, _, _, _, _, _))
+        .Times(AnyNumber())
+        .WillRepeatedly(InvokeWithoutArgs([&tracks]() {
+            tracks.push_back(std::make_shared<audio::AudioSource>(audio::silentClip()));
+            tracks.back()->startPaused();
+            return tracks.back();
+        }));
+    const auto advanceClock = [this](uint32_t milliseconds) {
+        static_cast<MockClock &>(engine.services().system.clock).now += uint64_t {milliseconds} * 1000;
+    };
+    stopAtLastRoom();
+
+    // While it waits: a fade begun before, over frames of uneven lengths, two
+    // of them with no time between.
+    game->areaMusic().playDialogAmbientTrack("dlg_one");
+    game->areaMusic().fadeDialogAmbientTrack();
+    const auto waiting = tracks.back();
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.016f);
+    for (const uint32_t step : {16u, 0u, 300u, 183u}) {
+        advanceClock(step);
+        game->update(step / 1000.0f);
+        ASSERT_TRUE(game->isTransitionPending());
+        EXPECT_TRUE(waiting->isPlaying());
+    }
+    advanceClock(1);
+    game->update(0.001f);
+    ASSERT_TRUE(game->isTransitionPending());
+    EXPECT_FALSE(waiting->isPlaying());
+
+    // While it reads its rooms: the fade that leaving the module begins.
+    game->areaMusic().playDialogAmbientTrack("dlg_two");
+    const auto leaving = tracks.back();
+    finish(*begun[0]);
+    game->update(0.016f);
+    ASSERT_TRUE(game->isTransitionPending());
+    ASSERT_FALSE(game->module());
+    EXPECT_TRUE(leaving->isPlaying());
+    advanceClock(500);
+    game->update(0.5f);
+    ASSERT_TRUE(game->isTransitionPending());
+    EXPECT_FALSE(leaving->isPlaying());
+}
+
+// The sources may change while a destination waits. It is prepared again
+// after the leaving work, as a destination prepared before it always is.
+TEST_F(TransitionFixture, destination_gone_stale_while_it_waited_is_prepared_again_after_the_leaving_work) {
+    auto &director = engine.resourceModule().director();
+    std::vector<std::string> order;
+    EXPECT_CALL(director, isPreparationStale(_, _)).WillOnce(Return(true));
+    EXPECT_CALL(director, prepareModuleLoad("module_b", _))
+        .WillOnce(Invoke([&](const std::string &name, std::shared_ptr<const SaveWorkingState>) {
+            order.push_back(capturedGroups.empty() ? "prepared before leaving" : "prepared after leaving");
+            return PreparedModuleLoadTestFactory::validated(name, destinationIfo, destinationAre, destinationGit);
+        }));
+    stopAtCommit();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    finish(*begun[0]);
+    game->update(0.25f);
+
+    EXPECT_EQ(std::vector<std::string> {"prepared after leaving"}, order);
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+}
+
+// A destination prepared again lets go of the candidate it replaces first,
+// with the reading of that candidate's room models, so the two readings never
+// hold the budget at once.
+TEST_F(TransitionFixture, destination_prepared_again_lets_go_of_the_candidate_it_replaces_first) {
+    auto &director = engine.resourceModule().director();
+    JobService jobs;
+    auto roomModels = std::make_shared<ModelPreparation>(
+        jobs, std::make_shared<MemoryBudget>(1024), std::make_shared<NiceMock<MockResources>>(), std::vector<std::string> {}, 1);
+    std::weak_ptr<ModelPreparation> replaced = roomModels;
+    std::vector<bool> replacedGone;
+    EXPECT_CALL(director, isPreparationStale(_, _)).WillOnce(Return(true));
+    EXPECT_CALL(director, prepareModuleLoad("module_b", _))
+        .WillOnce(Invoke([&](const std::string &name, std::shared_ptr<const SaveWorkingState>) {
+            replacedGone.push_back(replaced.expired());
+            return PreparedModuleLoadTestFactory::validated(name, destinationIfo, destinationAre, destinationGit);
+        }));
+    stopAtCommit();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    finish(*begun[0]);
+    begun[0]->candidate = PreparedModuleLoadTestFactory::withRoomModels(std::move(begun[0]->candidate), std::move(roomModels));
+    game->update(0.25f);
+
+    EXPECT_EQ(std::vector<bool> {true}, replacedGone);
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+}
+
+// The leaving work runs authored script. A session that ends in it takes the
+// transition with it at the last point it can be given up: nothing of the
+// destination is published.
+TEST_F(TransitionFixture, transition_whose_session_ends_in_its_leaving_work_publishes_nothing) {
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, isPreparationStale(_, _))
+        .WillOnce(Invoke([this](const PreparedModuleLoad &, const std::shared_ptr<const SaveWorkingState> &) {
+            game->resetGame();
+            return false;
+        }));
+    EXPECT_CALL(director, commitModuleLoad(_)).Times(0);
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    finish(*begun[0]);
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(1u, capturedGroups.size());
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+}
+
+// Once the source module is left, the destination's rooms are read a step a
+// frame: the frames go on, with no module for them to reach, the world's
+// clock held and nothing saved, and the leaving work is not done again. The
+// source is whole while its destination is prepared, and gone once left.
+TEST_F(TransitionFixture, load_reads_its_rooms_a_frame_at_a_time_with_no_world_to_reach) {
+    const auto worldTime = game->worldTimeMilliseconds();
+    const float clock = guiClock;
+    const std::weak_ptr<Module> source = game->module();
+    stopAtLastRoom();
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    EXPECT_FALSE(source.expired());
+    finish(*begun[0]);
+    game->update(0.25f);
+    ASSERT_TRUE(game->isTransitionPending());
+    EXPECT_TRUE(source.expired());
+    int frames = 2;
+    while (game->isTransitionPending()) {
+        ASSERT_LT(frames, 50);
+        EXPECT_FALSE(game->module());
+        EXPECT_EQ(worldTime, game->worldTimeMilliseconds());
+        EXPECT_NE(SaveStatus::Accepted, game->requestAutoSave().status);
+        game->update(0.25f);
+        ++frames;
+    }
+
+    EXPECT_THAT(roomsRead, ElementsAre("room_a", "room_b", "room_c"));
+    EXPECT_GE(frames, 4);
+    EXPECT_FLOAT_EQ(clock + 0.25f * frames, guiClock);
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+    EXPECT_EQ(1u, capturedGroups.size());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
+// The frames the main loop presents between a load's steps are the load's, as
+// the ones it presents itself are. Each adds one and ends the gap before it,
+// which runs from the end of one presentation to the start of the next draw.
+// An update alone adds none.
+TEST_F(TransitionFixture, frames_presented_between_two_steps_count_as_the_loads) {
+    int presented = 0;
+    game->setLoadFramePump([&presented]() {
+        ++presented;
+        return true;
+    });
+    stopAtLastRoom();
+    leaveForModuleB();
+    ASSERT_TRUE(game->isTransitionPending());
+    ASSERT_GT(presented, 0);
+    EXPECT_EQ(presented, TestGameModule::loadFrames(*game));
+    // The leaving can use up the step before any room is read.
+    if (roomsRead.empty()) {
+        game->update(0.25f);
+    }
+    ASSERT_EQ(1u, roomsRead.size());
+    EXPECT_EQ(presented, TestGameModule::loadFrames(*game));
+
+    game->render();
+    const auto firstEnding = std::chrono::steady_clock::now();
+    game->framePresented();
+    const auto firstEnded = std::chrono::steady_clock::now();
+    EXPECT_EQ(presented + 1, TestGameModule::loadFrames(*game));
+
+    game->update(0.25f);
+    ASSERT_EQ(2u, roomsRead.size());
+    EXPECT_EQ(presented + 1, TestGameModule::loadFrames(*game));
+    const auto before = TestGameModule::longestLoadGap(*game);
+    const auto secondBeginning = std::chrono::steady_clock::now();
+    game->render();
+    const auto secondBegun = std::chrono::steady_clock::now();
+    game->framePresented();
+
+    EXPECT_EQ(presented + 2, TestGameModule::loadFrames(*game));
+    // The gap before the second frame is the time between the two, the room
+    // read included, as far as it can be seen from here.
+    const auto gap = TestGameModule::longestLoadGap(*game);
+    EXPECT_GE(gap, secondBeginning - firstEnded);
+    EXPECT_LE(gap, std::max(before, secondBegun - firstEnding));
+}
+
+// The frames the main loop presents between a load's steps are the load's, as
+// the ones it presents itself are, and end the gap before them. A step whose
+// frame is never presented adds none.
+// A load between two of its steps is its session's alone: a session ended
+// meanwhile lets it go, and no more of it is read.
+TEST_F(TransitionFixture, load_between_two_steps_is_let_go_when_its_session_ends) {
+    stopAtLastRoom();
+    leaveForModuleB();
+    ASSERT_TRUE(game->isTransitionPending());
+    const auto read = roomsRead.size();
+    ASSERT_LT(read, 3u);
+
+    game->resetGame();
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(read, roomsRead.size());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
+// The source is gone once its rooms are being read, so a transition scheduled
+// then cannot take the load's place: it is dropped when the load ends, as one
+// scheduled during a load always was.
+TEST_F(TransitionFixture, transition_scheduled_while_a_load_reads_its_rooms_is_dropped_when_the_load_ends) {
+    stopAtLastRoom();
+    leaveForModuleB();
+    ASSERT_TRUE(game->isTransitionPending());
+
+    game->scheduleModuleTransition("module_c", "");
+    for (int frames = 0; game->isTransitionPending(); ++frames) {
+        ASSERT_LT(frames, 50);
+        game->update(0.25f);
+    }
+
+    EXPECT_THAT(roomsRead, ElementsAre("room_a", "room_b", "room_c"));
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+    EXPECT_EQ(1u, begun.size());
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+}
+
+// A transition scheduled from the leaving work, as the exit script of the
+// module being left may schedule one, does not take the place of the load
+// that work belongs to. It is dropped when that load ends, and the module is
+// left once.
+TEST_F(TransitionFixture, transition_scheduled_from_the_leaving_work_is_dropped_and_the_module_is_left_once) {
+    stopAtLastRoom();
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [this](const Game &, const std::string &group) {
+        capturedGroups.push_back(group);
+        game->scheduleModuleTransition("module_c", "");
+        return moduleSnapshot(group);
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+
+    leaveForModuleB();
+    for (int frames = 0; game->isTransitionPending(); ++frames) {
+        ASSERT_LT(frames, 50);
+        game->update(0.25f);
+    }
+
+    EXPECT_EQ(1u, begun.size());
+    EXPECT_EQ(1u, capturedGroups.size());
+    EXPECT_EQ(std::vector<std::string> {"module_b"}, committedModules);
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+}
+
+// A frame that cannot be drawn between two steps of a load ends the load as
+// any failure after its source is left does: at the main menu, once, with the
+// clocks started afresh and the next load free to run.
+TEST_F(TransitionFixture, frame_that_cannot_be_drawn_between_two_steps_retires_the_load_to_the_main_menu) {
+    stopAtLastRoom();
+    leaveForModuleB();
+    ASSERT_TRUE(game->isTransitionPending());
+    const auto read = roomsRead.size();
+    const int shown = TestGameModule::loadFrames(*game);
+    engine.options().graphics.gamma = 2.0f;
+    EXPECT_CALL(engine.graphicsModule().context(), viewport())
+        .WillOnce(Throw(std::runtime_error("injected draw failure")));
+
+    EXPECT_NO_THROW(game->render());
+    game->framePresented();
+    EXPECT_EQ(shown, TestGameModule::loadFrames(*game));
+    engine.options().graphics.gamma = 1.0f;
+    EXPECT_NO_THROW(game->render());
+    game->update(0.25f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
+    EXPECT_EQ(read, roomsRead.size());
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+    EXPECT_FALSE(game->loadModule("module_c"));
+    EXPECT_EQ((std::vector<std::string> {"module_b", "module_c"}), committedModules);
+}
+
+// A game ended while a transition waits for its destination lets it go while
+// the game is still whole: before it lets go of the services it was given.
+TEST_F(TransitionFixture, game_ended_while_a_transition_waits_lets_it_go_first) {
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.25f);
+    ASSERT_TRUE(game->isTransitionPending());
+
+    EXPECT_TRUE(letGoBeforeTheServicesWhenTheGameEnds());
+}
+
+// The same of a game ended between two steps of a load.
+TEST_F(TransitionFixture, game_ended_between_two_steps_of_a_load_lets_it_go_first) {
+    stopAtLastRoom();
+    leaveForModuleB();
+    ASSERT_TRUE(game->isTransitionPending());
+    ASSERT_FALSE(begun[0]->letGo);
+
+    EXPECT_TRUE(letGoBeforeTheServicesWhenTheGameEnds());
+}
+
 TEST_F(SaveFixture, invalid_destination_is_rejected_before_source_exit_or_snapshot) {
     auto sourceModule = game->module();
     auto sourcePlayer = game->party().player();
@@ -858,6 +1773,41 @@ TEST_F(SaveFixture, deferred_save_precedes_transition_snapshot_in_the_same_updat
     EXPECT_EQ("module_a", game->module()->name());
 }
 
+// A load given up leaves the world it came from going on, and none of the
+// time the load took is time that world lived through: the frame after it
+// starts a new epoch, whether the load stopped at the snapshot of the module
+// being left or before that, at preparing the destination.
+TEST_F(SaveFixture, load_given_up_starts_the_clocks_afresh_as_a_finished_one_does) {
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &) {
+        ModuleSnapshotResult failed;
+        failed.error = ModuleSnapshotError::EncodingFailure;
+        failed.message = "injected snapshot failure";
+        return failed;
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    // A standing party: a fallen one would start the death sequence.
+    player->setMaxHitPoints(10);
+    player->setCurrentHitPoints(10);
+    game->update(0.016f);
+    ASSERT_FALSE(game->consumeTimingDiscontinuity());
+
+    game->scheduleModuleTransition("module_b", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareModuleLoad("module_c", _))
+        .WillOnce(Throw(ResourceNotFoundException("injected preparation failure")));
+    game->scheduleModuleTransition("module_c", "");
+    game->update(0.016f);
+
+    EXPECT_EQ("module_a", game->module()->name());
+    EXPECT_TRUE(game->consumeTimingDiscontinuity());
+}
+
 TEST(SaveEligibility, rejects_non_playable_and_invalid_semantic_slots) {
     TestEngine engine;
     engine.init();
@@ -905,6 +1855,8 @@ struct LoadTransactionFixture : TestWithParam<GameID> {
     std::vector<std::shared_ptr<scene::CameraSceneNode>> cameraNodes;
     int spawnScriptLookups {0};
     ByteBuffer activeNpcBytes;
+    std::vector<std::shared_ptr<HeldPreparation::State>> begun;
+    bool saveMissing {false};
 
     static std::shared_ptr<TwoDA> appearanceTable() {
         TwoDA::Builder builder;
@@ -1194,9 +2146,453 @@ struct LoadTransactionFixture : TestWithParam<GameID> {
         EXPECT_CALL(director, commitModuleLoad(_))
             .Times(AnyNumber());
     }
+
+    // Scheduled transitions wait until the test gives them their destination,
+    // and each room is read slower than a step is given, so that a
+    // transition's load is still reading its rooms a frame after it left its
+    // source.
+    void holdTransitions() {
+        EXPECT_CALL(engine.resourceModule().director(), beginModulePreparation(_, _))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](const std::string &name, std::shared_ptr<const SaveWorkingState>) {
+                begun.push_back(std::make_shared<HeldPreparation::State>());
+                begun.back()->module = name;
+                return std::make_unique<HeldPreparation>(begun.back());
+            }));
+        auto layout = std::make_shared<Layout>();
+        for (const char *name : {"room_a", "room_b", "room_c"}) {
+            layout->rooms.push_back({name, glm::vec3(0.0f)});
+        }
+        EXPECT_CALL(engine.resourceModule().layouts(), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(layout));
+        EXPECT_CALL(engine.resourceModule().models(), get(StartsWith("room_")))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([](const std::string &) -> std::shared_ptr<graphics::Model> {
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                return nullptr;
+            }));
+    }
+
+    // A save whose world is made from its templates, so that it can be
+    // restored whole, as often as it is asked for, unless it is missing. The
+    // modules played can be left.
+    void writeRestorableSave() {
+        writeTemplateAutosaveMetadata();
+        destinationIfo = Gff::Builder()
+                             .field(Gff::Field::newResRef("Mod_Entry_Area", "module_b"))
+                             .build();
+        auto startWaypoint = Gff::Builder()
+                                 .field(Gff::Field::newCExoString("Tag", "autosave_start"))
+                                 .build();
+        destinationGit = Gff::Builder()
+                             .field(Gff::Field::newByte("UseTemplates", 1))
+                             .field(Gff::Field::newList("WaypointList", {startWaypoint}))
+                             .build();
+        auto &director = engine.resourceModule().director();
+        EXPECT_CALL(director, prepareGameLoad(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](const SaveSlotDescriptor &descriptor) {
+                if (saveMissing) {
+                    throw ResourceNotFoundException("Save directory not found");
+                }
+                return std::make_unique<SaveSessionState>(descriptor);
+            }));
+        EXPECT_CALL(director, committedSaveWorkingState())
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(std::make_shared<const SaveWorkingState>()));
+        SaveOrchestrationSeams seams;
+        seams.captureModule = [](const Game &, const std::string &group) {
+            return moduleSnapshot(group);
+        };
+        TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    }
+
+    // A standing party: a fallen one would start the death sequence.
+    void standUp() {
+        for (const auto &member : game->party().members()) {
+            member.creature->setMinOneHP(true);
+            member.creature->setCurrentHitPoints(10);
+        }
+    }
 };
 
 } // namespace
+
+// A scheduled transition, its rooms read over several frames, carries the
+// party over as a load from one module straight to the next does. Each module
+// is left once and entered once.
+TEST_P(LoadTransactionFixture, aScheduledTransitionCarriesThePartyOverAsALoadStraightToTheNextDoes) {
+    writeTemplateAutosaveMetadata("jolee", "autosave_start", 7, 4321);
+    destinationIfo = Gff::Builder()
+                         .field(Gff::Field::newResRef("Mod_Entry_Area", "module_b"))
+                         .build();
+    destinationAre = Gff::Builder()
+                         .field(Gff::Field::newResRef("OnExit", "exit_probe"))
+                         .field(Gff::Field::newResRef("OnEnter", "enter_probe"))
+                         .build();
+    auto startWaypoint = Gff::Builder()
+                             .field(Gff::Field::newCExoString("Tag", "autosave_start"))
+                             .build();
+    destinationGit = Gff::Builder()
+                         .field(Gff::Field::newByte("UseTemplates", 1))
+                         .field(Gff::Field::newList("WaypointList", {startWaypoint}))
+                         .build();
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareGameLoad(_))
+        .WillOnce(Invoke([](const SaveSlotDescriptor &descriptor) {
+            return std::make_unique<SaveSessionState>(descriptor);
+        }));
+    EXPECT_CALL(director, commitGameLoad(_)).Times(1);
+    // The working state is kept as the director keeps it: a follower is made
+    // again from the roster record its leaving wrote there.
+    std::shared_ptr<const SaveWorkingState> working {std::make_shared<const SaveWorkingState>()};
+    EXPECT_CALL(director, committedSaveWorkingState())
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&working]() { return working; }));
+    EXPECT_CALL(director, adoptSaveWorkingState(_))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&working](auto state) { working = std::move(state); }));
+    EXPECT_CALL(director, findSaveWorking(_))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&working](const ResourceId &id) { return working->find(id); }));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().columns({"modeltype"}).row({"S"}).build())));
+    SaveOrchestrationSeams seams;
+    seams.captureModule = [](const Game &, const std::string &group) {
+        return moduleSnapshot(group);
+    };
+    TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+    holdTransitions();
+    int exits = 0;
+    int entries = 0;
+    EXPECT_CALL(engine.resourceModule().scripts(), get(AnyOf("exit_probe", "enter_probe")))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&](const std::string &resRef) -> std::shared_ptr<script::ScriptProgram> {
+            ++(resRef == "exit_probe" ? exits : entries);
+            return nullptr;
+        }));
+    ASSERT_TRUE(game->loadGame(slot));
+    ASSERT_EQ(Game::Screen::InGame, game->currentScreen());
+    standUp();
+
+    // The party has an ordinary follower, and in the second game a puppet.
+    auto follower = game->newCreature();
+    follower->setMinOneHP(true);
+    follower->setCurrentHitPoints(10);
+    ASSERT_TRUE(game->party().addAvailableMember(0, follower));
+    ASSERT_TRUE(game->party().addMember(0, follower));
+    if (GetParam() == GameID::TSL) {
+        auto puppet = game->newCreature();
+        ASSERT_TRUE(game->party().addAvailablePuppet(0, puppet));
+        ASSERT_TRUE(game->party().addPuppet(0, puppet));
+    }
+    // What the party keeps and loses across the leaving of a module: the
+    // follower is made again and the one left behind retired, a member that
+    // cannot be commanded takes up again what it was doing, and a puppet
+    // drops its actions.
+    struct Leaving {
+        std::shared_ptr<Creature> follower;
+        std::shared_ptr<Creature> puppet;
+        std::shared_ptr<game::Action> kept;
+        std::shared_ptr<game::Action> dropped;
+    };
+    const auto aboutToLeave = [&]() {
+        Leaving leaving;
+        leaving.follower = game->party().getMemberByNPC(0);
+        EXPECT_TRUE(leaving.follower);
+        EXPECT_NE(game->party().player(), leaving.follower);
+        const auto &residents = game->module()->area()->getObjectsByType(ObjectType::Creature);
+        EXPECT_NE(residents.end(), std::find(residents.begin(), residents.end(), leaving.follower));
+        auto leader = game->party().player();
+        leader->clearAllActions(true, true);
+        leaving.kept = game->newAction<WaitAction>(5.0f);
+        leader->addAction(leaving.kept);
+        leader->setCommandable(false);
+        if (GetParam() == GameID::TSL) {
+            leaving.puppet = game->party().getAvailablePuppet(0);
+            EXPECT_TRUE(leaving.puppet);
+            leaving.dropped = game->newAction<WaitAction>(5.0f);
+            leaving.puppet->addAction(leaving.dropped);
+        }
+        return leaving;
+    };
+    const auto expectCarriedOver = [&](const Leaving &leaving) {
+        auto arrived = game->party().getMemberByNPC(0);
+        ASSERT_TRUE(arrived);
+        EXPECT_NE(leaving.follower, arrived);
+        EXPECT_FALSE(game->isRuntimeObjectLive(*leaving.follower));
+        const auto &residents = game->module()->area()->getObjectsByType(ObjectType::Creature);
+        EXPECT_EQ(1, std::count(residents.begin(), residents.end(), arrived));
+        auto leader = game->party().player();
+        EXPECT_TRUE(leaving.kept->isCancelled());
+        ASSERT_EQ(1u, leader->actions().size());
+        EXPECT_NE(leaving.kept, leader->actions().front());
+        EXPECT_TRUE(leader->actions().front()->originalSavedAction());
+        if (leaving.puppet) {
+            EXPECT_TRUE(leaving.dropped->isCancelled());
+            EXPECT_TRUE(leaving.puppet->actions().empty());
+            auto arrivedPuppet = game->party().getAvailablePuppet(0);
+            ASSERT_TRUE(arrivedPuppet);
+            EXPECT_NE(leaving.puppet, arrivedPuppet);
+            EXPECT_TRUE(arrivedPuppet->actions().empty());
+        }
+    };
+
+    // A load puts the party in the world, and one from that module straight
+    // to the next carries it over.
+    exits = 0;
+    entries = 0;
+    ASSERT_TRUE(game->loadModule("module_c"));
+    standUp();
+    game->update(0.016f);
+    EXPECT_EQ(1, exits);
+    EXPECT_EQ(1, entries);
+    auto leaving = aboutToLeave();
+    ASSERT_TRUE(game->loadModule("module_e"));
+    {
+        SCOPED_TRACE("from one module straight to the next");
+        expectCarriedOver(leaving);
+    }
+    standUp();
+    game->update(0.016f);
+    EXPECT_EQ(2, exits);
+    EXPECT_EQ(2, entries);
+
+    // A scheduled transition. The party is looked at in the frame it arrives
+    // in, before any of the world's time has passed there.
+    leaving = aboutToLeave();
+    game->scheduleModuleTransition("module_d", "");
+    game->update(0.016f);
+    ASSERT_EQ(1u, begun.size());
+    begun[0]->candidate = preparedDestination("module_d");
+    game->update(0.016f);
+    ASSERT_TRUE(game->isTransitionPending());
+    ASSERT_FALSE(game->module());
+    int frames = 0;
+    while (game->isTransitionPending()) {
+        ASSERT_LT(++frames, 50);
+        game->update(0.016f);
+    }
+    EXPECT_GE(frames, 2);
+    ASSERT_TRUE(game->module());
+    EXPECT_EQ("module_d", game->module()->name());
+    {
+        SCOPED_TRACE("by a scheduled transition");
+        expectCarriedOver(leaving);
+    }
+    standUp();
+    game->update(0.016f);
+
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+    EXPECT_EQ(3, exits);
+    EXPECT_EQ(3, entries);
+}
+
+// A room whose model a worker is still reading does not hold a scheduled
+// transition's step: the other rooms are read past it, the frame is given
+// back while it is all that is left, and it is taken once the worker is done.
+TEST_P(LoadTransactionFixture, aScheduledTransitionReadsPastARoomAWorkerIsStillReading) {
+    writeRestorableSave();
+    holdTransitions();
+    auto &models = engine.resourceModule().models();
+    std::vector<std::string> taken;
+    EXPECT_CALL(models, get(StartsWith("room_")))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&](const std::string &name) -> std::shared_ptr<graphics::Model> {
+            taken.push_back(name);
+            return nullptr;
+        }));
+    auto workerReading = std::make_shared<bool>(true);
+    models.polled = [&models, workerReading](const std::string &name) -> std::optional<std::shared_ptr<graphics::Model>> {
+        if (*workerReading && name == "room_a") {
+            return std::nullopt;
+        }
+        return models.get(name);
+    };
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+    // The restore reads its rooms at once, waiting for any being read.
+    taken.clear();
+
+    game->scheduleModuleTransition("module_d", "");
+    game->update(0.016f);
+    ASSERT_EQ(1u, begun.size());
+    begun[0]->candidate = preparedDestination("module_d");
+    for (int frame = 0; frame < 5; ++frame) {
+        game->update(0.016f);
+    }
+
+    EXPECT_TRUE(game->isTransitionPending());
+    EXPECT_EQ((std::vector<std::string> {"room_b", "room_c"}), taken);
+
+    *workerReading = false;
+    game->update(0.016f);
+
+    EXPECT_FALSE(game->isTransitionPending());
+    // Then the area is built of the rooms read.
+    ASSERT_GE(taken.size(), 3u);
+    EXPECT_EQ((std::vector<std::string> {"room_b", "room_c", "room_a"}), std::vector<std::string>(taken.begin(), taken.begin() + 3));
+    ASSERT_TRUE(game->module());
+    EXPECT_EQ("module_d", game->module()->name());
+}
+
+// The rooms of a scheduled transition read through the model provider itself,
+// with what it reads ahead on a worker. Two rooms are built on one model the
+// worker is still reading: one the worker made, and one still queued behind
+// it, as is a third. None holds up the step, which comes back for them once
+// the worker is done.
+TEST_P(LoadTransactionFixture, aScheduledTransitionDoesNotWaitOnAWorkerReadingAModelItsRoomsAreBuiltOn) {
+    writeRestorableSave();
+    holdTransitions();
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+
+    ErfWriter erf;
+    for (const auto &[name, builtOn] : std::vector<std::pair<std::string, std::string>> {
+             {"base", "NULL"}, {"room_a", "base"}, {"room_b", "base"}, {"room_c", "NULL"}}) {
+        auto files = test::modelFiles(name, builtOn);
+        erf.add(ErfWriter::Resource {name, ResType::Mdl, files.mdl});
+        erf.add(ErfWriter::Resource {name, ResType::Mdx, files.mdx});
+    }
+    ByteBuffer archive;
+    MemoryOutputStream archiveStream(archive);
+    erf.save(ErfWriter::FileType::ERF, archiveStream);
+    ResourceReplacements replacements;
+    ReplacementResources sources(std::make_unique<Resources>(), replacements);
+    sources.addMemERF(archive, ResourceOwner::Global);
+    graphics::GraphicsOptions options;
+    resource::Textures textures(options, sources);
+    JobService jobs([]() {
+        JobServiceOptions jobOptions;
+        jobOptions.workers = 1;
+        return jobOptions;
+    }());
+    Models provider(textures, sources, &jobs);
+
+    // The worker reads room_a, then is held reading base.
+    std::shared_ptr<IResources> detached = sources.detached({});
+    auto through = std::make_shared<NiceMock<MockResources>>();
+    test::Gate baseStarted;
+    test::Gate releaseBase;
+    ON_CALL(*through, size(_)).WillByDefault([detached](const ResourceId &id) { return detached->size(id); });
+    ON_CALL(*through, find(_)).WillByDefault([&, detached](const ResourceId &id) {
+        if (id == ResourceId("base", ResType::Mdl)) {
+            baseStarted.open();
+            releaseBase.wait();
+        }
+        return detached->find(id);
+    });
+    // The game asks the provider, and is told a room is ready when the
+    // provider has its model; it is given none, as the fixture's scene
+    // cannot build rooms of models.
+    auto &models = engine.resourceModule().models();
+    EXPECT_CALL(models, get(StartsWith("room_")))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([&provider](const std::string &name) -> std::shared_ptr<graphics::Model> {
+            provider.get(name);
+            return nullptr;
+        }));
+    models.polled = [&provider](const std::string &name) -> std::optional<std::shared_ptr<graphics::Model>> {
+        if (!provider.poll(name)) {
+            return std::nullopt;
+        }
+        return std::shared_ptr<graphics::Model>();
+    };
+    auto reading = provider.readAhead(through, {"room_a", "room_b", "room_c"}, 1);
+    provider.adopt(reading);
+    baseStarted.wait();
+    // Should a step wait on the worker, the worker is let go so that the test
+    // fails rather than hang.
+    std::atomic_bool done {false};
+    std::thread opener([&]() {
+        while (!done && reading->stats().waitedFor == 0) {
+            std::this_thread::yield();
+        }
+        releaseBase.open();
+    });
+
+    game->scheduleModuleTransition("module_d", "");
+    game->update(0.016f);
+    ASSERT_EQ(1u, begun.size());
+    begun[0]->candidate = preparedDestination("module_d");
+    for (int frame = 0; frame < 5; ++frame) {
+        game->update(0.016f);
+    }
+    auto whileHeld = reading->stats();
+    EXPECT_TRUE(game->isTransitionPending());
+    EXPECT_EQ(0, whileHeld.waitedFor) << "a step waited on the worker";
+    EXPECT_GT(whileHeld.cameBack, 0);
+
+    done = true;
+    opener.join();
+    jobs.wait(submitJob(jobs, {}, [](const JobContext &) {}));
+    for (int frame = 0; frame < 5 && game->isTransitionPending(); ++frame) {
+        game->update(0.016f);
+    }
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_EQ(0, reading->stats().waitedFor);
+    for (const char *name : {"room_a", "room_b"}) {
+        auto room = provider.get(name);
+        ASSERT_TRUE(room) << name;
+        ASSERT_TRUE(room->superModel()) << name;
+        EXPECT_EQ("base", room->superModel()->name()) << name;
+    }
+    provider.endPreparation();
+    EXPECT_EQ(0u, provider.preparationMemory().reserved());
+    models.polled = nullptr;
+    Mock::VerifyAndClearExpectations(&models);
+}
+
+// A save restored ends a transition scheduled but not yet taken up, with the
+// session it was asked in. A save that cannot be prepared leaves it
+// scheduled.
+TEST_P(LoadTransactionFixture, aRestoredSaveEndsAScheduledTransitionNotYetTakenUp) {
+    writeRestorableSave();
+    holdTransitions();
+    EXPECT_CALL(engine.resourceModule().director(), commitGameLoad(_)).Times(2);
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+    game->scheduleModuleTransition("module_c", "");
+
+    saveMissing = true;
+    EXPECT_THROW(game->loadGame(slot), ResourceNotFoundException);
+    EXPECT_TRUE(game->isModuleTransitionScheduled());
+    EXPECT_FALSE(game->isTransitionPending());
+
+    saveMissing = false;
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+    EXPECT_FALSE(game->isModuleTransitionScheduled());
+    game->update(0.25f);
+
+    EXPECT_TRUE(begun.empty());
+    EXPECT_FALSE(game->isTransitionPending());
+    ASSERT_TRUE(game->module());
+    EXPECT_EQ("module_b", game->module()->name());
+    EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
+}
+
+// A restore whose loading picture fails to come up ends at the main menu.
+TEST_P(LoadTransactionFixture, aRestoreWhosePictureFailsRetiresToTheMainMenu) {
+    writeRestorableSave();
+    EXPECT_CALL(engine.resourceModule().director(), commitGameLoad(_)).Times(2).WillRepeatedly(Return());
+    ASSERT_TRUE(game->loadGame(slot));
+    standUp();
+    engine.options().graphics.gamma = 2.0f;
+    EXPECT_CALL(engine.graphicsModule().context(), viewport())
+        .WillOnce(Throw(std::runtime_error("injected draw failure")));
+
+    EXPECT_FALSE(game->loadGame(slot));
+    engine.options().graphics.gamma = 1.0f;
+
+    EXPECT_FALSE(game->isTransitionPending());
+    EXPECT_FALSE(game->module());
+    EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
+}
 
 TEST_P(LoadTransactionFixture, aPreCommitFailureLeavesTheRunningSessionAuthoritative) {
     // given a load whose candidate cannot even be opened
@@ -1632,6 +3028,33 @@ TEST_P(LoadTransactionFixture, diskRestoreClearsSpawnedDetachedNpcActions) {
     ASSERT_TRUE(npc);
     EXPECT_EQ("disk_npc", npc->tag());
     EXPECT_TRUE(npc->actions().empty());
+}
+
+// Quitting as a save's loading screen comes up finds the session it came from
+// already ended, so the half-restored one is retired rather than shown under
+// the screen the load started from.
+TEST_P(LoadTransactionFixture, quittingAsADiskRestoreStartsRetiresIt) {
+    writeTemplateAutosaveMetadata();
+    destinationIfo = Gff::Builder()
+                         .field(Gff::Field::newResRef(
+                             "Mod_Entry_Area", "module_b"))
+                         .build();
+    destinationGit = Gff::Builder()
+                         .field(Gff::Field::newByte("UseTemplates", 1))
+                         .build();
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareGameLoad(_))
+        .WillOnce(Invoke([](const SaveSlotDescriptor &descriptor) {
+            return std::make_unique<SaveSessionState>(descriptor);
+        }));
+    EXPECT_CALL(director, commitGameLoad(_)).Times(1);
+    game->setLoadFramePump([]() { return false; });
+
+    EXPECT_FALSE(game->loadGame(slot));
+
+    EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
+    EXPECT_FALSE(game->module());
 }
 
 TEST_P(LoadTransactionFixture, aCommittedLoadReplacesTheRunningSessionInOrder) {

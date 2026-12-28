@@ -49,3 +49,16 @@ TEST(KeyframeTrack, float) {
     ASSERT_TRUE(found);
     ASSERT_TRUE(glm::all(glm::equal(result, glm::mix(v0, v1, 0.5f))));
 }
+
+TEST(KeyframeTrack, should_sample_a_copy_of_a_curved_track_alike) {
+    KeyframeTrack<glm::vec3> track;
+    // The handles are arbitrary, and pull the curve off the straight line.
+    track.addCurved(0.0f, glm::vec3(0.0f), glm::vec3(0.0f), glm::vec3(0.0f, 4.0f, 0.0f));
+    track.addCurved(1.0f, glm::vec3(8.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+
+    const KeyframeTrack<glm::vec3> copy(track.view());
+
+    glm::vec3 value;
+    ASSERT_TRUE(copy.valueAtTime(0.5f, value));
+    EXPECT_EQ(glm::vec3(4.0f, 1.5f, 1.5f), value);
+}

@@ -18,6 +18,7 @@
 #pragma once
 
 #include "reone/gui/control/button.h"
+#include "reone/gui/control/iconchain.h"
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/listbox.h"
 
@@ -25,13 +26,6 @@
 #include "../../gui.h"
 
 namespace reone {
-
-namespace gui {
-
-class Button;
-class IconChain;
-
-} // namespace gui
 
 namespace game {
 
@@ -48,36 +42,32 @@ public:
         _resRef = guiResRef("pwrlvlup");
     }
 
-    void reset();
-
     /**
-     * Chooses the powers recommended for the character's side, taking back
-     * those chosen on the screen.
-     *
-     * @param fillWithUnranked true to fill the picks no recommended power can
-     *        take with the other candidates, lowest row first
+     * Starts the screen with no power chosen, for the level the character
+     * is gaining in its class: the leader's on a \p levelUp, else a new
+     * player character's.
      */
-    void recommend(bool fillWithUnranked = false);
+    void reset(bool levelUp);
 
-    /** @return the powers still to choose */
-    int remainingPicks() const;
-
-    /**
-     * Learns the chosen powers and goes on to the next step, unless powers
-     * are still to choose and one can be chosen.
-     */
-    void accept();
-
-    /**
-     * Learns the chosen powers and goes on to the next step, whatever picks
-     * are left.
-     */
-    void learnChosenPowers();
-
-    /** Selects the first selectable grid entry, for scripted captures. */
+    /** Selects the first available power on the chart, for scripted captures. */
     void selectFirstEntryForCapture();
 
+    /** Return clicks Accept; the arrows go on to the chart. */
+    bool handle(const input::Event &event) override;
+
 private:
+    /** How the screen treats a power, in the order the checks are made. */
+    enum class PowerStatus {
+        /** Known before this level-up. */
+        Known,
+        Chosen,
+        /** Offered by this level-up. */
+        Available,
+        /** Granted by this level-up. */
+        Granted,
+        Unavailable
+    };
+
     struct Controls {
         std::shared_ptr<gui::Button> ACCEPT_BTN;
         std::shared_ptr<gui::Button> BACK_BTN;
@@ -99,17 +89,26 @@ private:
     Controls _controls;
 
     CharacterGeneration &_charGen;
-    std::vector<SpellDisplayEntry> _displayEntries;
+    /** The power chart, a row per chain of powers. */
+    std::vector<PowerChartRow> _chart;
+    /** The powers that can be chosen with the current picks. */
+    std::set<SpellType> _availablePowers;
+    /** The powers the coming level grants that the creature did not know. */
+    std::set<SpellType> _grantedPowers;
     std::set<SpellType> _selectedPowers;
     std::string _defaultPowerNameText;
+    std::string _selectText;
+    std::string _removeText;
+    /** The Select button's own highlighted text colour. */
+    std::optional<glm::vec3> _selectHilightTextColor;
+    /** The powers to choose. */
     int _powerGain {0};
-    /**
-     * The character is flagged as the player character, also a companion
-     * standing in for it: only it may pick Affect Mind and Dominate.
-     */
-    bool _isPC {true};
-    /** The character levels as the player character: only it is recommended those powers. */
+    /** Whether the creature levels up under the player character's rules, for recommendations. */
     bool _playerCharacter {true};
+    /** Whether the creature is flagged as the player character, which may pick every power. */
+    bool _isPC {true};
+    /** The levelled creature's good/evil, which the recommendations follow. */
+    int _goodEvil {0};
 
     void onGUILoaded() override;
 
@@ -130,20 +129,40 @@ private:
         _controls.SUB_TITLE_LBL = findControl<gui::Label>("SUB_TITLE_LBL");
     }
 
-    void loadDisplayEntries();
+    /** The picks the level has left: its power gain less the chosen powers. */
+    int remainingPicks() const;
+    /** How the screen treats the power now. */
+    PowerStatus getPowerStatus(SpellType power) const;
+    /** How the power's node is drawn: owned, selectable or locked. */
+    gui::IconChain::State getIconState(SpellType power) const;
+
+    /** Recomputes the powers the level offers alongside the chosen ones. */
+    void refreshAvailablePowers();
+    /** Shows the picks left. */
     void refreshControls();
-    void refreshSelectionControls();
+    /** Fills the chart, then focuses and describes its top-left power. */
     void refreshIconChain();
-    void refreshIconChainSelection();
-    void refreshIconChainLinks(const std::map<SpellType, glm::ivec2> &positions);
+    /**
+     * Redraws each node's state and the arrows into the reachable ones, and
+     * scrolls the focused power into view and describes it again.
+     */
+    void refreshIconStates();
+    /** Gives the character the chosen powers. */
     void updateCharacter();
-    void toggleSelectedPower(SpellType power);
-    /** Whether the entry is a power the character could pick but is kept from (ISpells::isPickDenied). */
-    bool isRefusedPick(const SpellDisplayEntry &entry) const;
-    /** Whether a power the character may take is still offered (isRefusedPick aside). */
-    bool hasChoosablePower() const;
-    void removeInvalidSelectedPowers();
-    void showPowerDescription(SpellType type);
+    /** Chooses or takes back the power, or names why it cannot be chosen. */
+    void pickPower(SpellType power);
+    /** Takes back the power, and with it every chosen power that needed it. */
+    void removeSelectedPower(SpellType power);
+    /** Replaces the picks with the recommended powers, and names them in a box. */
+    void recommendPowers();
+    /** Takes the chosen powers and moves on, unless picks are left while powers are offered. */
+    void accept();
+    /** Shows the string in a message box. */
+    void showMessage(int strRef);
+    /** Names and describes the power, and sets the Select button for it. */
+    void describePower(SpellType power);
+    /** Shows the select button as selecting or removing the power, dimmed when it can do neither. */
+    void refreshSelectButton(PowerStatus status);
     void resetFocusedPowerName();
     void onPowerFocused(const std::string &power);
     void onPowerActivated(const std::string &power);

@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
-
-class Gff;
 
 namespace generated {
 
@@ -36,7 +36,7 @@ struct IFO {
     int Mod_Creator_ID {0};
     std::vector<void *> Mod_CutSceneList;
     uint8_t Mod_DawnHour {0};
-    std::pair<int, std::string> Mod_Description;
+    Gff::LocText Mod_Description;
     uint8_t Mod_DuskHour {0};
     std::string Mod_Entry_Area;
     float Mod_Entry_Dir_X {0.0f};
@@ -52,7 +52,7 @@ struct IFO {
     uint32_t Mod_NextObjId0 {2};
     uint8_t Mod_IsSaveGame {0};
     uint8_t Mod_MinPerHour {0};
-    std::pair<int, std::string> Mod_Name;
+    Gff::LocText Mod_Name;
     std::string Mod_OnAcquirItem;
     std::string Mod_OnActvtItem;
     std::string Mod_OnClientEntr;

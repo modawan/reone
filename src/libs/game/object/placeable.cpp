@@ -53,6 +53,7 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/model.h"
 #include "reone/script/types.h"
@@ -79,7 +80,7 @@ static constexpr std::array<int, 6> kAnimationStateClips {
 static constexpr int kDestroyedAnimation = 307;
 static constexpr int kDamagedEvent = static_cast<int>(SavedSignalEventType::Damaged);
 // A container broken open opens for the controlled creature this long after it
-// breaks; in TSL only when that creature is within this reach.
+// breaks, when that creature is within this reach.
 static constexpr float kBrokenOpenReach = 3.0f;
 static constexpr uint32_t kBrokenOpenDelayMilliseconds = 1000;
 // The light a placeable with a light colour carries, raised this far above
@@ -95,22 +96,7 @@ static constexpr int kCorpseSoundType = 53;
 static constexpr float kDefaultLightOffsetZ = 3.0f;
 
 // The fields a placeable placed from its template takes from its area entry.
-static const std::vector<std::string> kEntryFields {"ObjectId", "Bearing", "X", "Y", "Z"};
-
-// Calls \p apply on every light node under \p root.
-static void forEachLight(scene::SceneNode &root, const std::function<void(scene::LightSceneNode &)> &apply) {
-    std::vector<scene::SceneNode *> pending {&root};
-    while (!pending.empty()) {
-        auto node = pending.back();
-        pending.pop_back();
-        if (node->type() == SceneNodeType::Light) {
-            apply(static_cast<scene::LightSceneNode &>(*node));
-        }
-        for (auto child : node->children()) {
-            pending.push_back(child);
-        }
-    }
-}
+static const std::vector<std::string> kEntryFields {"ObjectId", "Bearing", "X", "Y", "Z", "UseTweakColor", "TweakColor"};
 
 void Placeable::loadFromBlueprint(const std::string &resRef) {
     std::shared_ptr<Gff> utp(_services.resource.gffs.get(resRef, ResType::Utp));
@@ -129,8 +115,9 @@ void Placeable::deserialize(
 }
 
 // A placeable placed from its template takes everything from the template;
-// its entry gives only its object id, bearing and position. A saved placeable
-// takes everything from its record.
+// its entry gives only its object id, bearing, position and tint colour, none
+// when the entry has none, which its save keeps. A saved placeable takes
+// everything from its record.
 void Placeable::deserializeRecord(
     const resource::Gff &gff,
     const SerializedIdentityContext &identityContext,
@@ -144,6 +131,8 @@ void Placeable::deserializeRecord(
     if (utp) {
         deserializeAll(*utp, SerializedIdentityContext::templateResource(templateRes), placedTemplate);
         captureAuthoredRecord(*utp, gff, kEntryFields);
+        _useTweakColor = static_cast<uint8_t>(gff.getUint("UseTweakColor", 0));
+        _tweakColor = gff.getUint("TweakColor", 0);
         placeAtEntryPoint(gff);
     } else {
         deserializeAll(gff, identityContext, false);
@@ -189,12 +178,14 @@ void Placeable::deserializeAll(
     gff.readBool(_minOneHP, "Min1HP");
     _lock.deserialize(gff, _game.isTSL(), true);
     _trap.deserialize(gff);
-    // A placeable keeps the DCs its record stores, saved or placed.
-    _trap.deserializeArming(gff, _game, false);
+    _trap.resolveTriggeredScript(_game);
+    _trap.deserializeArming(gff, identityContext);
     gff.readByte(_usable, "Useable");
     gff.readBool(_notBlastable, "NotBlastable");
     gff.readBool(_groundPile, "GroundPile");
     gff.readDword(_appearance, "Appearance");
+    gff.readByte(_useTweakColor, "UseTweakColor");
+    gff.readDword(_tweakColor, "TweakColor");
     if (gff.readShort(_hitPoints, "HP")) {
         _maxHitPoints = _hitPoints;
     }
@@ -287,7 +278,13 @@ void Placeable::loadAppearance() {
     sceneNode->setUser(*this);
     // A camera passes through a placeable whose appearance is not hit checked.
     sceneNode->setCameraPassesThrough(placeables->getInt(_appearance, "hitcheck", 0) == 0);
+    // The pointer passes through one that cannot be used, when its appearance
+    // ignores static hit checks.
+    sceneNode->setPointerPassesThrough(placeables->getInt(_appearance, "ignorestatichitcheck", 0) != 0);
     sceneNode->setDrawDistance(_game.options().graphics.drawDistance);
+    if (_useTweakColor != 0) {
+        sceneNode->setIllumination(resource::Gff::colorFromUint32(_tweakColor));
+    }
     // An appearance with a light colour carries the placeable light, in the
     // colour of its lightcolor.2da row. The games carry it uncoloured.
     _light.reset();
@@ -300,9 +297,11 @@ void Placeable::loadAppearance() {
                 placeables->getFloat(_appearance, "lightoffsetz", kDefaultLightOffsetZ))));
             if (auto colors = _services.resource.twoDas.get("lightcolor")) {
                 const glm::vec3 color(colors->getFloat(*colorRow, "red"), colors->getFloat(*colorRow, "green"), colors->getFloat(*colorRow, "blue"));
-                forEachLight(*light, [&color](scene::LightSceneNode &node) { node.setColor(color); });
+                for (auto *bulb : light->lights()) {
+                    bulb->setColor(color);
+                }
             }
-            sceneNode->attach(model->rootNode()->name(), *light);
+            sceneNode->attach(model->rootNode()->name(), light);
             _light = std::move(light);
         }
     }
@@ -318,7 +317,7 @@ void Placeable::loadAppearance() {
 void Placeable::damage(
     int amount,
     const std::shared_ptr<Object> &damager) {
-    if (isDead() || _plot || _notBlastable) {
+    if (isDead() || _plot) {
         return;
     }
     if (amount <= 0) {
@@ -359,16 +358,16 @@ void Placeable::damage(
         return;
     }
 
-    // A container broken open becomes plot and unlocked. It swings open and
-    // opens for the controlled creature a second later; in TSL only when that
-    // creature is close by.
+    // A container broken open becomes plot and unlocked, and swings open. It
+    // opens for the controlled creature a second later, when that creature is
+    // close by.
     _plot = true;
     _lock.setLocked(false);
+    setStateAnimation(kOpenAnimationId);
     auto leader = _game.party().getLeader();
-    if (!leader || (_game.isTSL() && glm::distance(leader->position(), _position) >= kBrokenOpenReach)) {
+    if (!leader || glm::distance(leader->position(), _position) >= kBrokenOpenReach) {
         return;
     }
-    setStateAnimation(kOpenAnimationId);
     SavedEventRecord event;
     _game.setEventDueAfter(event, kBrokenOpenDelayMilliseconds);
     event.object = SavedObjectReference::fromRuntimeId(_id);
@@ -379,13 +378,11 @@ void Placeable::damage(
 }
 
 void Placeable::onOpen(uint32_t triggererId) {
+    _lastOpenedBy = triggererId;
     if (_onOpen.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onOpen,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastOpenedBy, Variable::ofObject(triggererId)}});
+    _game.scriptRunner().run(_onOpen, _id);
 }
 
 void Placeable::onFailToOpen(uint32_t openerId) {
@@ -399,59 +396,38 @@ void Placeable::onFailToOpen(uint32_t openerId) {
 }
 
 void Placeable::onClosed(uint32_t closerId) {
+    _lastClosedBy = closerId;
     if (_onClosed.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onClosed,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastClosedBy, Variable::ofObject(closerId)}});
+    _game.scriptRunner().run(_onClosed, _id);
 }
 
 void Placeable::runOnUsed(std::shared_ptr<Object> usedBy) {
+    _lastUsedBy = usedBy ? usedBy->id() : script::kObjectInvalid;
     if (_onUsed.empty()) {
         return;
     }
-
-    std::vector<script::Argument> args;
-    args.emplace_back(script::ArgKind::Caller, Variable::ofObject(_id));
-
-    if (usedBy) {
-        args.emplace_back(script::ArgKind::LastUsedBy,
-                          Variable::ofObject(usedBy->id()));
-    }
-
-    _game.scriptRunner().run(_onUsed, args);
+    _game.scriptRunner().run(_onUsed, _id);
 }
 
 void Placeable::runOnInvDisturbed(uint32_t triggerrer, InventoryDisturbType type, uint32_t item) {
+    // Kept whether or not a script answers: the disturbance commands read it
+    // from the placeable, in OnInvDisturbed and in any later script.
+    _lastDisturbed = triggerrer;
+    _lastDisturbItem = item;
+    _lastDisturbType = type;
     if (_onInvDisturbed.empty()) {
         return;
     }
-
-    std::vector<script::Argument> args;
-    args.emplace_back();
-
-    // FIXME: implement LastDisturbed
-    // triggerrer ? triggerrer->id() : kObjectInvalid
-
-    _game.scriptRunner().run(
-        _onInvDisturbed,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastDisturbed, Variable::ofObject(triggerrer)},
-         {script::ArgKind::InventoryDisturbItem, Variable::ofObject(item)},
-         {script::ArgKind::InventoryDisturbType, Variable::ofInt(static_cast<int>(type))}});
+    _game.scriptRunner().run(_onInvDisturbed, _id);
 }
 
 void Placeable::runDamagedScript() {
     if (_onDamaged.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onDamaged,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(getLastDamager())},
-         {script::ArgKind::LastDamager, Variable::ofObject(getLastDamager())}});
+    _game.scriptRunner().run(_onDamaged, _id);
 }
 
 void Placeable::enterDestroyedState() {
@@ -462,7 +438,11 @@ void Placeable::enterDestroyedState() {
     if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
         model->playAnimation(_services.game.animations.getNameById(kDestroyedAnimation));
         // A destroyed placeable's lights go out.
-        forEachLight(*model, [](scene::LightSceneNode &node) { node.setEnabled(false); });
+        model->forEachModel([](const ModelSceneNode &each) {
+            for (auto *light : each.lights()) {
+                light->setEnabled(false);
+            }
+        });
     }
 }
 
@@ -540,7 +520,6 @@ void Placeable::updateTransform() {
 
 void Placeable::applyDamageEffect(
     int amount,
-    int,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction>) {
     if (amount == 0) {
@@ -565,7 +544,9 @@ void Placeable::showLight() {
         return;
     }
     const bool shown = _lightState != 0 && _animation != kDeadAnimationId;
-    forEachLight(*_light, [shown](scene::LightSceneNode &node) { node.setEnabled(shown); });
+    for (auto *bulb : _light->lights()) {
+        bulb->setEnabled(shown);
+    }
 }
 
 int Placeable::lightState() const {
@@ -594,9 +575,6 @@ int Placeable::savingThrow(SavingThrow save) const {
 
 // Traps
 
-// The setter's Demolitions rank counts at a twentieth in a mine's blast at a
-// placeable.
-static constexpr int kMineBlastRankDivisor = 20;
 // A fragmentation mine's blast at a placeable goes off this far below it.
 static constexpr float kFragmentationMineDrop = 2.0f;
 
@@ -609,15 +587,19 @@ void Placeable::triggerTrap(const std::shared_ptr<Creature> &caller, bool force)
 void Placeable::armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                         const std::shared_ptr<Trigger> &linkedMine,
                         const std::shared_ptr<Creature> &setter, int blastBonus, bool blast) {
-    _trap.armMine(_game, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
+    _trap.armMine(*this, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
                   linkedMine, setter, blastBonus, blast);
 }
 
 // A blast that breaks the lock, checked against the DC to open it, unlocks
 // the placeable at once and tells it that its setter unlocked it. Either way
 // the setter becomes the placeable's latest entrant.
-void Placeable::updateMineBlast(float dt) {
-    auto blast = _trap.updateMineBlast(dt, kMineBlastRankDivisor, _lock.unlockDC(_game));
+void Placeable::receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal) {
+    if (!signal.blast) {
+        triggerTrap(caller, signal.force);
+        return;
+    }
+    const auto blast = _trap.mineBlast(caller, signal.blastBonus, _lock.unlockDC(_game));
     if (!blast) {
         return;
     }
@@ -645,7 +627,6 @@ void Placeable::updateMineBlast(float dt) {
 void Placeable::update(float dt) {
     updateHeartbeat();
     Object::update(dt);
-    updateMineBlast(dt);
     updateOpenStateAnimation();
     if (_isBodyBag) {
         updateBodyBagPresentation();
@@ -683,6 +664,10 @@ static constexpr int kBodyBagDescriptionStrRef = 38612;
 static constexpr uint32_t kRancorCorpseAppearance = 217;
 static const std::string kBodyBagPortrait {"po_plc_b04_"};
 static const std::string kCorpseReticleNode {"rootdummy"};
+
+bool Placeable::standsOpen() const {
+    return _animation == kOpenAnimationId;
+}
 
 bool Placeable::isBodyBagHidden() const {
     return _isBodyBag && !_isBodyBagVisible && _spatialArea && _spatialArea->hasCorpseWithBodyBag(_id);
@@ -732,9 +717,15 @@ void Placeable::fillBodyBag(Object &source, bool corpse, std::optional<int> name
     setFacing(source.getFacing());
 }
 
+// The templates of the stacks a creature's counts become.
+static constexpr std::pair<HeldCount, const char *> kCountTemplates[] {
+    {HeldCount::Credits, Item::kCreditsResRef},
+    {HeldCount::Components, Item::kComponentsResRef},
+    {HeldCount::Chemicals, Item::kChemicalsResRef}};
+
 // A creature gives up its droppable items, equipment first, each announced
-// lost, and all its gold as a stack of credits; a placeable gives up
-// everything.
+// lost, and all its credits, components and chemicals as stacks; a placeable
+// gives up everything.
 void Placeable::acquireItemsFrom(Object &source) {
     if (auto *creature = dyn_cast<Creature>(&source)) {
         for (const auto &item : creature->dropableItems()) {
@@ -747,10 +738,12 @@ void Placeable::acquireItemsFrom(Object &source) {
             item->announceLoss(true);
             addItem(item);
         }
-        if (const int gold = creature->gold()) {
-            addItem(Item::kCreditsResRef, gold);
-            creature->takeGold(gold);
+        for (const auto &[count, resRef] : kCountTemplates) {
+            if (const int held = creature->heldCount(count)) {
+                addItem(resRef, held);
+            }
         }
+        creature->clearHeldCounts();
         return;
     }
     const auto items = source.items();
@@ -840,8 +833,9 @@ void Placeable::openInventory(Object &opener) {
     _open = true;
 }
 
-// The tag of the TSL container whose take-all shows each datapad taken.
-static constexpr char kDatapadShowingContainerTag[] = "lockertsfinv";
+// The tag of the TSL container whose take-all marks each datapad taken
+// shown without showing it.
+static constexpr char kDatapadQuietContainerTag[] = "lockertsfinv";
 
 void Placeable::closeInventory(Object &closer, bool takeAll) {
     if (!_open) {
@@ -849,11 +843,10 @@ void Placeable::closeInventory(Object &closer, bool takeAll) {
     }
     if (takeAll && &closer == _game.party().getLeader().get()) {
         for (const auto &moved : moveAllItemsTo(closer)) {
-            // In TSL each datapad taken is marked shown; one taken from the
-            // container that shows them has its text shown, unless it was
-            // shown before.
+            // In TSL a datapad taken has its text shown, unless it was shown
+            // before, and is marked shown; one container only marks them.
             if (_game.isTSL() && moved.item->itemType() == Item::kDatapadItemType) {
-                if (!boost::iequals(_tag, kDatapadShowingContainerTag)) {
+                if (boost::iequals(_tag, kDatapadQuietContainerTag)) {
                     moved.item->setLocalBoolean(Item::kDatapadShownBoolean, true);
                 } else if (!moved.item->getLocalBoolean(Item::kDatapadShownBoolean)) {
                     _game.showDatapad(*moved.item);
@@ -1007,7 +1000,33 @@ void Placeable::playDialogAnimation(int id, bool looping) {
     _openStateLoop = getPlaceableClip(_services.game.animations, kDefaultAnimationId);
 }
 
+void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping) {
+    // A world-space animation of an animated cutscene holds the placeable.
+    if (holdsCutsceneAnimation()) {
+        return;
+    }
+    auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+    if (_isCorpse || !model) {
+        return;
+    }
+    setPlacedAtOrigin(isWorldSpaceCutClip(id));
+    AnimationProperties properties;
+    properties.flags = AnimationFlags::external | (looping ? AnimationFlags::loop : 0);
+    properties.scale = scale;
+    model->playAnimation(animation, nullptr, properties);
+    _stuntAnimation = std::move(animation);
+    _shownAnimation = -1;
+    _openStateLoop = looping ? std::string() : getPlaceableClip(_services.game.animations, kDefaultAnimationId);
+}
+
 void Placeable::showStateAnimation() {
+    if (_stuntAnimation) {
+        if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
+            model->removeAnimation(_stuntAnimation->name());
+        }
+        _stuntAnimation.reset();
+        setPlacedAtOrigin(false);
+    }
     showAnimationLoop(_animation);
 }
 
@@ -1038,12 +1057,8 @@ glm::vec3 Placeable::nearestActionPoint(const glm::vec3 &from) const {
 
 graphics::AABB Placeable::collisionBounds() const {
     graphics::AABB bounds;
-    if (!_walkmesh) {
-        return bounds;
-    }
-    const glm::mat4 &transform = _walkmesh->absoluteTransform();
-    for (const auto &vertex : _walkmesh->walkmesh().vertices) {
-        bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+    if (_walkmesh) {
+        _walkmesh->growBounds(bounds);
     }
     return bounds;
 }
@@ -1052,8 +1067,8 @@ graphics::AABB Placeable::collisionBounds() const {
 glm::vec3 Placeable::getSelectablePosition() const {
     if (_isCorpse) {
         auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
-        if (auto *root = model ? model->getNodeByName(kCorpseReticleNode) : nullptr) {
-            return root->origin();
+        if (auto root = model ? model->findHook(kCorpseReticleNode) : Hook()) {
+            return root.origin();
         }
     }
     return Object::getSelectablePosition();

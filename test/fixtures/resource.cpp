@@ -81,7 +81,12 @@ MockVisiblities::~MockVisiblities() = default;
 MockLtrs::MockLtrs() = default;
 MockLtrs::~MockLtrs() = default;
 
-MockResourceDirector::MockResourceDirector() = default;
+MockResourceDirector::MockResourceDirector() {
+    ON_CALL(*this, beginModulePreparation(testing::_, testing::_))
+        .WillByDefault([this](const std::string &name, std::shared_ptr<const SaveWorkingState> workingState) {
+            return IResourceDirector::beginModulePreparation(name, std::move(workingState));
+        });
+}
 MockResourceDirector::~MockResourceDirector() = default;
 
 } // namespace resource

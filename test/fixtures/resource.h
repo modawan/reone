@@ -60,6 +60,14 @@ public:
             std::move(areaAre),
             std::move(areaGit)));
     }
+
+    /** The candidate, with the models of its rooms being read ahead. */
+    static std::unique_ptr<PreparedModuleLoad> withRoomModels(
+        std::unique_ptr<PreparedModuleLoad> candidate,
+        std::shared_ptr<ModelPreparation> roomModels) {
+        candidate->_roomModels = std::move(roomModels);
+        return candidate;
+    }
 };
 
 class MockGffs : public IGffs, boost::noncopyable {
@@ -90,13 +98,15 @@ public:
 
     MOCK_METHOD(Resource, get, (const ResourceId &id), (override));
     MOCK_METHOD(std::optional<Resource>, find, (const ResourceId &id), (override));
-    MOCK_METHOD(std::optional<Resource>, findExcludingOwners,
-                (const ResourceId &id,
-                 const std::set<ResourceOwner> &excludedOwners),
-                (override));
+    MOCK_METHOD(std::optional<OpenedResource>, open, (const ResourceId &id), (override));
+    MOCK_METHOD(std::optional<std::uint64_t>, size, (const ResourceId &id), (const, override));
+    MOCK_METHOD(std::unique_ptr<IResources>, detached, (const std::set<ResourceOwner> &excludedOwners), (const, override));
     MOCK_METHOD(std::optional<ResourceSourceRef>, locate, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::vector<ResourceSourceRef>, explain, (const ResourceId &id), (const, override));
     MOCK_METHOD(std::uint64_t, generation, (), (const, override));
+    MOCK_METHOD(ResourceViewIdentity, viewIdentity, (const std::set<ResourceOwner> &excludedOwners), (const, override));
+    MOCK_METHOD(std::vector<ResourceContainerPair>, mountsSince, (ResourceMountToken token), (const, override));
+    MOCK_METHOD(void, adopt, (ResourceContainerPair mount), (override));
 };
 
 class MockResourceReplacements : public IResourceReplacements, boost::noncopyable {
@@ -108,8 +118,11 @@ public:
     MOCK_METHOD(void, removeResourceReplacement, (const ResourceId &id), (override));
     MOCK_METHOD(void, clearResourceReplacements, (), (override));
     MOCK_METHOD(std::optional<Resource>, findResourceReplacement, (const ResourceId &id), (const override));
+    MOCK_METHOD(std::optional<OpenedResource>, openResourceReplacement, (const ResourceId &id), (const override));
+    MOCK_METHOD(std::optional<std::uint64_t>, replacementSize, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, revision, (const ResourceId &id), (const override));
     MOCK_METHOD(uint64_t, generation, (), (const override));
+    MOCK_METHOD(std::shared_ptr<const IResourceReplacements>, snapshot, (), (const override));
 };
 
 class MockStrings : public IStrings, boost::noncopyable {
@@ -121,6 +134,7 @@ public:
     MOCK_METHOD(std::string, getSound, (int strRef), (override));
     MOCK_METHOD(float, getSoundDuration, (int strRef), (override));
     MOCK_METHOD(Language, language, (), (const override));
+    MOCK_METHOD(std::string, getCustomText, (int id), (override));
 };
 
 class MockTwoDAs : public ITwoDAs, boost::noncopyable {
@@ -148,6 +162,7 @@ public:
 
     MOCK_METHOD(std::shared_ptr<movie::IMovie>, get, (const std::string &name), (override));
     MOCK_METHOD(std::vector<std::string>, names, (), (override));
+    MOCK_METHOD(bool, exists, (const std::string &name), (const, override));
 };
 
 class MockAudioClips : public IAudioClips, boost::noncopyable {
@@ -157,6 +172,8 @@ public:
 
     MOCK_METHOD(void, clear, (), (override));
     MOCK_METHOD(std::shared_ptr<audio::AudioClip>, get, (const std::string &key), (override));
+    MOCK_METHOD(std::shared_ptr<audio::IPendingClip>, request, (const std::string &key), (override));
+    MOCK_METHOD(std::shared_ptr<audio::IncrementalClip>, open, (const std::string &key), (override));
     MOCK_METHOD(bool, hasMp3, (const std::string &resRef), (override));
 };
 
@@ -192,6 +209,16 @@ public:
     ~MockModels() override;
 
     MOCK_METHOD(std::shared_ptr<graphics::Model>, get, (const std::string &resRef), (override));
+
+    /** Answers poll while it is set; otherwise poll answers as get does. */
+    std::function<std::optional<std::shared_ptr<graphics::Model>>(const std::string &)> polled;
+
+    std::optional<std::shared_ptr<graphics::Model>> poll(const std::string &resRef) override {
+        if (polled) {
+            return polled(resRef);
+        }
+        return get(resRef);
+    }
 };
 
 class MockTextures : public ITextures, boost::noncopyable {
@@ -287,11 +314,18 @@ public:
                 (const std::string &name,
                  std::shared_ptr<const SaveWorkingState> workingState),
                 (override));
+    // Unless a test says otherwise, a preparation begun is done at once with
+    // what prepareModuleLoad gives, as a director with no workers does it.
+    MOCK_METHOD(std::unique_ptr<IModulePreparation>, beginModulePreparation,
+                (const std::string &name,
+                 std::shared_ptr<const SaveWorkingState> workingState),
+                (override));
     MOCK_METHOD(void, commitModuleLoad,
                 (std::unique_ptr<PreparedModuleLoad> candidate), (override));
     MOCK_METHOD(std::optional<Resource>, findSaveMetadata, (const ResourceId &id), (override));
     MOCK_METHOD(std::optional<Resource>, findSaveWorking, (const ResourceId &id), (override));
     MOCK_METHOD(std::unordered_set<ResourceId>, saveWorkingResourceIds, (), (const, override));
+    MOCK_METHOD(bool, isPreparationStale, (const PreparedModuleLoad &, const std::shared_ptr<const SaveWorkingState> &), (const, override));
     MOCK_METHOD(std::shared_ptr<const SaveWorkingState>, committedSaveWorkingState, (), (const, override));
     MOCK_METHOD(std::optional<SaveSlotDescriptor>, saveSlotDescriptor, (), (const, override));
     MOCK_METHOD(void, adoptSaveWorkingState, (std::shared_ptr<const SaveWorkingState> state), (override));

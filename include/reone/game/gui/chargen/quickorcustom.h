@@ -48,6 +48,13 @@ public:
         _resRef = guiResRef("qorcpnl");
     }
 
+    /**
+     * Readies the panel to be shown: as new, Quick holding the keyboard and
+     * described, after a class is chosen; otherwise as it was left, the
+     * button holding the keyboard lit again.
+     */
+    void open(bool afresh);
+
 private:
     struct Controls {
         std::shared_ptr<gui::Button> BTN_BACK;
@@ -72,6 +79,9 @@ private:
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         _controls.QUICK_CHAR_BTN = findControl<gui::Button>("QUICK_CHAR_BTN");
     }
+
+    /** Shows the string in the description box. */
+    void describe(int strRef);
 };
 
 } // namespace game

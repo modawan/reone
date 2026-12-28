@@ -17,11 +17,14 @@
 
 #include "reone/game/di/module.h"
 
+#include "reone/system/profilezone.h"
+
 namespace reone {
 
 namespace game {
 
 void GameModule::init() {
+    R_PROFILE_ZONE("GameModule::init");
     _races = std::make_unique<Races>();
     _cameraStyles = std::make_unique<CameraStyles>(_resource.twoDas());
     _classes = std::make_unique<Classes>(_resource.strings(), _resource.twoDas());
@@ -31,7 +34,7 @@ void GameModule::init() {
     _feats = std::make_unique<Feats>(_resource.textures(), _resource.strings(), _resource.twoDas(), *_races, *_skills);
     _footstepSounds = std::make_unique<FootstepSounds>(_resource.twoDas());
     _guiSounds = std::make_unique<GUISounds>(_resource.audioClips(), _resource.twoDas(), _audio.mixer());
-    _portraits = std::make_unique<Portraits>(_resource.textures(), _resource.twoDas());
+    _portraits = std::make_unique<Portraits>(_resource.twoDas());
     _reputes = std::make_unique<Reputes>(_resource.twoDas());
     _spells = std::make_unique<Spells>(_resource.textures(), _resource.audioClips(), _resource.models(), _resource.strings(), _resource.twoDas());
     _surfaces = std::make_unique<Surfaces>(_resource.twoDas());

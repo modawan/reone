@@ -32,10 +32,17 @@ struct AudioOptions {
     /** No sound is played, as the configuration's Disable Sound asks and unattended headless runs need. */
     bool muted {false};
     /**
-     * Whether software sound is forced, as KotOR's advanced sound panel shows
-     * and keeps it; no sound reads it.
+     * Sounds play on only as Context::advance says, as headless runs need:
+     * their frames last a fixed tick, however long they take.
      */
-    bool forceSoftware {false};
+    bool stepped {false};
+    /**
+     * The environmental effects: the rooms' environments, obstruction and air
+     * absorption, on or off, as the configuration and the advanced sound page
+     * keep them. Once the game sets them (Game::setEnvironmentalEffects), they
+     * are rendered as far as the device renders them.
+     */
+    bool environmentalEffects {true};
     /** The volumes of music, voices, sound effects and movies, from 0 to kMaxVolume. */
     int musicVolume {85};
     int voiceVolume {85};

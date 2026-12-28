@@ -17,39 +17,55 @@
 
 #pragma once
 
+#include <optional>
+
+#include "reone/graphics/visualrandom.h"
 #include "reone/system/timer.h"
 
 #include "modelnode.h"
 
 namespace reone {
 
+namespace graphics {
+
+struct ParticleInstance;
+
+}
+
 namespace scene {
 
-class ModelSceneNode;
-class ParticleSceneNode;
+class IRenderPass;
+
+/** A particle, in the space of the emitter that keeps it. */
+struct Particle {
+    glm::vec3 position {0.0f};
+    glm::vec3 velocity {0.0f};
+    glm::vec3 dir {0.0f}; /**< up its picture and in the world, for Linked */
+    glm::vec3 color {1.0f};
+    glm::vec2 size {1.0f};
+    float alpha {1.0f};
+    float lifetime {0.0f};   /**< seconds since it was born, or into its frames if it lives forever */
+    float animLength {0.0f}; /**< seconds its frames take */
+    int frame {0};
+};
 
 class EmitterSceneNode : public ModelNodeSceneNode {
 public:
-    EmitterSceneNode(
-        graphics::ModelNode &modelNode,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        ModelNodeSceneNode(
-            modelNode,
-            SceneNodeType::Emitter,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc) {
+    EmitterSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode, graphics::VisualRandom random) :
+        ModelNodeSceneNode(model, modelNode, SceneNodeType::Emitter),
+        _random(random) {
     }
 
     void init();
 
     void update(float dt) override;
 
-    void renderLeafs(IRenderPass &pass, const std::vector<SceneNode *> &leafs) override;
+    /** Draws the particles that the camera sees. */
+    void render(IRenderPass &pass) const;
+
+    /** Oldest first, but for a bolt's, which run along it. */
+    const std::vector<Particle> &particles() const { return _particles; }
+    glm::vec3 positionInWorld(const Particle &particle) const;
 
     /** An animation keys the birth rate of an emitter. */
     void setBirthrate(float birthrate) {
@@ -57,6 +73,31 @@ public:
         _birthInterval = birthrate != 0.0f ? 1.0f / birthrate : 0.0f;
     }
 
+    /** The values an animation can key on an emitter. */
+    static constexpr graphics::ControllerType kAnimatedFloats[] {
+        graphics::ControllerTypes::birthrate, graphics::ControllerTypes::randomBirthRate, graphics::ControllerTypes::lifeExp,
+        graphics::ControllerTypes::xSize, graphics::ControllerTypes::ySize, graphics::ControllerTypes::fps,
+        graphics::ControllerTypes::frameStart, graphics::ControllerTypes::frameEnd, graphics::ControllerTypes::spread,
+        graphics::ControllerTypes::velocity, graphics::ControllerTypes::randVel, graphics::ControllerTypes::grav,
+        graphics::ControllerTypes::sizeStart, graphics::ControllerTypes::sizeMid, graphics::ControllerTypes::sizeEnd,
+        graphics::ControllerTypes::alphaStart, graphics::ControllerTypes::alphaMid, graphics::ControllerTypes::alphaEnd,
+        graphics::ControllerTypes::percentStart, graphics::ControllerTypes::percentMid, graphics::ControllerTypes::percentEnd,
+        graphics::ControllerTypes::blurLength, graphics::ControllerTypes::lightingDelay, graphics::ControllerTypes::lightingRadius,
+        graphics::ControllerTypes::lightingScale, graphics::ControllerTypes::lightingSubDiv};
+    static constexpr graphics::ControllerType kAnimatedVectors[] {
+        graphics::ControllerTypes::colorStart, graphics::ControllerTypes::colorMid, graphics::ControllerTypes::colorEnd};
+
+    /** A value of kAnimatedFloats or kAnimatedVectors; another controller reads 0 and sets nothing. */
+    float animatedFloat(graphics::ControllerType type) const;
+    void setAnimatedFloat(graphics::ControllerType type, float value);
+    glm::vec3 animatedVector(graphics::ControllerType type) const;
+    void setAnimatedVector(graphics::ControllerType type, glm::vec3 value);
+
+    /**
+     * An Explosion emitter lets out its whole birth rate of particles at once
+     * at its next update, once for each detonation since its last; another is
+     * unaffected.
+     */
     void detonate();
     void rearmSingle();
 
@@ -70,21 +111,13 @@ public:
      */
     void prewarmContinuousParticles();
 
-    float getParticleSize(float time) const { return _particleSize.get(time, _percentStart, _percentMid, _percentEnd); };
-    glm::vec3 getColor(float time) const { return _color.get(time, _percentStart, _percentMid, _percentEnd); };
-    float getAlpha(float time) const { return _alpha.get(time, _percentStart, _percentMid, _percentEnd); };
-
-    float lifeExpectancy() const { return _lifeExpectancy; }
-    int frameStart() const { return _frameStart; }
-    int frameEnd() const { return _frameEnd; }
-    float grav() const { return _grav; }
-
 private:
+    // A value the model does not key starts at zero.
     template <class T>
     struct StartMidEnd {
-        T start;
-        T mid;
-        T end;
+        T start {};
+        T mid {};
+        T end {};
 
         T get(float factor, float percentStart, float percentMid, float percentEnd) const {
             percentStart = glm::clamp(percentStart, 0.0f, 1.0f);
@@ -102,6 +135,13 @@ private:
             return end;
         }
     };
+
+    bool livesForever() const { return _lifeExpectancy == -1.0f; }
+    /** What a particle shows of a value so far into its life, from 0 to 1. One that lives forever shows the start value. */
+    template <class T>
+    T valueAt(float factor, const StartMidEnd<T> &value) const {
+        return livesForever() ? value.start : value.get(factor, _percentStart, _percentMid, _percentEnd);
+    }
 
     StartMidEnd<float> _particleSize;
     StartMidEnd<glm::vec3> _color;
@@ -133,14 +173,45 @@ private:
     float _particleAccumulator {0.0f};
     Timer _birthTimer;
     bool _spawned {false};
+    int _detonations {0}; /**< bursts waiting for the next update */
 
-    std::deque<ParticleSceneNode *> _particlePool; /**< pre-allocated pool of particles */
+    std::vector<Particle> _particles;
+    graphics::VisualRandom _random; /**< its own, so that the order emitters are updated in does not matter */
 
+    /** The plain member behind a key of kAnimatedFloats or kAnimatedVectors, or null. */
+    float *animatedFloatMember(graphics::ControllerType type);
+    const float *animatedFloatMember(graphics::ControllerType type) const;
+    glm::vec3 *animatedVectorMember(graphics::ControllerType type);
+    const glm::vec3 *animatedVectorMember(graphics::ControllerType type) const;
+
+    bool isExpired(const Particle &particle) const { return particle.lifetime >= _lifeExpectancy; }
+
+    /** Where the emitter is, both ways. */
+    struct Place {
+        glm::mat4 toWorld;
+        glm::mat4 toLocal;
+    };
+
+    /** Where particles are seen from, and which way is right and up there. */
+    struct Eye {
+        glm::vec3 origin;
+        glm::vec3 right;
+        glm::vec3 up;
+    };
+
+    void removeExpiredParticles();
     void spawnParticles(float dt);
-    void removeExpiredParticles(float dt);
-    ParticleSceneNode *doSpawnParticle();
+    void spawnParticle();
+    glm::vec3 randomBirthplace();
+    void restartParticle(Particle &particle);
     int fountainSpawnCount(float elapsed);
     void spawnLightningParticles();
+    /** Where the emitter is, if the wind takes its particles. */
+    std::optional<Place> placeInWind() const;
+    /** Has a particle live on for \p dt seconds, in the wind when \p inWind says where the emitter is. */
+    void updateParticle(Particle &particle, float dt, const std::optional<Place> &inWind) const;
+    void updateLook(Particle &particle) const;
+    graphics::ParticleInstance instanceOf(const Particle &particle, graphics::ModelNode::Emitter::RenderMode mode, const glm::mat4 &toWorld, const Eye &eye) const;
 };
 
 } // namespace scene

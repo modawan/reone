@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <limits>
 #include <set>
+#include <vector>
 
 #include "../fixtures/engine.h"
 #include "reone/game/action/attackobject.h"
@@ -33,9 +34,12 @@
 #include "reone/game/action/wait.h"
 #include "reone/game/animations.h"
 #include "reone/game/attack.h"
+#include "reone/game/effect/modifyattacks.h"
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
+#include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
 #include "reone/game/script/routines.h"
 #include "reone/resource/2da.h"
@@ -66,10 +70,13 @@ TEST(CombatRoundReferences, live_participants_resolve_and_reach_execution_state)
     ASSERT_EQ(1u, round.actions.size());
     EXPECT_EQ(attacker, round.actions.front().attacker.resolve());
     EXPECT_EQ(target, round.actions.front().target.resolve());
-
-    game.combat().update(0.0f);
-
+    // The round runs from the moment it starts.
     EXPECT_TRUE(round.canExecute(*action));
+    // Whoever answers starts a round of its own from the beginning.
+    game.combat().update(*attacker, 1.0f);
+    game.combat().addAction(game.newAction<AttackObjectAction>(attacker), *target);
+    ASSERT_EQ(2u, round.actions.size());
+    EXPECT_FLOAT_EQ(0.0f, round.actions.back().time);
     EXPECT_EQ(1u, game.combat().roundCount());
 }
 
@@ -90,13 +97,13 @@ TEST(CombatRoundReferences, retired_target_prunes_round_and_cancels_without_dama
     ASSERT_TRUE(target);
     EXPECT_FALSE(target->isRuntimeLive());
     EXPECT_FALSE(round.actions.front().target.resolve());
-    game.combat().update(0.0f);
+    game.combat().update(*attacker, 0.0f);
 
     EXPECT_TRUE(action->isCancelled());
     EXPECT_TRUE(action->isCompleted());
     EXPECT_EQ(12, target->currentHitPoints());
     // The attacker's round runs on to its end.
-    game.combat().update(3.1f);
+    game.combat().update(*attacker, 3.1f);
     EXPECT_EQ(0u, game.combat().roundCount());
 }
 
@@ -109,15 +116,12 @@ TEST(CombatRoundReferences, retired_attacker_prunes_round_despite_strong_storage
     auto attacker = game.newCreature();
     auto target = game.newCreature();
     auto action = game.newAction<AttackObjectAction>(target);
-    const CombatRound &round = game.combat().addAction(action, *attacker);
+    game.combat().addAction(action, *attacker);
 
     game.destroyRuntimeObjectGraph(attacker);
 
     ASSERT_TRUE(attacker);
     EXPECT_FALSE(attacker->isRuntimeLive());
-    EXPECT_FALSE(round.actions.front().attacker.resolve());
-    game.combat().update(0.0f);
-
     EXPECT_TRUE(action->isCancelled());
     EXPECT_TRUE(action->isCompleted());
     EXPECT_EQ(0u, game.combat().roundCount());
@@ -152,7 +156,7 @@ TEST(CombatRoundReferences, dead_but_live_target_is_a_gameplay_condition) {
     target->damage(std::numeric_limits<int>::max(), attacker);
     ASSERT_TRUE(target->isDead());
     ASSERT_TRUE(target->isRuntimeLive());
-    game.combat().update(0.0f);
+    game.combat().update(*attacker, 0.0f);
 
     EXPECT_EQ(target, round.actions.front().target.resolve());
     EXPECT_FALSE(action->isCancelled());
@@ -197,13 +201,13 @@ TEST(CombatRoundReferences, completed_or_dequeued_actions_do_not_keep_rounds_ali
     ASSERT_EQ(1u, game.combat().roundCount());
 
     queuedAttacker->clearAllActions(/*force=*/true);
-    game.combat().update(0.0f);
+    game.combat().update(*queuedAttacker, 0.0f);
 
     EXPECT_TRUE(queued->isCancelled());
     EXPECT_TRUE(queued->isCompleted());
     // A cleared command leaves its round running to its normal end.
     EXPECT_EQ(1u, game.combat().roundCount());
-    game.combat().update(3.1f);
+    game.combat().update(*queuedAttacker, 3.1f);
     EXPECT_EQ(0u, game.combat().roundCount());
 
     auto completedAttacker = game.newCreature();
@@ -212,10 +216,10 @@ TEST(CombatRoundReferences, completed_or_dequeued_actions_do_not_keep_rounds_ali
     game.combat().addAction(completed, *completedAttacker);
     completed->complete();
 
-    game.combat().update(0.0f);
+    game.combat().update(*completedAttacker, 0.0f);
     // A finished command does not end its round early either.
     EXPECT_EQ(1u, game.combat().roundCount());
-    game.combat().update(3.1f);
+    game.combat().update(*completedAttacker, 3.1f);
 
     EXPECT_EQ(0u, game.combat().roundCount());
 
@@ -225,13 +229,171 @@ TEST(CombatRoundReferences, completed_or_dequeued_actions_do_not_keep_rounds_ali
     game.combat().addAction(cancelled, *cancelledAttacker);
     cancelled->markCancelled();
 
-    game.combat().update(0.0f);
+    game.combat().update(*cancelledAttacker, 0.0f);
 
     EXPECT_TRUE(cancelled->isCompleted());
     // A cancelled command leaves its round running to its end too.
     EXPECT_EQ(1u, game.combat().roundCount());
-    game.combat().update(3.1f);
+    game.combat().update(*cancelledAttacker, 3.1f);
     EXPECT_EQ(0u, game.combat().roundCount());
+}
+
+TEST(CombatRoundReferences, the_queue_goes_on_in_the_update_that_ends_the_round) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Combat runs in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto attacker = game.newCreature();
+    attacker->setMaxHitPoints(10);
+    attacker->setCurrentHitPoints(10);
+    auto target = game.newCreature();
+    auto attack = game.newAction<AttackObjectAction>(target);
+    game.combat().addAction(attack, *attacker);
+    attack->complete();
+    // The dispatcher holds the queue until the attack's round ends.
+    attacker->addAction(game.newAction<CombatDispatchAction>());
+    attacker->addAction(game.newAction<WaitAction>(0.0f));
+
+    attacker->update(2.9f);
+    EXPECT_EQ(1u, game.combat().roundCount());
+    EXPECT_EQ(2u, attacker->actions().nodes.size());
+
+    attacker->update(0.2f);
+    EXPECT_EQ(0u, game.combat().roundCount());
+    EXPECT_TRUE(attacker->actions().empty());
+}
+
+TEST(CombatRoundReferences, a_master_leaving_the_area_frees_its_partner) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Combat runs in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto attacker = game.newCreature();
+    auto target = game.newCreature();
+    for (const auto &creature : {attacker, target}) {
+        creature->setMaxHitPoints(10);
+        creature->setCurrentHitPoints(10);
+    }
+    auto attack = game.newAction<AttackObjectAction>(target);
+    game.combat().addAction(attack, *attacker);
+    // The target attacks no one, so the attacker masters it and holds it.
+    ASSERT_TRUE(game.combat().engagePhysicalTarget(*attacker, *target, 1500));
+    auto answer = game.newAction<AttackObjectAction>(attacker);
+    ASSERT_TRUE(game.combat().awaitsRoundPause(*target, *answer));
+
+    game.combat().leaveArea(*attacker);
+
+    EXPECT_FALSE(game.combat().ownsRound(*attacker));
+    EXPECT_FALSE(game.combat().awaitsRoundPause(*target, *answer));
+}
+
+TEST(CombatRoundReferences, a_partners_own_swing_outlasts_its_masters_round) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Combat runs in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto master = game.newCreature();
+    auto partner = game.newCreature();
+    auto other = game.newCreature();
+    for (const auto &creature : {master, partner, other}) {
+        creature->setMaxHitPoints(10);
+        creature->setCurrentHitPoints(10);
+    }
+    auto attack = game.newAction<AttackObjectAction>(partner);
+    game.combat().addAction(attack, *master);
+    ASSERT_TRUE(game.combat().engagePhysicalTarget(*master, *partner, 1500));
+    // The partner turns on someone else and swings.
+    auto swing = game.newAction<AttackObjectAction>(other);
+    game.combat().addAction(swing, *partner);
+    game.combat().pauseForSwing(*partner, 1500);
+
+    game.combat().endRound(*master, 0);
+
+    auto next = game.newAction<AttackObjectAction>(other);
+    EXPECT_TRUE(game.combat().awaitsRoundPause(*partner, *next));
+}
+
+namespace {
+
+// Once its creature owns no round, starts one the way an attack's swing does:
+// the attack takes up the round, and the swing holds it for its pause and
+// shortens it by as much. Each start records how far the round has already
+// run, from what the creature's update had left when it began.
+class SwingRoundAction : public reone::game::Action {
+public:
+    SwingRoundAction(Game &game, ServicesView &services, std::shared_ptr<Creature> target, std::vector<float> &runAtStart) :
+        reone::game::Action(game, services, ActionType::Invalid),
+        _target(std::move(target)),
+        _runAtStart(runAtStart) {
+    }
+
+    void execute(std::shared_ptr<reone::game::Action> self, Object &actor, float dt) override {
+        auto &attacker = static_cast<Creature &>(actor);
+        if (_game.combat().ownsRound(attacker)) {
+            return;
+        }
+        auto attack = _game.newAction<AttackObjectAction>(_target);
+        const CombatRound &round = _game.combat().addAction(attack, attacker);
+        _game.combat().pauseForSwing(attacker, 1500);
+        _game.combat().shortenRounds(attacker, 1500);
+        _runAtStart.push_back(1.5f - round.actions.front().pauseRemaining);
+        attack->complete();
+        complete();
+    }
+
+private:
+    std::shared_ptr<Creature> _target;
+    std::vector<float> &_runAtStart;
+};
+
+// When the first two of a creature's back-to-back rounds end, with its first
+// update 10 ms long and the rest step seconds each. The first round starts
+// between updates, so the rounds end part way through an update.
+std::vector<float> backToBackRoundEnds(float step) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Combat runs in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto attacker = game.newCreature();
+    attacker->setMaxHitPoints(10);
+    attacker->setCurrentHitPoints(10);
+    auto target = game.newCreature();
+    std::vector<float> runAtStart;
+    auto first = game.newAction<SwingRoundAction>(target, runAtStart);
+    first->execute(first, *attacker, 0.0f);
+    attacker->addAction(game.newAction<SwingRoundAction>(target, runAtStart));
+    attacker->addAction(game.newAction<SwingRoundAction>(target, runAtStart));
+
+    std::vector<float> ends;
+    float now = 0.01f;
+    attacker->update(now);
+    while (ends.size() < 2 && now < 10.0f) {
+        const size_t started = runAtStart.size();
+        attacker->update(step);
+        now += step;
+        // A round that starts in the update the last one ended in has run
+        // since that end.
+        if (runAtStart.size() > started) {
+            ends.push_back(now - runAtStart.back());
+        }
+    }
+    return ends;
+}
+
+} // namespace
+
+TEST(CombatRoundTiming, back_to_back_rounds_last_as_long_at_any_step) {
+    for (const float step : {1.0f / 60.0f, 1.0f / 20.0f}) {
+        const auto ends = backToBackRoundEnds(step);
+        ASSERT_EQ(2u, ends.size()) << "step " << step;
+        // A swing's pause and what is left of its round take 3 s.
+        EXPECT_NEAR(3.0f, ends[0], 1e-3f) << "step " << step;
+        EXPECT_NEAR(3.0f, ends[1] - ends[0], 1e-3f) << "step " << step;
+    }
 }
 
 TEST(Action, use_talent_dispatch_to_use_feat) {
@@ -264,7 +426,7 @@ TEST(Action, use_talent_dispatch_to_use_feat) {
     // Cycle through combat states
     for (int i = 0; i < 10; ++i) {
         action->execute(action, *player, 1.0f);
-        game.combat().update(2.0f);
+        game.combat().update(*player, 2.0f);
     }
 
     EXPECT_TRUE(action->isCompleted());
@@ -317,7 +479,7 @@ TEST(Action, use_talent_dispatch_to_cast_spell) {
     // Cycle through combat states
     for (int i = 0; i < 10; ++i) {
         action->execute(action, *player, 1.0f);
-        game.combat().update(2.0f);
+        game.combat().update(*player, 2.0f);
     }
 
     EXPECT_TRUE(action->isCompleted());
@@ -540,6 +702,28 @@ TEST(Action, follow_leader_keeps_running_once_the_follower_is_with_the_leader) {
     action->execute(action, *follower, 1.0f);
 
     EXPECT_FALSE(action->isCompleted());
+}
+
+// H. Following never ends of itself, so an action queued behind it takes its
+// place: a conversation a script queues on a follower starts.
+TEST(Action, follow_leader_gives_way_to_an_action_queued_behind_it) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+
+    auto leader = game.newCreature();
+    game.party().addMember(kNpcPlayer, leader);
+    auto follower = game.newCreature();
+    ASSERT_TRUE(game.party().addAvailableMember(0, follower));
+    ASSERT_TRUE(game.party().addMember(0, follower));
+    ASSERT_EQ(leader->position(), follower->position());
+
+    auto follow = game.newAction<FollowLeaderAction>();
+    follower->addAction(follow);
+    follower->addAction(game.newAction<WaitAction>(1.0f));
+    follow->execute(follow, *follower, 1.0f);
+
+    EXPECT_TRUE(follow->isCompleted());
 }
 
 // F. "All commands will remove a RandomWalk() from the action queue if there
@@ -775,12 +959,12 @@ std::shared_ptr<resource::TwoDA> retailImpactAnimations() {
 
 std::shared_ptr<resource::TwoDA> retailImpactTimes() {
     resource::TwoDA::Builder builder;
-    builder.columns({"hits", "hit1", "hit2", "hit3"});
-    builder.row("87", {"1", "500", "", ""});
-    builder.row("114", {"1", "767", "", ""});
-    builder.row("122", {"1", "500", "", ""});
-    builder.row("204", {"1", "500", "", ""});
-    builder.row("247", {"1", "500", "", ""});
+    builder.columns({"hits", "hit1", "hit2", "hit3", "parry0"});
+    builder.row("87", {"1", "500", "", "", ""});
+    builder.row("114", {"1", "767", "", "", ""});
+    builder.row("122", {"1", "500", "", "", "200"});
+    builder.row("204", {"1", "500", "", "", ""});
+    builder.row("247", {"1", "500", "", "", ""});
     return builder.build();
 }
 
@@ -902,6 +1086,8 @@ TEST(AttackImpactTiming, missing_rows_and_shots_use_retail_zero_fallback) {
 
     EXPECT_EQ(0, animations.getMeleeImpactTime("not_authored", 0));
     EXPECT_EQ(0, animations.getMeleeImpactTime("g2a1", 1));
+    // An attack past the hit columns has no time, whatever the next column holds.
+    EXPECT_EQ(0, animations.getMeleeImpactTime("g2a1", 3));
 }
 
 TEST(AttackImpactTiming, melee_damage_waits_for_the_authored_impact) {
@@ -944,4 +1130,98 @@ TEST(AttackImpactTiming, melee_damage_waits_for_the_authored_impact) {
                       501, false, game, engine.services(), *attacker, *target));
     game.module()->dispatchDueSavedEvents();
     EXPECT_LT(target->currentHitPoints(), 20);
+}
+
+TEST(AttackImpactTiming, every_hit_due_within_one_long_step_lands_in_it) {
+    TestEngine engine;
+    engine.init();
+    // Attack and defense include the racial ability adjustments.
+    ON_CALL(engine.resourceModule().twoDas(), get("racialtypes"))
+        .WillByDefault(Return(std::shared_ptr<resource::TwoDA>(resource::TwoDA::Builder()
+                                                                   .columns({"stradjust", "dexadjust", "conadjust", "intadjust", "wisadjust", "chaadjust"})
+                                                                   .row({"0", "0", "0", "0", "0", "0"})
+                                                                   .build())));
+    engine.initCombatTables();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    // Combat runs in the active module.
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto attacker = game.newCreature();
+    auto target = game.newCreature();
+    target->setCurrentHitPoints(20);
+    // An extra attack makes the swing two hits.
+    attacker->applyEffect(std::make_shared<ModifyAttacksEffect>(1), DurationType::Permanent);
+
+    AttackBuffer attacks;
+    attacks.addPhysicalAttacks(*attacker, *target);
+    ASSERT_EQ(2u, attacks.attackCount());
+    attacks.resolve(*attacker, *target);
+    NiceMock<MockAnimations> animations;
+    ON_CALL(animations, getMeleeImpactTime("g8a1", 0))
+        .WillByDefault(Return(500));
+    ON_CALL(animations, getMeleeImpactTime("g8a2", 1))
+        .WillByDefault(Return(767));
+    attacks.prepareMeleeSequence(animations, {"g8a1", "g8a2"});
+
+    // One step runs the swing past both impacts: both hits land in it, as
+    // they would over the shorter steps of a higher frame rate.
+    EXPECT_EQ(2u, attacks.signalReadyMelee(
+                      1000, false, game, engine.services(), *attacker, *target));
+}
+
+namespace {
+
+std::shared_ptr<Creature> addStanding(Game &game, Area &area, const glm::vec3 &position) {
+    auto creature = game.newCreature();
+    creature->setPC(false);
+    creature->setMaxHitPoints(10);
+    creature->setCurrentHitPoints(10);
+    creature->setPosition(position);
+    area.add(creature);
+    return creature;
+}
+
+} // namespace
+
+// After a kill the leader looks first among the enemies the fallen creature
+// saw, and takes the one nearest to itself wherever it stands. Before, the
+// search walked out from the fallen creature along X and stopped at the first
+// object further off that way than the best so far: here the crate, so the
+// enemy 4 m away behind it was missed for the one 13 m away.
+TEST(CombatTargets, after_a_kill_the_nearest_enemy_the_fallen_saw_is_taken) {
+    TestEngine engine;
+    engine.init();
+    // Everyone is everyone else's enemy.
+    auto &reputes = static_cast<MockReputes &>(engine.services().game.reputes);
+    ON_CALL(reputes, getReputation(_, _)).WillByDefault(Return(0));
+    // Nothing blocks a line of sight.
+    auto sceneGraph = std::make_shared<NiceMock<scene::MockSceneGraph>>();
+    ON_CALL(engine.sceneModule().graphs(), get(_))
+        .WillByDefault([sceneGraph](const std::string &) -> scene::ISceneGraph & {
+            return *sceneGraph;
+        });
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    auto area = game.newArea();
+    TestGameModule::setActiveModuleArea(game, area);
+
+    auto leader = addStanding(game, *area, glm::vec3(0.0f));
+    auto fallen = addStanding(game, *area, glm::vec3(10.0f, 0.0f, 0.0f));
+    auto farEnemy = addStanding(game, *area, glm::vec3(13.0f, 0.0f, 0.0f));
+    auto nearEnemy = addStanding(game, *area, glm::vec3(-4.0f, 0.0f, 0.0f));
+    auto crate = game.newPlaceable();
+    crate->setPosition(glm::vec3(-3.5f, 0.0f, 0.0f));
+    area->add(crate);
+    // The nearest of all, which only the leader saw.
+    auto unseen = addStanding(game, *area, glm::vec3(1.0f, 0.0f, 0.0f));
+    for (const auto &enemy : {farEnemy, nearEnemy, unseen}) {
+        leader->setObjectSeen(enemy, true);
+    }
+    fallen->setObjectSeen(farEnemy, true);
+    fallen->setObjectSeen(nearEnemy, true);
+
+    const float blasterRange = 22.0f;
+    EXPECT_EQ(nearEnemy, Combat::findNearestEnemy(*area, *leader, blasterRange, std::nullopt, std::cref(*fallen)));
+    // Without the fallen creature's sight to go by, the nearest is taken.
+    EXPECT_EQ(unseen, Combat::findNearestEnemy(*area, *leader, blasterRange));
 }

@@ -17,6 +17,9 @@
 
 #include "reone/scene/graph.h"
 
+#include <algorithm>
+#include <ranges>
+
 #include "reone/audio/context.h"
 #include "reone/audio/di/services.h"
 #include "reone/audio/source.h"
@@ -33,16 +36,15 @@
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"
 #include "reone/scene/node/grass.h"
-#include "reone/scene/node/grasscluster.h"
 #include "reone/scene/node/light.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/particle.h"
 #include "reone/scene/node/sound.h"
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/render/pipeline.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 using namespace reone::graphics;
 
@@ -55,9 +57,7 @@ static constexpr int kMaxFlareLights = 4;
 static constexpr float kShadowFadeSpeed = 2.0f;
 
 static constexpr float kLightRadiusBias = 64.0f;
-
-static constexpr float kMaxCollisionDistanceLineOfSight = 16.0f;
-static constexpr float kMaxCollisionDistanceLineOfSight2 = kMaxCollisionDistanceLineOfSight * kMaxCollisionDistanceLineOfSight;
+static constexpr float kMinShadowLightColor = 0.1f;
 
 static constexpr float kPointLightShadowsFOV = glm::radians(90.0f);
 static constexpr float kPointLightShadowsNearPlane = 0.25f;
@@ -70,6 +70,7 @@ static const std::vector<float> g_shadowCascadeDivisors {
     0.135f};
 
 void SceneGraph::clear() {
+    _animationEvents.clear();
     _modelRoots.clear();
     _walkmeshRoots.clear();
     _triggerRoots.clear();
@@ -83,20 +84,55 @@ void SceneGraph::clear() {
     _floorStacking.reset();
     _roomTest.reset();
     _activeLights.clear();
-    // An emptied scene has no fog, and the frame is black where nothing is
-    // drawn until the next area sets its fog.
+    // An emptied scene has no fog or wind, and the frame is black where
+    // nothing is drawn until the next area sets its fog.
     setFog(FogProperties());
+    setWind(WindProperties());
 
     // Clear nodes by type: opaque, transparent, blended, shell, etc.
     refresh();
     // These also point into the scene, and update() rebuilds them only once a
     // camera is active.
-    _opaqueLeafs.clear();
-    _transparentLeafs.clear();
     _flareLights.clear();
-    _shadowLight = nullptr;
+    _shadowLight.reset();
     _shadowActive = false;
     _shadowStrength = 0.0f;
+}
+
+void SceneGraph::forget(const SceneNode &leaving) {
+    // Only a model has parts, or anything below it.
+    if (leaving.type() != SceneNodeType::Model) {
+        return;
+    }
+    const auto isLeaving = [&leaving](const ModelNodeSceneNode *part) { return part->model().isAtOrBelow(leaving); };
+    const auto dropParts = [&isLeaving](auto &parts) { std::erase_if(parts, isLeaving); };
+    // Few models have lights, and few of those shown for a while have meshes.
+    bool meshes = false;
+    bool lights = false;
+    static_cast<const ModelSceneNode &>(leaving).forEachModel([&meshes, &lights](const ModelSceneNode &each) {
+        meshes = meshes || !each.meshes().empty();
+        lights = lights || !each.lights().empty();
+    });
+    if (meshes) {
+        for (auto *drawn : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
+            dropParts(*drawn);
+        }
+    }
+    if (lights) {
+        for (auto *lit : {&_lights, &_activeLights, &_flareLights}) {
+            dropParts(*lit);
+        }
+        if (_shadowLight && _shadowLight->light && isLeaving(_shadowLight->light)) {
+            _shadowLight->light = nullptr;
+        }
+    }
+    dropParts(_emitters);
+}
+
+void SceneGraph::forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const {
+    for (const auto &root : _modelRoots) {
+        visit(*root);
+    }
 }
 
 void SceneGraph::addRoot(std::shared_ptr<ModelSceneNode> node) {
@@ -120,13 +156,7 @@ void SceneGraph::addRoot(std::shared_ptr<SoundSceneNode> node) {
 }
 
 void SceneGraph::removeRoot(ModelSceneNode &node) {
-    for (auto it = _activeLights.begin(); it != _activeLights.end();) {
-        if (&(*it)->model() == &node) {
-            it = _activeLights.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    forget(node);
     auto it = std::remove_if(
         _modelRoots.begin(),
         _modelRoots.end(),
@@ -168,37 +198,129 @@ void SceneGraph::removeRoot(SoundSceneNode &node) {
 }
 
 static constexpr float kForceSightPulsePeriod = 2.048f;
+/** Seconds each gust of wind lasts. */
+static constexpr float kGustDuration = 2.0f;
 
-void SceneGraph::update(float dt) {
+void SceneGraph::update(float dt, std::optional<float> rootsDt) {
+    R_PROFILE_ZONE("SceneGraph::update");
     updateWalkmeshRevision();
     _forceSightPhase = std::fmod(_forceSightPhase + dt, kForceSightPulsePeriod);
     _textureTime += dt;
-    if (_updateRoots) {
+    if (rootsDt) {
+        updateWind(*rootsDt);
         for (auto &root : _modelRoots) {
-            root->update(dt);
+            root->update(*rootsDt);
         }
-        // Grass is kept round the camera only while the option shows it; it
-        // grows back where the camera is once the option is turned on again.
-        if (_graphicsOpt.grass) {
-            for (auto &root : _grassRoots) {
-                root->update(dt);
-            }
-        }
+        updateGrass(*rootsDt);
         for (auto &root : _soundRoots) {
-            root->update(dt);
+            root->update(*rootsDt);
+        }
+    }
+    const size_t numMoved = _modelRoots.size();
+    signalAnimationEvents();
+    // The models that a listener added, such as sparks, take their first step
+    // before they are drawn.
+    if (rootsDt) {
+        for (auto &root : _modelRoots | std::views::drop(numMoved)) {
+            root->update(*rootsDt);
         }
     }
     if (!_activeCamera) {
         return;
     }
     cullRoots();
+    cullGrass();
     refresh();
     updateLighting();
     updateShadowLight(dt);
     updateFlareLights();
     updateSounds();
-    prepareOpaqueLeafs();
-    prepareTransparentLeafs();
+}
+
+void SceneGraph::queueAnimationEvent(ModelSceneNode &model, const std::string &name) {
+    _animationEvents.push_back({model.shared_from_this(), name});
+}
+
+void SceneGraph::signalAnimationEvents() {
+    R_PROFILE_ZONE("SceneGraph::signalAnimationEvents");
+    const auto events = std::exchange(_animationEvents, {});
+    for (const auto &event : events) {
+        // Asked for now, as an earlier event may have taken it away.
+        if (auto *listener = event.model->animationEventListener()) {
+            listener->onEventSignalled(event.name);
+        }
+    }
+}
+
+void SceneGraph::updateGrass(float dt) {
+    R_PROFILE_ZONE("SceneGraph::updateGrass");
+    // Grass is kept round the camera only while the option shows it; it
+    // grows back where the camera is once the option is turned on again.
+    if (!_graphicsOpt.grass) {
+        return;
+    }
+    for (auto &root : _grassRoots) {
+        root->update(dt);
+    }
+}
+
+void SceneGraph::setWind(WindProperties wind) {
+    _wind = std::move(wind);
+    _gustTime = 0.0f;
+    if (_wind.velocity != glm::vec3(0.0f)) {
+        for (auto &field : _windFields) {
+            field = randomWindField();
+        }
+    }
+}
+
+// Nearby squares have more of their strength in common than far ones.
+SceneGraph::WindField SceneGraph::randomWindField() {
+    static constexpr std::array<std::pair<int, float>, 5> kLayers {{{4, 0.5f}, {2, 0.25f}, {1, 0.125f}, {1, 0.0625f}, {1, 0.03125f}}};
+    WindField field {};
+    for (const auto &[size, strength] : kLayers) {
+        for (int x = 0; x < kNumWindCells; x += size) {
+            for (int y = 0; y < kNumWindCells; y += size) {
+                const float value = _windRandom.nextFloat(0.0f, strength);
+                for (int i = x; i < x + size; ++i) {
+                    for (int j = y; j < y + size; ++j) {
+                        field[i][j] += value;
+                    }
+                }
+            }
+        }
+    }
+    return field;
+}
+
+void SceneGraph::updateWind(float dt) {
+    if (_wind.velocity == glm::vec3(0.0f)) {
+        return;
+    }
+    _gustTime += dt;
+    if (_gustTime < kGustDuration) {
+        return;
+    }
+    // The wind passes on to a new field; after more than one gust, the field
+    // it passes from is new too.
+    _windFields[0] = _gustTime < 2.0f * kGustDuration ? _windFields[1] : randomWindField();
+    _windFields[1] = randomWindField();
+    _gustTime = std::fmod(_gustTime, kGustDuration);
+}
+
+glm::vec3 SceneGraph::windAt(const glm::vec3 &position) const {
+    if (_wind.velocity == glm::vec3(0.0f)) {
+        return glm::vec3(0.0f);
+    }
+    const int x = windCell(position.x);
+    const int y = windCell(position.y);
+    const float gust = _gustTime / kGustDuration;
+    const float strength = glm::mix(_windFields[0][x][y], _windFields[1][x][y], gust);
+    const float tilt = glm::mix(_windFields[0][y][x], _windFields[1][y][x], gust);
+    const float yaw = _wind.yawDeviation * (2.0f * strength - 1.0f);
+    const float pitch = _wind.pitchDeviation * (2.0f * tilt - 1.0f);
+    const auto turn = glm::angleAxis(yaw, glm::vec3(0.0f, 0.0f, 1.0f)) * glm::angleAxis(pitch, glm::vec3(1.0f, 0.0f, 0.0f));
+    return turn * (strength * _wind.velocity);
 }
 
 // The glow pulses between half and full strength.
@@ -207,6 +329,7 @@ float SceneGraph::forceSightPulse() const {
 }
 
 void SceneGraph::cullRoots() {
+    R_PROFILE_ZONE("SceneGraph::cullRoots");
     const auto roomTest = _roomTest.lock();
     for (auto &root : _modelRoots) {
         if (!root->isEnabled() || !root->isRendered() || (roomTest && root->usage() != ModelUsage::Room && !roomTest->model(*root))) {
@@ -224,6 +347,17 @@ void SceneGraph::cullRoots() {
 
         bool culled = (distanceToCamera > drawDistance) || (!_activeCamera->isInFrustum(*root));
         root->setCulled(culled);
+    }
+}
+
+void SceneGraph::cullGrass() {
+    R_PROFILE_ZONE("SceneGraph::cullGrass");
+    // The grass option decides each frame whether grass is drawn.
+    for (auto &root : _grassRoots) {
+        root->setCulled(!_graphicsOpt.grass || !root->isEnabled());
+        if (!root->isCulled()) {
+            root->cullClusters(*_activeCamera);
+        }
     }
 }
 
@@ -246,11 +380,16 @@ void SceneGraph::updateWalkmeshRevision() {
     }
 }
 
+// How far a light reaches is measured across the ground, whatever its height.
+static bool isWithinReach(float groundDistance2, float reach) {
+    return groundDistance2 < reach * reach;
+}
+
 void SceneGraph::updateLighting() {
+    R_PROFILE_ZONE("SceneGraph::updateLighting");
     // Find closest lights and create a lookup
-    auto closestLights = computeClosestLights(kMaxLights, [](auto &light, float distance2) {
-        float radius = light.radius() + kLightRadiusBias;
-        return distance2 < radius * radius;
+    auto closestLights = computeClosestLights(kMaxLights, true, [](auto &light, float groundDistance2) {
+        return isWithinReach(groundDistance2, light.radius() + kLightRadiusBias);
     });
     std::set<LightSceneNode *> lookup;
     for (auto &light : closestLights) {
@@ -273,8 +412,12 @@ void SceneGraph::updateLighting() {
             ++it;
         }
     }
-    // Add closest lights to active lights
-    for (auto &light : lookup) {
+    // Add the closest lights not yet in the list, in the order they rank, so a
+    // scene is lit the same way wherever its lights are in memory.
+    for (auto &light : closestLights) {
+        if (lookup.erase(light) == 0) {
+            continue;
+        }
         if (_activeLights.size() >= kMaxLights) {
             return;
         }
@@ -284,15 +427,16 @@ void SceneGraph::updateLighting() {
 }
 
 void SceneGraph::updateShadowLight(float dt) {
-    auto closestLights = computeClosestLights(1, [this](auto &light, float distance2) {
-        if (!light.modelNode().light()->shadow) {
+    // A light that is too dim, or only adds to the ambient light, casts no shadows
+    auto closestLights = computeClosestLights(1, true, [](auto &light, float groundDistance2) {
+        const auto &node = *light.modelNode().light();
+        if (!node.shadow || node.ambientOnly || !glm::any(glm::greaterThan(light.color(), glm::vec3(kMinShadowLightColor)))) {
             return false;
         }
-        float radius = light.radius();
-        return distance2 < radius * radius;
+        return isWithinReach(groundDistance2, light.radius());
     });
     if (_shadowLight) {
-        if (closestLights.empty() || _shadowLight != closestLights.front()) {
+        if (closestLights.empty() || _shadowLight->light != closestLights.front()) {
             _shadowActive = false;
         }
         if (_shadowActive) {
@@ -300,18 +444,23 @@ void SceneGraph::updateShadowLight(float dt) {
         } else {
             _shadowStrength = glm::max(0.0f, _shadowStrength - kShadowFadeSpeed * dt);
             if (_shadowStrength == 0.0f) {
-                _shadowLight = nullptr;
+                _shadowLight.reset();
             }
         }
     }
     if (!_shadowLight && !closestLights.empty()) {
-        _shadowLight = closestLights.front();
+        _shadowLight = ShadowLight {.light = closestLights.front()};
         _shadowActive = true;
+    }
+    if (_shadowLight && _shadowLight->light) {
+        _shadowLight->position = _shadowLight->light->origin();
+        _shadowLight->radius = _shadowLight->light->radius();
+        _shadowLight->directional = _shadowLight->light->isDirectional();
     }
 }
 
 void SceneGraph::updateFlareLights() {
-    _flareLights = computeClosestLights(kMaxFlareLights, [](auto &light, float distance2) {
+    _flareLights = computeClosestLights(kMaxFlareLights, false, [](auto &light, float distance2) {
         if (light.modelNode().light()->flares.empty()) {
             return false;
         }
@@ -333,9 +482,11 @@ void SceneGraph::updateSounds() {
 }
 
 void SceneGraph::refresh() {
+    R_PROFILE_ZONE("SceneGraph::refresh");
     _opaqueMeshes.clear();
     _transparentMeshes.clear();
     _blendedDepthMeshes.clear();
+    _orderedBlendedMeshes.clear();
     _shellMeshes.clear();
     _shadowMeshes.clear();
     _lights.clear();
@@ -346,108 +497,78 @@ void SceneGraph::refresh() {
     const auto roomTest = _roomTest.lock();
     for (auto &root : _modelRoots) {
         const bool room = root->usage() == ModelUsage::Room;
-        refreshFromNode(*root, room ? nullptr : roomTest.get(), false);
+        refreshFromModel(*root, room ? nullptr : roomTest.get(), false);
     }
 }
 
-void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool lightsOnly) {
-    // A disabled node (and its subtree) is skipped from the render lists, so
-    // callers can suppress a specific mesh or emitter. The renderer otherwise
-    // ignores isEnabled on child nodes.
-    if (!node.isEnabled()) {
+void SceneGraph::refreshFromModel(ModelSceneNode &model, const RoomTest *roomTest, bool lightsOnly) {
+    // A culled model is not drawn, but its lights shine whether it is drawn or
+    // not; one that is not rendered gives nothing.
+    if (!model.isEnabled() || (model.isCulled() && !model.isRendered())) {
         return;
     }
-
-    bool propagate = true;
-
-    switch (node.type()) {
-    case SceneNodeType::Model: {
-        // A culled model is not drawn, but its lights shine whether it is
-        // drawn or not; one that is not rendered gives nothing.
-        auto &model = static_cast<ModelSceneNode &>(node);
-        if (model.isCulled()) {
-            propagate = model.isRendered();
-            lightsOnly = true;
+    // A distortion model bends what is seen through it and shows nothing of its
+    // own. No pass bends the picture yet, so it is not drawn.
+    lightsOnly = lightsOnly || model.isCulled() || (model.model().classification() & MdlClassification::distortion) != 0;
+    for (const auto &below : model.below()) {
+        if (below.hidden) {
+            continue;
         }
-        break;
-    }
-    case SceneNodeType::Mesh: {
-        if (lightsOnly) {
-            break;
-        }
-        // For model nodes, determine whether they should be rendered and cast shadows
-        auto &modelNode = static_cast<MeshSceneNode &>(node);
-        bool shouldRender = modelNode.shouldRender();
-        if (shouldRender) {
-            // Sort model nodes into transparent and opaque
-            if (modelNode.isTransparent()) {
-                _transparentMeshes.push_back(&modelNode);
-                if (modelNode.writesBlendedDepth()) {
-                    _blendedDepthMeshes.push_back(&modelNode);
-                }
-            } else {
-                _opaqueMeshes.push_back(&modelNode);
+        if (below.part) {
+            if (below.part->isEnabled()) {
+                refreshFromPart(*below.part, roomTest, lightsOnly);
             }
+        } else if (auto *hung = below.model()) {
+            refreshFromModel(*hung, roomTest, lightsOnly);
         }
-        if (shouldRender && modelNode.model().hasBumpedOutShell()) {
-            _shellMeshes.push_back(&modelNode);
-        }
-        if (modelNode.shouldCastShadows()) {
-            _shadowMeshes.push_back(&modelNode);
+    }
+}
+
+void SceneGraph::refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomTest, bool lightsOnly) {
+    switch (part.type()) {
+    case SceneNodeType::Mesh:
+        if (!lightsOnly) {
+            refreshFromMesh(static_cast<MeshSceneNode &>(part));
         }
         break;
-    }
     case SceneNodeType::Light:
-        if (!roomTest || roomTest->point(node.origin())) {
-            _lights.push_back(static_cast<LightSceneNode *>(&node));
+        if (!roomTest || roomTest->point(part.origin())) {
+            _lights.push_back(static_cast<LightSceneNode *>(&part));
         }
         break;
     case SceneNodeType::Emitter:
         if (!lightsOnly) {
-            _emitters.push_back(static_cast<EmitterSceneNode *>(&node));
+            _emitters.push_back(static_cast<EmitterSceneNode *>(&part));
         }
         break;
     default:
         break;
     }
-
-    if (propagate) {
-        for (auto &child : node.children()) {
-            refreshFromNode(*child, roomTest, lightsOnly);
-        }
-    }
 }
 
-void SceneGraph::prepareOpaqueLeafs() {
-    _opaqueLeafs.clear();
-
-    std::vector<SceneNode *> bucket;
-    auto camera = _activeCamera->camera();
-
-    // Group grass clusters into buckets without sorting. The grass option
-    // decides each frame whether grass is drawn.
-    for (auto &grass : _grassRoots) {
-        if (!_graphicsOpt.grass || !grass->isEnabled()) {
-            continue;
-        }
-        for (auto &child : grass->children()) {
-            if (child->type() != SceneNodeType::GrassCluster) {
-                continue;
+void SceneGraph::refreshFromMesh(MeshSceneNode &mesh) {
+    const bool shouldRender = mesh.shouldRender();
+    if (shouldRender) {
+        if (!mesh.isTransparent()) {
+            _opaqueMeshes.push_back(&mesh);
+        } else if (mesh.writesBlendedDepth() && !mesh.isHologram()) {
+            // A blended mesh that writes its depth is drawn once, in order,
+            // over the opaque picture. A hologram, an additive mesh and a model
+            // shown through Force Sight blend with the rest of the transparent
+            // geometry.
+            _orderedBlendedMeshes.push_back(&mesh);
+        } else {
+            _transparentMeshes.push_back(&mesh);
+            if (mesh.writesBlendedDepth()) {
+                _blendedDepthMeshes.push_back(&mesh);
             }
-            auto cluster = static_cast<GrassClusterSceneNode *>(child);
-            if (!camera->isInFrustum(cluster->origin())) {
-                continue;
-            }
-            if (bucket.size() >= kMaxGrassClusters) {
-                _opaqueLeafs.push_back(std::make_pair(grass.get(), bucket));
-                bucket.clear();
-            }
-            bucket.push_back(cluster);
         }
-        if (!bucket.empty()) {
-            _opaqueLeafs.push_back(std::make_pair(grass.get(), bucket));
-            bucket.clear();
+        if (mesh.model().hasBumpedOutShell()) {
+            _shellMeshes.push_back(&mesh);
         }
+    }
+    if (mesh.shouldCastShadows()) {
+        _shadowMeshes.push_back(&mesh);
     }
 }
 
@@ -455,71 +576,22 @@ bool SceneGraph::hasShadowLight() const {
     return _graphicsOpt.shadows && _shadowLight;
 }
 
-void SceneGraph::prepareTransparentLeafs() {
-    _transparentLeafs.clear();
-
-    auto camera = _activeCamera->camera();
-
-    // Add meshes and emitters to transparent leafs
-    std::vector<SceneNode *> leafs;
-    for (auto &mesh : _transparentMeshes) {
-        leafs.push_back(mesh);
-    }
-    // Particles are dropped here rather than at the emitter, so the emitters
-    // still simulate and still advance the shared random sequence. A switch
-    // that also stopped the simulation would move every later draw's noise and
-    // make two builds disagree for a reason that is not what is being compared.
-    if (_graphicsOpt.particles) {
-        for (auto &emitter : _emitters) {
-            for (auto &child : emitter->children()) {
-                if (child->type() != SceneNodeType::Particle) {
-                    continue;
-                }
-                auto particle = static_cast<ParticleSceneNode *>(child);
-                if (!camera->isInFrustum(particle->origin())) {
-                    continue;
-                }
-                leafs.push_back(particle);
-            }
-        }
-    }
-
-    // Group transparent leafs into buckets
-    SceneNode *bucketParent = nullptr;
-    std::vector<SceneNode *> bucket;
-    for (auto leaf : leafs) {
-        SceneNode *parent = leaf->parent();
-        if (leaf->type() == SceneNodeType::Mesh) {
-            parent = &static_cast<MeshSceneNode *>(leaf)->model();
-        }
-        if (!bucket.empty()) {
-            int maxCount = 1;
-            if (parent->type() == SceneNodeType::Emitter) {
-                maxCount = kMaxParticles;
-            } else if (parent->type() == SceneNodeType::Grass) {
-                maxCount = kMaxGrassClusters;
-            }
-            if (bucketParent != parent || bucket.size() >= maxCount) {
-                _transparentLeafs.push_back(std::make_pair(bucketParent, bucket));
-                bucket.clear();
-            }
-        }
-        bucketParent = parent;
-        bucket.push_back(leaf);
-    }
-    if (bucketParent && !bucket.empty()) {
-        _transparentLeafs.push_back(std::make_pair(bucketParent, bucket));
-    }
-}
-
 static const glm::vec3 kForceSightFogLuminance {0.30f, 0.59f, 0.11f};
 static constexpr float kForceSightFogGrey = 0.65f;
 
 Texture &SceneGraph::render(const glm::ivec2 &dim) {
-    if (!_renderPipeline) {
+    R_PROFILE_ZONE("SceneGraph::render");
+    R_PROFILE_ZONE_NAME(_name);
+    // A pipeline's targets have one size, so another size takes a new one.
+    if (!_renderPipeline || dim != _renderPipelineSize) {
         auto rendererType = _graphicsOpt.pbr ? RendererType::PBR : RendererType::Retro;
-        _renderPipeline = _renderPipelineFactory.create(rendererType, dim);
-        _renderPipeline->init();
+        if (_renderPipelineSource) {
+            _renderPipeline = _renderPipelineSource(rendererType, dim);
+        } else {
+            _renderPipeline = _renderPipelineFactory.create(rendererType, dim);
+            _renderPipeline->init();
+        }
+        _renderPipelineSize = dim;
     }
     auto &pipeline = *_renderPipeline;
     pipeline.reset();
@@ -545,6 +617,7 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
                 light.radius = _activeLights[i]->radius();
                 light.ambientOnly = static_cast<int>(_activeLights[i]->modelNode().light()->ambientOnly);
                 light.dynamicType = _activeLights[i]->modelNode().light()->dynamicType;
+                light.fade = _activeLights[i]->strength();
             }
             if (hasShadowLight()) {
                 computeLightSpaceMatrices();
@@ -592,7 +665,14 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
         pipeline.inRenderPass(RenderPassName::OpaqueGeometry, [this](auto &pass) {
             renderOpaque(pass);
         });
+        if (!_orderedBlendedMeshes.empty()) {
+            sortOrderedBlendedMeshes();
+            pipeline.inRenderPass(RenderPassName::OrderedBlendedGeometry, [this](auto &pass) {
+                renderOrderedBlended(pass);
+            });
+        }
         pipeline.inRenderPass(RenderPassName::BlendedGeometryDepth, [this](auto &pass) {
+            R_PROFILE_ZONE("blended depth");
             for (auto &mesh : _blendedDepthMeshes) {
                 mesh->renderBlendedDepth(pass);
             }
@@ -608,12 +688,19 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
         pipeline.inRenderPass(RenderPassName::Debug, [this, &camera](auto &pass) {
             renderDrawDebug(pass, _graphicsSvc, _resourceSvc, name());
         });
+    } else {
+        // With nothing to draw, the transparent pass still clears its
+        // targets, which the pipeline blends with the opaque picture
+        // whether or not the pass runs, and which another scene sharing
+        // the pipeline may have drawn into.
+        pipeline.inRenderPass(RenderPassName::TransparentGeometry, [](auto &) {});
     }
 
     return pipeline.render(_frameEffects);
 }
 
 void SceneGraph::renderShadows(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderShadows");
     if (!_activeCamera) {
         return;
     }
@@ -625,6 +712,7 @@ void SceneGraph::renderShadows(IRenderPass &pass) {
 }
 
 void SceneGraph::renderOpaque(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderOpaque");
     if (!_activeCamera) {
         return;
     }
@@ -641,9 +729,13 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
     for (auto &mesh : _opaqueMeshes) {
         mesh->render(pass);
     }
-    // Draw opaque leafs
-    for (auto &[node, leafs] : _opaqueLeafs) {
-        node->renderLeafs(pass, leafs);
+    {
+        R_PROFILE_ZONE("grass");
+        for (auto &grass : _grassRoots) {
+            if (!grass->isCulled()) {
+                grass->render(pass);
+            }
+        }
     }
 
     if (_renderAABB) {
@@ -669,13 +761,156 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
     }
 }
 
-void SceneGraph::renderTransparent(IRenderPass &pass) {
+// The pass a blended model is drawn in: a room's surfaces first, then the
+// models. Under the second game's Force Sight, characters and doors have a
+// pass of their own after the rest.
+static int blendedModelPass(const ModelSceneNode &model, BlendedModelOrder order, bool forceSight) {
+    if (model.usage() == ModelUsage::Room) {
+        return 0;
+    }
+    if (order == BlendedModelOrder::DoorsFirst && forceSight &&
+        (model.model().classification() & (MdlClassification::character | MdlClassification::door)) != 0) {
+        return 2;
+    }
+    return 1;
+}
+
+// Where a blended model is drawn among those of its pass and fade: an effect
+// last, and before it the models with no see-through mesh before those with
+// one, each by the model's kind.
+static int blendedModelRank(const ModelSceneNode &model, bool seeThrough, BlendedModelOrder order, bool forceSight) {
+    static constexpr int kNumKinds = 4;
+    int classification = model.model().classification();
+    if ((classification & MdlClassification::effect) != 0) {
+        return 2 * kNumKinds;
+    }
+    bool character = (classification & MdlClassification::character) != 0;
+    bool door = (classification & MdlClassification::door) != 0;
+    int kind;
+    if (order == BlendedModelOrder::CharactersFirst) {
+        if (character) {
+            kind = 0;
+        } else if ((classification & MdlClassification::lightsaber) != 0) {
+            kind = 3;
+        } else {
+            kind = door ? 2 : 1;
+        }
+    } else if (forceSight) {
+        // Characters and doors are drawn after everything else.
+        kind = door ? 2 : (character ? 1 : 0);
+    } else {
+        kind = door ? 0 : (character ? 2 : 1);
+    }
+    return (seeThrough ? kNumKinds : 0) + kind;
+}
+
+void SceneGraph::sortOrderedBlendedMeshes() {
+    R_PROFILE_ZONE("SceneGraph::sortOrderedBlendedMeshes");
+    struct Key {
+        int pass;
+        float fade; // its root model's fade alpha as a negative, so the least faded comes first
+        int rank;
+        // For a room's surface how much of its texture shows through; for a
+        // model's mesh how near its model is, as a negative.
+        float major;
+        size_t root; // the order its root model was first met in
+        int order;   // where it comes in its root model's file
+        MeshSceneNode *mesh;
+    };
+    struct Root {
+        const ModelSceneNode *model;
+        int pass;
+        float fade;
+        int rank;
+        float major;
+    };
+    static thread_local std::vector<Key> keys;
+    static thread_local std::vector<Root> roots;
+    keys.clear();
+    roots.clear();
+    bool forceSight = isForceSightEnabled();
+    glm::vec3 eye = _activeCamera->origin();
+    size_t rootIdx = 0;
+    for (auto *mesh : _orderedBlendedMeshes) {
+        const auto &root = mesh->model().wholeModel();
+        // The meshes of a model mostly come one after another.
+        if (rootIdx >= roots.size() || roots[rootIdx].model != &root) {
+            auto it = std::find_if(roots.begin(), roots.end(), [&root](const Root &seen) { return seen.model == &root; });
+            rootIdx = static_cast<size_t>(it - roots.begin());
+            if (it == roots.end()) {
+                bool room = root.usage() == ModelUsage::Room;
+                roots.push_back(Root {&root,
+                                      blendedModelPass(root, _blendedModelOrder, forceSight),
+                                      room ? 0.0f : -root.fadeAlpha(),
+                                      room ? 0 : blendedModelRank(root, root.hasSeeThroughMesh(), _blendedModelOrder, forceSight),
+                                      room ? 0.0f : -glm::distance2(root.getWorldCenterOfAABB(), eye)});
+            }
+        }
+        float major = roots[rootIdx].major;
+        if (roots[rootIdx].pass == 0) {
+            // The background before any other, then by texture, the most
+            // solid first.
+            const auto *texture = mesh->diffuseTexture();
+            bool background = mesh->modelNode().mesh() && mesh->modelNode().mesh()->backgroundGeometry;
+            major = background ? -1.0f : 1.0f - (texture ? texture->alphaMean() : 0.0f);
+        }
+        const Root &seen = roots[rootIdx];
+        keys.push_back(Key {seen.pass, seen.fade, seen.rank, major, rootIdx, mesh->orderInModel(), mesh});
+    }
+    // A room's surfaces of one texture stay as they were met. A model's
+    // meshes, and those of the models its file refers to, come in the order
+    // the file holds them, wherever a skinned mesh was met.
+    std::stable_sort(keys.begin(), keys.end(), [](const Key &l, const Key &r) {
+        if (l.pass != r.pass) {
+            return l.pass < r.pass;
+        }
+        if (l.fade != r.fade) {
+            return l.fade < r.fade;
+        }
+        if (l.rank != r.rank) {
+            return l.rank < r.rank;
+        }
+        if (l.major != r.major) {
+            return l.major < r.major;
+        }
+        if (l.pass == 0) {
+            return false;
+        }
+        if (l.root != r.root) {
+            return l.root < r.root;
+        }
+        return l.order < r.order;
+    });
+    for (size_t i = 0; i < keys.size(); ++i) {
+        _orderedBlendedMeshes[i] = keys[i].mesh;
+    }
+}
+
+void SceneGraph::renderOrderedBlended(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderOrderedBlended");
     if (!_activeCamera || _renderWalkmeshes) {
         return;
     }
-    // Draw transparent leafs (incl. meshes)
-    for (auto &[node, leafs] : _transparentLeafs) {
-        node->renderLeafs(pass, leafs);
+    for (auto &mesh : _orderedBlendedMeshes) {
+        mesh->render(pass);
+    }
+}
+
+void SceneGraph::renderTransparent(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderTransparent");
+    if (!_activeCamera || _renderWalkmeshes) {
+        return;
+    }
+    for (auto *mesh : _transparentMeshes) {
+        mesh->render(pass);
+    }
+    // Particles are left out here and not where they move, so that they are
+    // under way when the option is turned on again.
+    if (_graphicsOpt.particles) {
+        R_PROFILE_ZONE("particles");
+        for (const auto *emitter : _emitters) {
+            emitter->render(pass);
+        }
     }
     for (auto &mesh : _shellMeshes) {
         auto &model = mesh->model();
@@ -684,6 +919,7 @@ void SceneGraph::renderTransparent(IRenderPass &pass) {
 }
 
 void SceneGraph::renderLensFlares(IRenderPass &pass) {
+    R_PROFILE_ZONE("SceneGraph::renderLensFlares");
     // Draw lens flares
     if (_flareLights.empty() || _renderWalkmeshes) {
         return;
@@ -699,23 +935,16 @@ void SceneGraph::renderLensFlares(IRenderPass &pass) {
     });
 }
 
-static std::vector<glm::vec4> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
+static std::array<glm::vec4, 8> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
     auto inv = glm::inverse(projection * view);
 
-    std::vector<glm::vec4> corners;
-    for (auto x = 0; x < 2; ++x) {
-        for (auto y = 0; y < 2; ++y) {
-            for (auto z = 0; z < 2; ++z) {
-                auto pt = inv * glm::vec4(
-                                    2.0f * x - 1.0f,
-                                    2.0f * y - 1.0f,
-                                    2.0f * z - 1.0f,
-                                    1.0f);
-                corners.push_back(pt / pt.w);
-            }
-        }
-    }
-
+    // What is seen is the box from -1 to 1 on each axis, as the camera
+    // projects it.
+    std::array<glm::vec4, 8> corners;
+    std::ranges::transform(AABB(glm::vec3(-1.0f), glm::vec3(1.0f)).corners(), corners.begin(), [&inv](const glm::vec3 &corner) {
+        const glm::vec4 pt = inv * glm::vec4(corner, 1.0f);
+        return pt / pt.w;
+    });
     return corners;
 }
 
@@ -737,21 +966,12 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
 
     auto lightView = glm::lookAt(center - lightDir, center, glm::vec3(0.0f, 1.0f, 0.0f));
 
-    float minX = std::numeric_limits<float>::max();
-    float maxX = std::numeric_limits<float>::lowest();
-    float minY = std::numeric_limits<float>::max();
-    float maxY = std::numeric_limits<float>::lowest();
-    float minZ = std::numeric_limits<float>::max();
-    float maxZ = std::numeric_limits<float>::lowest();
+    AABB seen;
     for (auto &v : corners) {
-        auto trf = lightView * v;
-        minX = std::min(minX, trf.x);
-        maxX = std::max(maxX, trf.x);
-        minY = std::min(minY, trf.y);
-        maxY = std::max(maxY, trf.y);
-        minZ = std::min(minZ, trf.z);
-        maxZ = std::max(maxZ, trf.z);
+        seen.expand(glm::vec3(lightView * v));
     }
+    float minZ = seen.min().z;
+    float maxZ = seen.max().z;
     float zMult = 10.0f;
     if (minZ < 0.0f) {
         minZ *= zMult;
@@ -764,7 +984,7 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
         maxZ *= zMult;
     }
 
-    auto lightProjection = glm::ortho(minX, maxX, minY, maxY, minZ, maxZ);
+    auto lightProjection = glm::ortho(seen.min().x, seen.max().x, seen.min().y, seen.max().y, minZ, maxZ);
     return lightProjection * lightView;
 }
 
@@ -794,7 +1014,10 @@ void SceneGraph::computeLightSpaceMatrices() {
         float fovy = camera->fovy();
         float aspect = camera->aspect();
         float cameraNear = camera->zNear();
-        float cameraFar = camera->zFar();
+        // The cascades divide the distance a camera sees in ordinary play. A
+        // camera that sees farther, as a swoop race's does, would spread each
+        // cascade's texels over as many times more ground.
+        float cameraFar = glm::min(camera->zFar(), kDefaultClipPlaneFar);
         for (int i = 0; i < kNumShadowCascades; ++i) {
             float far = cameraFar * g_shadowCascadeDivisors[i];
             float near = cameraNear;
@@ -813,21 +1036,38 @@ void SceneGraph::computeLightSpaceMatrices() {
     }
 }
 
-std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, const std::function<bool(const LightSceneNode &, float)> &pred) const {
+std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool onGround, const std::function<bool(const LightSceneNode &, float)> &pred) const {
+    // A distance across the ground does not tell floors apart, so where one
+    // floor lies over another, a light on another floor is left out. A
+    // directional light lights the whole area, not one floor.
+    const bool stacked = onGround && hasStackedFloors();
+
     // Compute distance from each light to the camera
     std::vector<std::pair<LightSceneNode *, float>> distances;
+    const glm::vec3 eye {_activeCamera->origin()};
+    const glm::vec2 eye2D {eye};
     for (auto &light : _lights) {
-        float distance2 = light->getSquareDistanceTo(*_activeCamera);
+        const glm::vec3 place {light->origin()};
+        const float distance2 = onGround ? glm::distance2(glm::vec2(place), eye2D) : glm::distance2(place, eye);
         if (!pred(*light, distance2)) {
             continue;
         }
         distances.push_back(std::make_pair(light, distance2));
     }
 
-    // Sort lights by distance to the camera. Directional lights are prioritizied
-    sort(distances.begin(), distances.end(), [](auto &a, auto &b) {
+    // Sort lights by that distance to the camera. Lights measured across the
+    // ground go by their priority first, the lowest number first. Directional
+    // lights are prioritizied
+    sort(distances.begin(), distances.end(), [onGround](auto &a, auto &b) {
         auto aLight = a.first;
         auto bLight = b.first;
+        if (onGround) {
+            const int aPriority = aLight->modelNode().light()->priority;
+            const int bPriority = bLight->modelNode().light()->priority;
+            if (aPriority != bPriority) {
+                return aPriority < bPriority;
+            }
+        }
         if (aLight->isDirectional() && !bLight->isDirectional()) {
             return true;
         }
@@ -839,16 +1079,49 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, const 
         return aDistance < bDistance;
     });
 
-    // Keep up to maximum number of lights
-    if (distances.size() > count) {
-        distances.erase(distances.begin() + count, distances.end());
-    }
-
+    // Keep up to maximum number of lights, testing for a floor in between
+    // only until enough are kept
     std::vector<LightSceneNode *> lights;
     for (auto &light : distances) {
+        if (lights.size() >= static_cast<size_t>(count)) {
+            break;
+        }
+        if (stacked && !light.first->isDirectional() && isFloorBetweenLightAndCamera(*light.first)) {
+            continue;
+        }
         lights.push_back(light.first);
     }
     return lights;
+}
+
+bool SceneGraph::isFloorBetweenLightAndCamera(const LightSceneNode &light) const {
+    Collision collision;
+    return testLineOfSight(light.origin(), _activeCamera->origin(), collision) &&
+           collision.normal.z >= graphics::Walkmesh::kLevelCosine;
+}
+
+// The inverse of a unit direction for a box test, a zero component taken as
+// the largest float, so that a line starting on a box face still has a
+// number for its distance to it.
+static glm::vec3 inverseDirection(const glm::vec3 &dir) {
+    glm::vec3 inverse;
+    for (int i = 0; i < 3; ++i) {
+        inverse[i] = dir[i] != 0.0f ? 1.0f / dir[i] : std::numeric_limits<float>::max();
+    }
+    return inverse;
+}
+
+static bool intersectsWalkmeshBox(const AABB &box, const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) {
+    auto invDir = inverseDirection(dir);
+    // When the line runs along an upper face, use a negative reciprocal
+    // for that axis so the box test doesn't put the exit at distance zero.
+    for (int i = 0; i < 3; ++i) {
+        if (dir[i] == 0.0f && origin[i] == box.max()[i]) {
+            invDir[i] = -invDir[i];
+        }
+    }
+    float boxDistance = 0.0f;
+    return box.raycast(origin, invDir, maxDistance, boxDistance);
 }
 
 bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const {
@@ -865,8 +1138,7 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
     const auto dir = originToDest / maxDistance;
     float minDistance = std::numeric_limits<float>::max();
 
-    // Every room and every object walkmesh is tested, however far the line
-    // runs from its ends.
+    // Consider every room and object, preserving their order for equal hits.
     for (auto &root : _walkmeshRoots) {
         if (!root->isEnabled()) {
             continue;
@@ -882,6 +1154,9 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
         } else {
             originLocal = root->absoluteTransformInverse() * glm::vec4 {origin, 1.0f};
             dirLocal = root->absoluteTransformInverse() * glm::vec4 {dir, 0.0f};
+        }
+        if (!intersectsWalkmeshBox(root->aabb(), originLocal, dirLocal, maxDistance)) {
+            continue;
         }
         auto raycast = root->walkmesh().raycast(_lineOfSightSurfaces, originLocal, dirLocal, maxDistance, /*ignoreBackface=*/false);
         if (raycast.fail || raycast.distance > minDistance) {
@@ -899,33 +1174,25 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
     return minDistance != std::numeric_limits<float>::max();
 }
 
-// The inverse of a unit direction for a box test, a zero component taken as
-// the largest float, so that a line starting on a box face still has a
-// number for its distance to it.
-static glm::vec3 inverseDirection(const glm::vec3 &dir) {
-    glm::vec3 inverse;
-    for (int i = 0; i < 3; ++i) {
-        inverse[i] = dir[i] != 0.0f ? 1.0f / dir[i] : std::numeric_limits<float>::max();
-    }
-    return inverse;
+bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
+    R_PROFILE_ZONE("SceneGraph::testWalk");
+    return testWalkExcluding(origin, dest, {excludeUser}, outCollision);
 }
 
-bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
+bool SceneGraph::testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const {
     glm::vec3 originToDest(dest - origin);
     glm::vec3 dir(glm::normalize(originToDest));
     float maxDistance = glm::length(originToDest);
     float minDistance = std::numeric_limits<float>::max();
 
     for (auto &root : _walkmeshRoots) {
-        if (!root->isEnabled() || root->user() == excludeUser) {
+        if (!root->isEnabled() || std::find(excluded.begin(), excluded.end(), root->user()) != excluded.end()) {
             continue;
         }
         glm::vec3 objSpaceOrigin(root->absoluteTransformInverse() * glm::vec4(origin, 1.0f));
         glm::vec3 objSpaceDir(root->absoluteTransformInverse() * glm::vec4(dir, 0.0f));
-        // An object's walkmesh is passed over when the segment misses its box.
-        float boxDistance = 0.0f;
         if (!root->walkmesh().isAreaWalkmesh() &&
-            !root->aabb().raycast(objSpaceOrigin, inverseDirection(objSpaceDir), maxDistance, boxDistance)) {
+            !intersectsWalkmeshBox(root->aabb(), objSpaceOrigin, objSpaceDir, maxDistance)) {
             continue;
         }
         auto raycast = root->walkmesh().raycast(_walkcheckSurfaces, objSpaceOrigin, objSpaceDir, maxDistance, /*ignoreBackface=*/false);
@@ -1122,10 +1389,7 @@ bool SceneGraph::testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, co
         if (std::find(excluded.begin(), excluded.end(), root->user()) != excluded.end()) {
             share = root->intersectAttachments(origin, dest, excludedHook);
         } else {
-            share = root->intersectSegment(origin, dest);
-            if (auto attached = root->intersectAttachments(origin, dest); attached && (!share || *attached < *share)) {
-                share = attached;
-            }
+            share = root->intersectWithAttachments(origin, dest);
         }
         if (!share || *share * maxDistance >= nearest) {
             continue;
@@ -1220,9 +1484,11 @@ const SceneGraph::FloorStacking &SceneGraph::floorStacking() const {
         }
     }
     if (stacking.area) {
-        debug("Scene '" + _name + "' lays floors over floors: " +
-              (stacking.rooms.empty() ? std::string("rooms lay floors over one another")
-                                      : std::to_string(stacking.rooms.size()) + " rooms lay floors over their own"));
+        if (stacking.rooms.empty()) {
+            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: rooms lay floors over one another", _name);
+        } else {
+            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: %d rooms lay floors over their own", _name, stacking.rooms.size());
+        }
     }
     _floorStacking = std::move(stacking);
     return *_floorStacking;
@@ -1248,6 +1514,7 @@ static std::optional<Walkmesh::Standing> standingRoomFace(const WalkmeshSceneNod
 }
 
 std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 &position) const {
+    R_PROFILE_ZONE("SceneGraph::findRoomWalkmesh");
     // The first room met; where floors lie over others, the first whose floor
     // under the point is at its level comes before it.
     const bool stacked = hasStackedFloors();
@@ -1432,22 +1699,29 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
     glm::vec3 end(glm::unProject(glm::vec3(x, _graphicsOpt.height - y, 1.0f), camera->view(), camera->projection(), viewport));
     glm::vec3 dir(glm::normalize(end - start));
 
-    // Collect the pickable models whose bounding boxes the ray enters,
-    // nearest first. No triangle or walkmesh test runs here, so pointing
-    // at empty space costs none; this runs on every mouse move.
+    const float length = glm::length(end - start);
+
+    // Collect the drawn models of the creatures, placeables and doors of the
+    // area's objects that take the pointer's hits whose meshes, as they are
+    // posed, or whose attached models the line meets between the near and
+    // far planes, nearest first; \p except's is passed through, as are models
+    // of no object, such as a minigame's. A model's bounding box holds its
+    // meshes as they rest, where an animation can carry a body a metre away
+    // from it, so it does not stand for them here. Skinned meshes are not met (see
+    // ModelSceneNode::intersectSegment): a character's body is met by the
+    // meshes of its skeleton, which are not drawn. A triangle is met only
+    // from its front, so a camera inside a model does not pick it wherever
+    // the pointer is.
     std::vector<std::pair<ModelSceneNode *, float>> distances;
     for (auto &model : _modelRoots) {
-        if (!model->isPickable() || (except == model->user())) {
+        const auto usage = model->usage();
+        if ((usage != ModelUsage::Creature && usage != ModelUsage::Placeable && usage != ModelUsage::Door) ||
+            !model->user() || !model->isEnabled() || model->isCulled() || except == model->user() ||
+            !model->takesSceneHits(ModelSceneNode::HitTest::Pointer)) {
             continue;
         }
-        if (model->getSquareDistanceTo(start) > kMaxCollisionDistanceLineOfSight2) {
-            continue;
-        }
-        auto objSpaceStart = model->absoluteTransformInverse() * glm::vec4(start, 1.0f);
-        auto objSpaceInvDir = 1.0f / (model->absoluteTransformInverse() * glm::vec4(dir, 0.0f));
-        float distance;
-        if (model->aabb().raycast(objSpaceStart, objSpaceInvDir, kMaxCollisionDistanceLineOfSight, distance) && distance > 0.0f) {
-            distances.push_back(std::make_pair(model.get(), distance));
+        if (auto share = model->intersectWithAttachments(start, end, ModelSceneNode::HitTest::Pointer)) {
+            distances.push_back(std::make_pair(model.get(), *share * length));
         }
     }
     if (distances.empty()) {
@@ -1471,7 +1745,7 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
             continue;
         }
         if (roomSearchedTo < distance) {
-            roomHit = nearestDrawnRoomHit(start, dir, distance);
+            roomHit = nearestRoomHit(start, dir, distance, ModelSceneNode::SegmentMeshes::Opaque);
             roomSearchedTo = distance;
             if (roomHit && *roomHit < distance) {
                 continue;
@@ -1482,19 +1756,37 @@ ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {
         if (testLineOfSight(start, start + distance * dir, LineOfSightScope::ObjectWalkmeshesOnly, collision) && collision.user != model->user()) {
             continue;
         }
-        return model;
+        // The nearest model met is picked when it can be. One that cannot
+        // stops the pointer, which then picks nothing, unless the pointer
+        // passes through it.
+        if (model->isPickable()) {
+            return model;
+        }
+        if (!model->pointerPassesThrough()) {
+            return nullptr;
+        }
     }
     return nullptr;
 }
 
-std::optional<float> SceneGraph::nearestDrawnRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance) const {
+std::optional<glm::vec3> SceneGraph::findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const {
+    const float length = glm::distance(origin, dest);
+    if (length == 0.0f) {
+        return std::nullopt;
+    }
+    const glm::vec3 dir {(dest - origin) / length};
+    const auto hit = nearestRoomHit(origin, dir, length, ModelSceneNode::SegmentMeshes::Drawn);
+    return hit ? std::make_optional(origin + *hit * dir) : std::nullopt;
+}
+
+std::optional<float> SceneGraph::nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const {
     std::optional<float> nearest;
     for (auto &room : _modelRoots) {
         if (room->usage() != ModelUsage::Room || !room->isEnabled()) {
             continue;
         }
         // Only rooms whose box the ray enters before the nearest hit found
-        // so far can hold a nearer drawn hit. The segment shortens as that
+        // so far can hold a nearer hit. The segment shortens as that
         // hit shrinks, so meshes past it are rejected by their bounding
         // boxes inside intersectSegment.
         const float bound = nearest ? *nearest : maxDistance;
@@ -1504,7 +1796,7 @@ std::optional<float> SceneGraph::nearestDrawnRoomHit(const glm::vec3 &origin, co
         if (!room->aabb().raycast(objSpaceStart, objSpaceInvDir, bound, boxDistance)) {
             continue;
         }
-        auto share = room->intersectSegment(origin, origin + bound * dir, /*opaqueOnly=*/true);
+        auto share = room->intersectSegment(origin, origin + bound * dir, meshes);
         if (share) {
             float hit = *share * bound;
             if (!nearest || hit < *nearest) {
@@ -1541,11 +1833,6 @@ std::shared_ptr<CameraSceneNode> SceneGraph::newCamera() {
     return std::move(node);
 }
 
-std::shared_ptr<DummySceneNode> SceneGraph::newDummy(ModelNode &modelNode) {
-    auto node = newSceneNode<DummySceneNode, ModelNode &>(modelNode);
-    return std::move(node);
-}
-
 std::shared_ptr<ModelSceneNode> SceneGraph::newModel(std::shared_ptr<Model> model, ModelUsage usage) {
     auto node = newSceneNode<ModelSceneNode, std::shared_ptr<Model>, ModelUsage>(std::move(model), usage);
     node->init();
@@ -1563,43 +1850,15 @@ std::shared_ptr<SoundSceneNode> SceneGraph::newSound() {
     return std::move(node);
 }
 
-std::shared_ptr<MeshSceneNode> SceneGraph::newMesh(ModelSceneNode &model, ModelNode &modelNode) {
-    auto node = newSceneNode<MeshSceneNode, ModelSceneNode &, ModelNode &>(model, modelNode);
-    node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<LightSceneNode> SceneGraph::newLight(ModelSceneNode &model, ModelNode &modelNode) {
-    auto node = newSceneNode<LightSceneNode, ModelSceneNode &, ModelNode &>(model, modelNode);
-    node->init();
-    return std::move(node);
-}
-
 std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> geometry) {
     auto node = newSceneNode<TriggerSceneNode, std::vector<glm::vec3>>(std::move(geometry));
     node->init();
     return std::move(node);
 }
 
-std::shared_ptr<EmitterSceneNode> SceneGraph::newEmitter(ModelNode &modelNode) {
-    auto node = newSceneNode<EmitterSceneNode, ModelNode &>(modelNode);
+std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode, const glm::mat4 &place) {
+    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &, const glm::mat4 &>(properties, aabbNode, place);
     node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<ParticleSceneNode> SceneGraph::newParticle(EmitterSceneNode &emitter) {
-    auto node = newSceneNode<ParticleSceneNode, EmitterSceneNode &>(emitter);
-    return std::move(node);
-}
-
-std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode) {
-    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &>(properties, aabbNode);
-    node->init();
-    return std::move(node);
-}
-
-std::shared_ptr<GrassClusterSceneNode> SceneGraph::newGrassCluster(GrassSceneNode &grass) {
-    auto node = newSceneNode<GrassClusterSceneNode>();
     return std::move(node);
 }
 

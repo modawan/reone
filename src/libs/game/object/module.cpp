@@ -18,6 +18,7 @@
 #include "reone/game/object/module.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -37,6 +38,7 @@
 #include "reone/game/castspell.h"
 #include "reone/game/combatfeedback.h"
 #include "reone/game/combattables.h"
+#include "reone/game/contextorder.h"
 #include "reone/game/d20/spells.h"
 #include "reone/game/di/services.h"
 #include "reone/game/equipmentrules.h"
@@ -44,6 +46,7 @@
 #include "reone/game/gui/sounds.h"
 #include "reone/game/location.h"
 #include "reone/game/object/areaofeffect.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/object/door.h"
 #include "reone/game/object/encounter.h"
 #include "reone/game/object/item.h"
@@ -62,6 +65,7 @@
 #include "reone/resource/strings.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
+#include "reone/system/profilezone.h"
 
 #include "../action/commonactions.h"
 
@@ -222,14 +226,13 @@ static bool canUseSecurityOnPlaceable(const Placeable &placeable, const Creature
            actor.canUseSkill(SkillType::Security);
 }
 
-// Standing toward the placeable plays no part in whether it can be bashed.
+// A locked placeable can be bashed whether or not it holds an inventory.
+// Standing toward it plays no part.
 static bool canBashPlaceable(const Placeable &placeable) {
-    return placeable.hasInventory() &&
-           placeable.isLocked() &&
+    return placeable.isLocked() &&
            placeable.isSelectable() &&
            !placeable.isDead() &&
-           !placeable.plotFlag() &&
-           !placeable.isNotBlastable();
+           !placeable.plotFlag();
 }
 
 void Module::load(std::string name, const Gff &ifo, bool restoreSavedWorld) {
@@ -256,6 +259,7 @@ void Module::load(
     const Gff &are,
     const Gff &git,
     bool restoreSavedWorld) {
+    R_PROFILE_ZONE("Module::load");
     _name = std::move(name);
     if (restoreSavedWorld) {
         _game.captureSaveResourceShadow(
@@ -308,15 +312,9 @@ void Module::activate() {
 }
 
 void Module::loadInfo(const resource::generated::IFO &ifo) {
-    // Mod_Name is a localized string: KotOR II modules carry a talk table
-    // reference, while KotOR modules usually carry the text inline. LocString
-    // resolves whichever form is present, and yields an empty string when
-    // neither is.
-    _localizedName = LocString(
-                         ifo.Mod_Name.first,
-                         ifo.Mod_Name.second,
-                         _services.resource.strings)
-                         .str();
+    // The name is a talk-table number, the module's own text, or both; with
+    // neither it is empty.
+    _localizedName = resource::Gff::toLocString(ifo.Mod_Name, _services.resource.strings).str();
 
     // Entry location
 
@@ -341,8 +339,10 @@ void Module::loadInfo(const resource::generated::IFO &ifo) {
     _info.onEquipItem = boost::to_lower_copy(ifo.Mod_OnEquipItem);
     _info.onPlayerDeath = boost::to_lower_copy(ifo.Mod_OnPlrDeath);
     _info.onClientEnter = boost::to_lower_copy(ifo.Mod_OnClientEntr);
+    _info.onClientLeave = boost::to_lower_copy(ifo.Mod_OnClientLeav);
     _info.onPlayerLevelUp = boost::to_lower_copy(ifo.Mod_OnPlrLvlUp);
     _onHeartbeat = boost::to_lower_copy(ifo.Mod_OnHeartbeat);
+    _onUserDefined = boost::to_lower_copy(ifo.Mod_OnUsrDefined);
 
     _info.dawnHour = ifo.Mod_DawnHour;
     _info.duskHour = ifo.Mod_DuskHour;
@@ -353,7 +353,7 @@ void Module::loadArea(
     const Gff &are,
     const Gff &git,
     bool restoreSavedWorld) {
-    reone::info("Load area '" + _info.entryArea + "'");
+    reone::info("Load area '" + _info.entryArea + "'", LogChannel::Loading);
 
     const auto identityContext = restoreSavedWorld
                                      ? SerializedIdentityContext::moduleGraph(_name)
@@ -416,9 +416,12 @@ void Module::loadParty(const std::string &entry, bool preserveSavedPlacement) {
     _area->loadParty(position, facing, preserveSavedPlacement);
     _area->onPartyLeaderMoved(true);
     _area->update3rdPersonCameraFacing();
-    // Placing the party ends its stealth and leaves solo mode.
+    // Placing the party ends its stealth and leaves solo mode. A saved game
+    // put back as it was keeps solo mode, and the stealth that goes with it.
     Party &party = _game.party();
-    party.setSoloMode(false);
+    if (!preserveSavedPlacement || !party.isSoloMode()) {
+        party.setSoloMode(false);
+    }
     // Each companion placed takes up the alignment its influence gives.
     for (const auto &member : party.members()) {
         if (!member.creature) {
@@ -472,6 +475,17 @@ void Module::receiveClientEntered(const Creature &player) {
     }
 }
 
+void Module::runOnClientLeaveScript() {
+    auto player = _game.party().player();
+    if (!player) {
+        return;
+    }
+    _lastLeftId = player->id();
+    if (!_info.onClientLeave.empty()) {
+        _game.scriptRunner().run(_info.onClientLeave, id());
+    }
+}
+
 void Module::runOnLoadScript() {
     if (_info.onModLoad.empty()) {
         return;
@@ -491,22 +505,22 @@ void Module::getEntryPoint(const std::string &waypoint, glm::vec3 &position, flo
     facing = _info.entryFacing;
 
     if (!waypoint.empty()) {
-        std::shared_ptr<Object> object(
-            _area->getObjectByTag(boost::to_lower_copy(waypoint)));
-        if (object) {
-            position = object->position();
-            facing = object->getFacing();
+        // Only a waypoint of the tag is an entry.
+        const std::string tag(boost::to_lower_copy(waypoint));
+        const auto &waypoints = _area->getObjectsByType(ObjectType::Waypoint);
+        const auto found = std::find_if(waypoints.begin(), waypoints.end(), [&tag](const auto &object) {
+            return object->tag() == tag;
+        });
+        if (found != waypoints.end()) {
+            position = (*found)->position();
+            facing = (*found)->getFacing();
         } else {
-            debug("Module entry '" + waypoint + "' not found; using default entry");
+            debug(LogChannel::Loading, "Module entry '%s' not found; using default entry", waypoint);
         }
     }
 }
 
 bool Module::handle(const input::Event &event) {
-    // The player's controls are held while the area's transition is pending.
-    if (_area->transitionPending()) {
-        return false;
-    }
     if (_player && _player->handle(event))
         return true;
     if (_area->handle(event))
@@ -556,48 +570,55 @@ bool Module::handleGamepadButtonUp(const input::GamepadButtonEvent &event) {
     return false;
 }
 
+std::shared_ptr<Object> Module::pickedObject(glm::ivec2 point) const {
+    auto object = _area->getObjectAt(point.x, point.y);
+    if (!object || !object->get().isSelectable()) {
+        return nullptr;
+    }
+    return _game.getObjectById(object->get().id());
+}
+
+// The frame's hover picks where the pointer stands (updateHover).
 bool Module::handleMouseMotion(const input::MouseMotionEvent &event) {
-    _hoverPoint = glm::ivec2(event.x, event.y);
     return true;
 }
 
-void Module::markHoverStale() {
-    _hoverStale = true;
-}
-
 void Module::updateHover() {
-    if (_hoverStale || _game.isDialogUnderWay() != _hoverDialogUnderWay) {
-        _hoverStale = false;
-        _hoverDialogUnderWay = _game.isDialogUnderWay();
-        if (!_hoverPoint) {
-            _hoverPoint = _game.pointerPosition();
-        }
-    }
-    if (!_hoverPoint) {
-        return;
-    }
-    const glm::ivec2 point = *_hoverPoint;
-    _hoverPoint.reset();
+    R_PROFILE_ZONE("Module::updateHover");
     if (!_area) {
         return;
     }
+    const glm::ivec2 point = _game.pointerPosition();
     CursorType cursor = CursorType::Default;
 
-    // While the mouse turns the camera, the pointer is on a HUD control or a
-    // conversation is under way, nothing in the world is under the pointer.
+    // While the mouse turns the camera, the pointer is on a HUD control or
+    // the target menu's columns, or a conversation is under way, nothing in
+    // the world is under the pointer. On the target menu's name or health bar
+    // the pointer is on the menu's target.
     const Camera *camera = _game.getActiveCamera();
+    const TargetMenuPart menuPart = _game.targetMenuPartAt(point.x, point.y);
     const bool worldHidden = (camera && camera->isMouseLookMode()) || _game.isPointerOnHUD(point.x, point.y) ||
-                             _game.isDialogUnderWay();
-    auto object = worldHidden ? std::nullopt : _area->getObjectAt(point.x, point.y);
-    if (object && object->get().isSelectable()) {
-        Object &picked = object->get();
-        auto objectPtr = _game.getObjectById(picked.id());
+                             menuPart == TargetMenuPart::Actions || _game.isDialogUnderWay();
+    std::shared_ptr<Object> objectPtr;
+    if (!worldHidden) {
+        objectPtr = menuPart == TargetMenuPart::Target ? _area->selectedObject() : pickedObject(point);
+    }
+    if (objectPtr) {
+        Object &picked = *objectPtr;
         _area->hilightObject(objectPtr);
 
         bool hostile = picked.type() == ObjectType::Creature && !picked.isDead()
                            ? isHostileToPartyLeader(static_cast<Creature &>(picked))
                            : false;
         cursor = contextualCursor(picked.type(), picked.isDead(), hostile);
+        // A mine shows the cursor of the order a click on it gives.
+        if (picked.type() == ObjectType::Trigger) {
+            const auto leader = _game.party().getLeader();
+            const auto &mine = static_cast<const Trigger &>(picked);
+            if (const auto action = leader ? mineClickAction(mine, *leader) : std::nullopt) {
+                cursor = mine.isTrapHostileTo(*leader) ? CursorType::DisableMine : CursorType::RecoverMine;
+            }
+        }
     } else {
         _area->hilightObject(nullptr);
     }
@@ -611,11 +632,19 @@ bool Module::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button != input::MouseButton::Left || _game.isDialogUnderWay()) {
         return false;
     }
-    auto object = _area->getObjectAt(event.x, event.y);
-    if (!object || !object->get().isSelectable()) {
-        return false;
+    // A press on the target menu's columns gives no order in the world; one
+    // on its name or health bar is a press on its target.
+    std::shared_ptr<Object> objectPtr;
+    switch (_game.targetMenuPartAt(event.x, event.y)) {
+    case TargetMenuPart::Actions:
+        return true;
+    case TargetMenuPart::Target:
+        objectPtr = _area->selectedObject();
+        break;
+    default:
+        objectPtr = pickedObject({event.x, event.y});
+        break;
     }
-    auto objectPtr = _game.getObjectById(object->get().id());
     if (!objectPtr) {
         return false;
     }
@@ -644,10 +673,13 @@ void Module::onObjectClick(const std::shared_ptr<Object> &object, bool sound) {
         onCreatureClick(std::static_pointer_cast<Creature>(object), sound);
         break;
     case ObjectType::Door:
-        onDoorClick(std::static_pointer_cast<Door>(object));
+        onDoorClick(std::static_pointer_cast<Door>(object), sound);
         break;
     case ObjectType::Placeable:
-        onPlaceableClick(std::static_pointer_cast<Placeable>(object));
+        onPlaceableClick(std::static_pointer_cast<Placeable>(object), sound);
+        break;
+    case ObjectType::Trigger:
+        onMineClick(std::static_pointer_cast<Trigger>(object), sound);
         break;
     default:
         break;
@@ -673,7 +705,7 @@ bool Module::isHostileToPartyLeader(const Creature &creature) const {
 }
 
 void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sound) {
-    debug(str(boost::format("Module: click: creature '%s', faction %d") % creature->tag() % static_cast<int>(creature->faction())));
+    debug(LogChannel::Game, "Module: click: creature '%s', faction %d", creature->tag(), static_cast<int>(creature->faction()));
 
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
 
@@ -683,12 +715,12 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
     }
     if (isHostileToPartyLeader(*creature)) {
         // The default action on a hostile creature is the menu attack,
-        // which a restricted area does not offer. A click plays its sound.
+        // which a restricted area does not offer.
         if (_area && _area->playerRestrictMode()) {
             return;
         }
         if (sound) {
-            _services.game.guiSounds.play(_services.game.guiSounds.getActionAccepted());
+            playActionAccepted();
         }
         if (_game.prepareMenuAttack(*partyLeader, creature)) {
             // A click on another foe in combat retargets: the leader's
@@ -701,9 +733,16 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
             }
             _game.sendAttack(*partyLeader, creature);
         }
-    } else if (!creature->conversation().empty() && !creature->isInCombat()) {
-        // A creature in combat does not answer a click to talk, and nobody
-        // does while clicks are shut off.
+        return;
+    }
+    // The default action on any other creature is to talk, so the click
+    // plays its sound even when no talk follows.
+    if (sound) {
+        playActionAccepted();
+    }
+    if (!creature->conversation().empty() && !creature->isInCombat() && !creature->isConfused()) {
+        // A creature in combat or confused does not answer a click to talk,
+        // and nobody does while clicks are shut off.
         if (!_game.canClick()) {
             return;
         }
@@ -722,8 +761,12 @@ void Module::onCreatureClick(const std::shared_ptr<Creature> &creature, bool sou
 
 // Opening or using an object is an order a creature that cannot be commanded
 // does not take. A door's default action first clears the leader's orders, as
-// the player's controls clear them.
-void Module::onDoorClick(const std::shared_ptr<Door> &door) {
+// the player's controls clear them. Only a closed door that is not static has
+// a default action.
+void Module::onDoorClick(const std::shared_ptr<Door> &door, bool sound) {
+    if (sound && !door->isOpen() && !door->isStatic()) {
+        playActionAccepted();
+    }
     _game.combat().clearAllOrders(*_game.party().getLeader());
     if (!_game.party().getLeader()->isCommandable()) {
         return;
@@ -743,14 +786,57 @@ void Module::onDoorClick(const std::shared_ptr<Door> &door) {
 // starts no conversation of its own; the placeable's used script may, and in
 // KotOR 129 of the 130 conversation placeables with an OnUsed script do,
 // many choosing between dialogs, as the Taris sewer force field's
-// k_ptar_startconv does between its computer and Mission's tar05_ff_dlg2.
-void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable) {
+// k_ptar_startconv does between its computer and Mission's tar05_ff_dlg2. A
+// corpse made with nothing to hold offers no use and is bashed instead.
+void Module::onPlaceableClick(const std::shared_ptr<Placeable> &placeable, bool sound) {
     std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
+    const bool bashed = placeable->isCorpse() && !placeable->hasInventory();
+    const bool restricted = _area && _area->playerRestrictMode();
+    if (sound && (!bashed || (!placeable->plotFlag() && !restricted))) {
+        playActionAccepted();
+    }
     if (!partyLeader->isCommandable() || !_game.canClick()) {
+        return;
+    }
+    if (bashed) {
+        // A plot or destroyed corpse, or one in a restricted area, takes no bash.
+        if (!placeable->plotFlag() && !placeable->isDead() && !restricted && _game.prepareMenuBash(*partyLeader, placeable)) {
+            _game.sendAttack(*partyLeader, placeable);
+        }
         return;
     }
     partyLeader->clearOrdersUnlessBusy();
     partyLeader->addAction(_game.newAction<OpenContainerAction>(placeable));
+}
+
+std::optional<ContextAction> Module::mineClickAction(const Trigger &mine, const Creature &leader) const {
+    if (!mine.isTrap() || !leader.canUseSkill(SkillType::Demolitions)) {
+        return std::nullopt;
+    }
+    if (mine.isTrapHostileTo(leader)) {
+        return ContextAction(SkillType::Demolitions);
+    }
+    return ContextAction(SkillType::Demolitions, static_cast<int>(SubSkill::RecoverTrap));
+}
+
+// A click on a shown mine gives its default order, as its menu's entry would.
+void Module::onMineClick(const std::shared_ptr<Trigger> &mine, bool sound) {
+    std::shared_ptr<Creature> partyLeader(_game.party().getLeader());
+    auto action = mineClickAction(*mine, *partyLeader);
+    if (!action) {
+        return;
+    }
+    if (sound) {
+        playActionAccepted();
+    }
+    if (!partyLeader->isCommandable() || !_game.canClick()) {
+        return;
+    }
+    giveContextOrder(_game, _services, partyLeader, mine, *action, mine->isTrapHostileTo(*partyLeader));
+}
+
+void Module::playActionAccepted() {
+    _services.game.guiSounds.play(_services.game.guiSounds.getActionAccepted());
 }
 
 static constexpr uint32_t kBodyBagDelayMilliseconds = 500;
@@ -781,7 +867,7 @@ uint32_t Module::spawnBodyBag(Object &source) {
         const int appearanceRow = creature->appearanceBodyBagRow().value_or(0);
         const int row = creature->bodyBagRow() != 0 ? creature->bodyBagRow() : appearanceRow;
         corpse = tables.bodyBag(row).corpse;
-        if (!corpse && creature->dropableItems().empty() && creature->gold() == 0) {
+        if (!corpse && !creature->leavesLoot()) {
             return script::kObjectInvalid;
         }
         const auto own = tables.bodyBag(creature->bodyBagRow());
@@ -944,7 +1030,7 @@ void Module::publishSavedEvent(size_t index) {
         SavedScriptSituationImporter importer(_game, _services.resource.scripts);
         auto imported = importer.import(std::get<SerializedScriptSituation>(savedEvent.payload));
         if (!imported) {
-            warn("Module: keeping a timed event that cannot be resumed: " + imported.message);
+            warn("Module: keeping a timed event that cannot be resumed: " + imported.message, LogChannel::Loading);
             return;
         }
         event.continuation = std::move(imported.continuation);
@@ -955,6 +1041,7 @@ void Module::publishSavedEvent(size_t index) {
 }
 
 void Module::dispatchDueSavedEvents() {
+    R_PROFILE_ZONE("Module::dispatchDueSavedEvents");
     publishSavedEventQueue();
     detail::dispatchDueSavedEvents(_publishedSavedEvents, _dispatchingSavedEvents, [&]() { return _game.worldTimeMilliseconds(); }, [&](PublishedSavedEvent &event) { deliverSavedEvent(event); }, [&]() { return static_cast<bool>(_game.movie()); });
 }
@@ -1128,11 +1215,6 @@ void Module::deliverSpellImpact(const SavedEventRecord &savedEvent, Object &targ
         savedEvent.eventId == static_cast<uint32_t>(SavedEventType::ItemOnHitSpellImpact)
             ? std::optional<int>(0)
             : std::nullopt;
-    // A creature's on-hit impact measures its flight again, on the default
-    // path, to where the impact lands.
-    if (overrideLevel && isa<Creature>(caster.get()))
-        caster->setLastSpellProjectileMilliseconds(spellProjectileTimeMilliseconds(
-            spell, caster->position(), position, ProjectilePathType::Default));
     runSpellImpact(_game, spell, *caster, spellTarget,
                    std::make_shared<Location>(position, targetFacing), context, item, overrideLevel);
 }
@@ -1219,6 +1301,14 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
     } else if (auto trap = target->findTrap(); trap && type == Signal::Disarmed) {
         // A trap told it was disarmed remembers who did it and runs its disarm script.
         trap->get().receiveDisarmSignal(*target, callerId());
+    } else if (type == Signal::MineTriggered && doorOrPlaceable) {
+        const auto creature = std::dynamic_pointer_cast<Creature>(savedEvent.caller.boundObject());
+        const MineSignal signal(event.integers);
+        if (auto door = dyn_cast<Door>(target)) {
+            door->receiveMineSignal(creature, signal);
+        } else {
+            placeable->receiveMineSignal(creature, signal);
+        }
     } else if (type == Signal::FailToOpen && doorOrPlaceable) {
         // A door, or in TSL a placeable, that failed to open for its caller
         // runs its script for that; the first integer quiets a door's locked
@@ -1236,7 +1326,7 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
     } else if (target.get() == this && type == Signal::ModuleLoaded) {
         receiveLoadedSignal(!event.integers.empty() && event.integers[0] != 0);
     } else if (auto store = dyn_cast<Store>(target); store && type == Signal::InventoryOpened) {
-        store->onOpened(callerId());
+        store->onOpened();
     } else if (encounter && (type == Signal::Heartbeat || type == Signal::Entered || type == Signal::Exited ||
                              type == Signal::EncounterExhausted)) {
         if (type == Signal::Heartbeat) {
@@ -1285,8 +1375,8 @@ void Module::deliverSignalEvent(const SavedEventRecord &savedEvent, const std::s
         // the caller is the one who spoke.
         target->receiveConversationEvent(conversationEventOf(event, callerId()));
     } else if (type == Signal::UserDefined && !event.integers.empty()) {
-        _game.scriptRunner().run(target->getOnUserDefined(), {{script::ArgKind::Caller, script::Variable::ofObject(target->id())},
-                                                              {script::ArgKind::UserDefinedEventNumber, script::Variable::ofInt(event.integers[0])}});
+        target->setUserDefinedEventNumber(event.integers[0]);
+        _game.scriptRunner().run(target->getOnUserDefined(), target->id());
     } else if (type == Signal::SpellCastAt && event.integers.size() >= 2) {
         deliverSpellCastAtSignal(event, *target);
     }
@@ -1368,6 +1458,12 @@ void Module::deliverDestruction(const std::shared_ptr<Object> &target, bool keep
     if ((isa<Door>(target) || isa<Placeable>(target)) && !target->isDestroyable()) {
         return;
     }
+    // A linked door stays as an open, destroyed doorway, so the way it leads
+    // is still there.
+    if (auto door = dyn_cast<Door>(target); door && door->isLinked()) {
+        door->enterDestroyedState();
+        return;
+    }
     if (auto creature = dyn_cast<Creature>(target)) {
         // A creature that cannot be destroyed, a party member and the
         // player character stay.
@@ -1395,12 +1491,12 @@ void Module::deliverDestruction(const std::shared_ptr<Object> &target, bool keep
         spawnBodyBag(*placeable);
     }
     // A held item leaves its holder, announced lost, told.
-    if (auto item = dyn_cast<Item>(target)) {
+    if (auto item = std::dynamic_pointer_cast<Item>(target)) {
         if (auto owner = _game.getObjectById(item->owner())) {
             if (item->isEquipped()) {
-                if (auto *creature = dyn_cast<Creature>(owner.get())) {
-                    creature->takeEquippedItem(item);
-                }
+                // An equipped item comes off as an unequip that is not
+                // instant does, then leaves the wearer's inventory.
+                releaseHeldItem(_game, item);
             } else {
                 owner->removeItemStack(item);
             }
@@ -1488,6 +1584,7 @@ void Module::deliverAppliedEffect(const EffectInstance &savedEffect, Object &tar
 }
 
 void Module::update(float dt) {
+    _game.combat().beginFrame(dt);
     // A script that plays a movie waits for it to end, and the world with it:
     // once a movie starts, the rest of the update waits for the next one
     // after the movie.
@@ -1499,8 +1596,8 @@ void Module::update(float dt) {
         return;
     }
 
-    // The drive runs whatever camera shows the scene; outside play it runs
-    // unsteered.
+    // The drive runs whatever camera shows the scene; outside play's input
+    // class it runs unsteered.
     _player->update(dt);
     _area->update(dt);
     if (held()) {
@@ -1628,6 +1725,18 @@ static const ItemAttributes &partyItemAttributes(Game &game, const std::shared_p
     return (receiver ? *receiver : *leader).itemAttributes();
 }
 
+// The hostile item list offers the party's grenades and, in TSL, its rockets
+// while the leader wears a wrist launcher; nothing while the area restricts
+// the player.
+static bool offersHostileItem(const Game &game, bool restricted, const Creature &leader, const Item &item) {
+    if (restricted) {
+        return false;
+    }
+    const int itemType = item.itemType();
+    return itemType == Item::kGrenadeItemType ||
+           (game.isTSL() && itemType == Item::kRocketItemType && wearsWristLauncher(leader));
+}
+
 // The lightsaber, double-bladed lightsaber and short lightsaber item types.
 static constexpr int kFirstLightsaberItemType = 39;
 static constexpr int kLastLightsaberItemType = 41;
@@ -1643,7 +1752,7 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Objec
 
 std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creature> &leader, const std::shared_ptr<Object> &object) const {
     std::vector<ContextAction> actions;
-    // A locked door or container offers no bash while the area restricts the
+    // A locked door or placeable offers no bash while the area restricts the
     // player.
     const bool playerRestricted = _area && _area->playerRestrictMode();
 
@@ -1653,12 +1762,9 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
         // While the dead-target hold runs, every creature is offered the
         // hostile entries.
         if ((!creature->isDead() && _services.game.reputes.getIsEnemy(*creature, *leader)) || _game.isDeadTargetHoldRunning()) {
-            // In a restricted area neither the attack nor the combat feats are
-            // offered.
+            // In a restricted area neither the attack, the combat feats nor the
+            // hostile items are offered.
             const bool restricted = _area->playerRestrictMode();
-            if (!restricted) {
-                actions.push_back(ContextAction(ActionType::AttackObject));
-            }
             auto weapon = leader->getEquippedItem(InventorySlots::rightWeapon);
             // Each attack feat chain offers the highest rank the leader holds.
             auto offerChain = [&](FeatType master, FeatType improved, FeatType basic) {
@@ -1684,6 +1790,11 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                     actions.push_back(ContextAction(FeatType::ShieldBreaker));
                 }
             }
+            // The plain attack follows the feats, so a menu that shows its
+            // first entry starts on a feat the leader holds.
+            if (!restricted) {
+                actions.push_back(ContextAction(ActionType::AttackObject));
+            }
 
             for (auto &power : leader->powerMenuActions(*object, true)) {
                 actions.push_back(std::move(power));
@@ -1691,7 +1802,9 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
 
             // Hostile items come from the party's inventory.
             for (const auto &[item, spell] : partyItemAttributes(_game, leader).attackingSpells()) {
-                actions.emplace_back(item, spell);
+                if (offersHostileItem(_game, restricted, *leader, *item)) {
+                    actions.emplace_back(item, spell);
+                }
             }
         }
         break;
@@ -1718,7 +1831,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
                 addSecuritySpikeActions(actions, *leader);
             }
         }
-        if (door->isLocked()) {
+        // NotBlastable withholds the mine kits and nothing else.
+        if (door->isLocked() && !door->isNotBlastable()) {
             addMineKitActions(actions, _game, *_area, leader);
         }
         break;
@@ -1727,6 +1841,13 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
         auto placeable = cast<Placeable>(object);
         if (!playerRestricted && canBashPlaceable(*placeable)) {
             actions.push_back(ContextAction(ActionType::AttackObject));
+            // While the player character is down, a companion in control may
+            // not bash a container unless the container allows the party.
+            const auto player = _game.party().player();
+            if (placeable->hasInventory() && !placeable->isPartyInteract() && player && leader != player &&
+                player->isTemporarilyDead()) {
+                actions.back().availability.disallow(PowerUnavailableReason::PlayerCharacterDown);
+            }
         }
         if (canUseSecurityOnPlaceable(*placeable, *leader)) {
             // In TSL plot items used on a container take the place of
@@ -1744,7 +1865,8 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
         }
         // A hostile placeable without an inventory that regards the leader as
         // an enemy takes the hostile power menu and, in TSL, the hostile item
-        // list in place of its own mine kits (which only TSL has).
+        // list in place of its own mine kits (which only TSL has). Hostility
+        // never adds the attack.
         const bool hostileTarget = placeable->isHostileAppearance() && !placeable->hasInventory() &&
                                    isEnemyReputation(leader->getReputationFrom(placeable->faction()));
         if (hostileTarget) {
@@ -1753,11 +1875,14 @@ std::vector<ContextAction> Module::getContextActions(const std::shared_ptr<Creat
             }
             if (_game.isTSL()) {
                 for (const auto &[item, spell] : partyItemAttributes(_game, leader).attackingSpells()) {
-                    actions.emplace_back(item, spell);
+                    if (offersHostileItem(_game, playerRestricted, *leader, *item)) {
+                        actions.emplace_back(item, spell);
+                    }
                 }
             }
         }
-        if (placeable->isLocked() && !hostileTarget) {
+        // NotBlastable withholds the mine kits and nothing else.
+        if (placeable->isLocked() && !placeable->isNotBlastable() && !hostileTarget) {
             addMineKitActions(actions, _game, *_area, leader);
         }
         break;
@@ -1820,7 +1945,45 @@ bool Module::handleKeyDown(const input::KeyEvent &event) {
             onObjectClick(selected, false);
         }
         return true;
-    } else if (keybinds.cycleTargetLeft.check(event.code) || keybinds.cycleTargetRight.check(event.code)) {
+    } else if (_game.isInputEventKey(InputEvents::soloMode, event.code)) {
+        if (!event.repeat) {
+            _game.showSoloModeQuery(false);
+        }
+        return true;
+    } else if (_game.isTSL() && _game.isInputEventKey(InputEvents::switchWeapons, event.code)) {
+        // TSL's weapon swap queues through the leader's combat round, as the
+        // HUD's button does.
+        if (!event.repeat) {
+            if (auto leader = _game.party().getLeader()) {
+                leader->requestSwitchWeapons(false);
+            }
+        }
+        return true;
+    }
+    // The action menus' keys take the entry a target column or a personal
+    // bar shows; they do not repeat.
+    const std::array<Keybind *, 3> targetKeys {
+        &keybinds.targetLeftAction, &keybinds.targetMiddleAction, &keybinds.targetRightAction};
+    for (int column = 0; column < static_cast<int>(targetKeys.size()); ++column) {
+        if (targetKeys[column]->check(event.code)) {
+            if (!event.repeat) {
+                _game.pressTargetActionKey(column);
+            }
+            return true;
+        }
+    }
+    const std::array<Keybind *, 4> personalKeys {
+        &keybinds.personalPowerAction, &keybinds.personalMedicalAction, &keybinds.personalOtherAction,
+        &keybinds.personalMinesAction};
+    for (int bar = 0; bar < static_cast<int>(personalKeys.size()); ++bar) {
+        if (personalKeys[bar]->check(event.code)) {
+            if (!event.repeat) {
+                _game.pressPersonalActionKey(bar);
+            }
+            return true;
+        }
+    }
+    if (keybinds.cycleTargetLeft.check(event.code) || keybinds.cycleTargetRight.check(event.code)) {
         // Either key ends the choice of a party member to use an item on.
         _game.cancelPartyItemTarget();
         if (_game.cameraType() != CameraType::ThirdPerson) {

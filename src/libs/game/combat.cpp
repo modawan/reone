@@ -56,6 +56,19 @@ namespace reone {
 
 namespace game {
 
+CombatRound::RoundAction::RoundAction(const std::shared_ptr<Action> &action,
+                                      const std::shared_ptr<Creature> &attacker,
+                                      const std::shared_ptr<Object> &target,
+                                      bool actorQueueAssociated) :
+    action(action),
+    attacker(attacker), target(target),
+    actorQueueAssociated(actorQueueAssociated),
+    actedBefore(action->combatAction().tookRoundAction()) {}
+
+bool Combat::isRoundActionUnderWay(const Creature &actor) const {
+    return actor.roundActionKind() != 0 && (ownsRound(actor) || isEntryUnderWay(actor));
+}
+
 // The animations and times round entries start with.
 static constexpr int kCastEntryAnimation = 10017;
 static constexpr int kCastEntryMilliseconds = 500;
@@ -195,44 +208,40 @@ static bool isHostileForContinuation(const Creature &source, const Creature &tar
 std::shared_ptr<Creature> Combat::findNearestEnemy(
     Area &area,
     const Creature &attacker,
-    const Creature &observer,
     float maxDistance,
-    std::optional<std::reference_wrapper<const Object>> excluded) {
+    std::optional<std::reference_wrapper<const Object>> excluded,
+    std::optional<std::reference_wrapper<const Creature>> spotter) {
 
-    std::optional<uint32_t> nearest;
+    if (!area.isObjectResident(attacker)) {
+        return nullptr;
+    }
+    std::shared_ptr<Creature> nearest;
     float nearestDistance = maxDistance;
-    // The search walks the area's objects outward from the observer in X
-    // order, alternately below and above it. Line of sight runs at eye height
-    // from the observer to those below it and from the attacker to those above
-    // it; doors and placeables stop it, a see-through door does not, creatures
-    // never do. Each way stops once the X gap from the observer exceeds the nearest
-    // distance found so far.
-    area.forEachObjectOutwardInX(observer, [&](const Object &object, bool above) {
-        if (object.id() == attacker.id() || (excluded && &object == &excluded->get())) {
-            return true;
+    const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
+    for (const auto &object : area.getObjectsByType(ObjectType::Creature)) {
+        auto candidate = std::static_pointer_cast<Creature>(object);
+        if (candidate.get() == &attacker || (excluded && candidate.get() == &excluded->get()) ||
+            (spotter && candidate.get() == &spotter->get())) {
+            continue;
         }
-        const auto *candidate = dyn_cast<const Creature>(&object);
-        if (candidate && !isUnavailableAttackTarget(*candidate)) {
-            const bool isEnemy = observer.id() == attacker.id()
-                                     ? isHostileForContinuation(*candidate, attacker)
-                                     : isHostileForContinuation(attacker, *candidate);
-            const float distance = attacker.getDistanceTo(*candidate) -
-                                   observer.creaturePersonalSpace() -
-                                   candidate->creaturePersonalSpace();
-            if (isEnemy && observer.perception().sees(candidate->id()) && distance < nearestDistance) {
-                const Creature &from = above ? attacker : observer;
-                const glm::vec3 lift {0.0f, 0.0f, Object::kEyeHeight};
-                if (area.isEyeLineClear(from.position() + lift, candidate->position() + lift, from, *candidate,
-                                        /*pastSeeThroughDoor=*/true)) {
-                    nearest = candidate->id();
-                    nearestDistance = distance;
-                }
-            }
+        if (isUnavailableAttackTarget(*candidate) || !isHostileForContinuation(attacker, *candidate) ||
+            !attacker.perception().sees(candidate->id()) ||
+            (spotter && !spotter->get().perception().sees(candidate->id()))) {
+            continue;
         }
-        return std::abs(object.position().x - observer.position().x) <= nearestDistance;
-    });
-
-    return nearest ? attacker.game().getObjectById<Creature>(*nearest) : nullptr;
+        const float distance = attacker.getDistanceTo(*candidate) -
+                               attacker.creaturePersonalSpace() -
+                               candidate->creaturePersonalSpace();
+        // Doors and placeables block the line, a see-through door does not,
+        // and creatures never do.
+        if (distance < nearestDistance &&
+            area.isEyeLineClear(attacker.position() + lift, candidate->position() + lift, attacker, *candidate,
+                                /*pastSeeThroughDoor=*/true)) {
+            nearest = std::move(candidate);
+            nearestDistance = distance;
+        }
+    }
+    return nearest;
 }
 
 std::shared_ptr<CombatRound> Combat::findRoundForAction(
@@ -271,19 +280,12 @@ std::shared_ptr<CombatRound> Combat::tryAppendAction(
             continue;
         }
 
-        // Found a round to append. The new side starts in step with the
-        // creature it answers, and its round goes on from there on its own.
-        const auto state = reversed->state;
-        const float time = reversed->time;
-        const float duration = reversed->duration;
+        // Found a round to append. The new side starts its own round from the
+        // beginning. The two make a pair only when they are engaged.
         round->actions.emplace_back(
             action, attacker, target, actorQueueAssociated);
-        auto &appended = round->actions.back();
-        appended.slot = 1;
-        appended.state = state;
-        appended.time = time;
-        appended.duration = duration;
-        round->duel = true;
+        round->actions.back().slot = 1;
+        round->duel = isEngagedBy(*attacker, static_cast<const Creature &>(*target));
         return round;
     }
     return nullptr;
@@ -360,6 +362,7 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
             entry.action = action;
             entry.actorQueueAssociated = actorQueueAssociated;
             entry.joined = true;
+            entry.actedBefore = command.tookRoundAction();
             recordCombatAction(actor, target, *action);
             return *joined;
         }
@@ -387,7 +390,7 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
                 action, attacker, target, actorQueueAssociated)) {
             recordCombatAction(actor, target, *action);
             configureSpellPair(*round, action, *attacker);
-            debug(str(boost::format("Append attack: %s -> %s") % actor.tag() % target->tag()), LogChannel::Combat);
+            debug(LogChannel::GameCombat, "Append attack: %s -> %s", actor.tag(), target->tag());
             return *round;
         }
     }
@@ -402,17 +405,25 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
 
     if (target) {
         recordCombatAction(actor, target, *action);
-        debug(str(boost::format("Start round: %s -> %s") % actor.tag() % target->tag()), LogChannel::Combat);
+        debug(LogChannel::GameCombat, "Start round: %s -> %s", actor.tag(), target->tag());
     } else {
-        debug(str(boost::format("Start round: %s") % actor.tag()), LogChannel::Combat);
+        debug(LogChannel::GameCombat, "Start round: %s", actor.tag());
     }
 
     configureSpellPair(newRound, action, *attacker);
     return newRound;
 }
 
-// The dispatcher holds the head of the queue until the owner's round ends.
-// A round whose action still waits behind it in the queue does not hold it,
+static bool logsCombat() {
+    return Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug);
+}
+
+static void moveDispatcherBehind(Creature &actor);
+
+// The dispatcher stays in the queue until the owner's round ends, so the
+// round's next entry, the leader's next attack included, has it to hand that
+// entry on. It holds the head while the round runs; a round whose action
+// still waits behind it in the queue goes first, the dispatcher behind it,
 // or neither could advance.
 void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float) {
     // While the world is held, the round waits, and the queue behind it.
@@ -423,13 +434,22 @@ void CombatDispatchAction::execute(std::shared_ptr<Action>, Object &actor, float
     if (creature) {
         _game.combat().releaseHandedOn(*creature);
     }
-    if (!_game.combat().hasScheduled(actor) && !(creature && _game.combat().ownsDetachedRound(*creature))) {
-        complete();
+    if (_game.combat().hasScheduled(actor) || (creature && _game.combat().ownsDetachedRound(*creature))) {
+        return;
     }
+    if (creature && _game.combat().ownsRound(*creature)) {
+        moveDispatcherBehind(*creature);
+        return;
+    }
+    complete();
 }
 
 // Clearing the dispatcher leaves the round's pending entries as they are.
-bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &) {
+bool CombatDispatchAction::cancel(std::shared_ptr<Action>, Object &actor) {
+    if (_game.combat().hasScheduled(actor) && logsCombat()) {
+        debug(LogChannel::GameCombat, "Dispatcher: %s: cleared with entries still waiting: %s", actor.tag(),
+              _game.combat().describeScheduled(actor));
+    }
     complete();
     return true;
 }
@@ -515,19 +535,126 @@ bool Combat::ownsDetachedRound(const Creature &actor) const {
     return owned;
 }
 
+const Combat::ScheduledOwner *Combat::findScheduled(const Object &actor) const {
+    const auto found = _scheduled.find(actor.id());
+    if (found == _scheduled.end() || found->second->actor.resolve().get() != &actor) {
+        return nullptr;
+    }
+    return found->second.get();
+}
+
 bool Combat::hasScheduled(const Object &actor) const {
-    auto found = _scheduled.find(actor.id());
-    return found != _scheduled.end() && found->second->actor.resolve().get() == &actor &&
-           !found->second->actions.empty();
+    const auto *owner = findScheduled(actor);
+    return owner && !owner->actions.empty();
+}
+
+// The kind of a scheduled entry, as the log shows it.
+static const char *scheduledTypeName(int type) {
+    switch (type) {
+    case SavedScheduledAction::kAttackType:
+        return "attack";
+    case SavedScheduledAction::kPauseType:
+        return "pause";
+    case SavedScheduledAction::kEquipType:
+        return "equip";
+    case SavedScheduledAction::kUnequipType:
+        return "unequip";
+    case SavedScheduledAction::kCastSpellType:
+        return "cast";
+    case SavedScheduledAction::kItemCastSpellType:
+        return "item cast";
+    case SavedScheduledAction::kFeatAttackType:
+        return "feat attack";
+    case SavedScheduledAction::kMoveType:
+        return "move";
+    case SavedScheduledAction::kCombatStanceType:
+        return "combat stance";
+    case SavedScheduledAction::kSwitchWeaponsType:
+        return "weapon switch";
+    default:
+        return "entry";
+    }
+}
+
+// A scheduled entry as the log shows it: its kind, and the object it names.
+static std::string describeEntry(const SavedScheduledAction &saved) {
+    std::string description {scheduledTypeName(saved.type)};
+    if (!saved.target.isInvalid()) {
+        const auto target = saved.target.boundObject();
+        description += " -> " + (target ? target->tag() : std::string("(gone)"));
+    }
+    return description;
+}
+
+std::string Combat::describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const {
+    std::string description;
+    for (const auto &entry : owner.actions) {
+        if (!entry || entry.get() == except) {
+            continue;
+        }
+        if (!description.empty()) {
+            description += ", ";
+        }
+        description += describeEntry(entry->saved);
+        if (entry->saved.applied) {
+            description += " (under way)";
+        }
+    }
+    return description.empty() ? "none" : description;
+}
+
+std::string Combat::describeScheduled(const Object &actor) const {
+    const auto *owner = findScheduled(actor);
+    return owner ? describeScheduled(*owner, nullptr) : "none";
+}
+
+// The creature has a round dispatcher queued that has not finished.
+static bool hasLiveDispatcher(const Object &actor) {
+    const auto &nodes = actor.actions().nodes;
+    return std::any_of(nodes.begin(), nodes.end(), [](const auto &node) {
+        return node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() &&
+               !node->action->isCancelled();
+    });
+}
+
+bool Combat::hasPlayerOrder(const Object &actor) const {
+    // An order the round has handed on counts until it is done.
+    const auto &nodes = actor.actions().nodes;
+    const bool underWay = std::any_of(nodes.begin(), nodes.end(), [](const auto &node) {
+        const auto &action = node->action;
+        return action && action->isUserAction() && action->isScheduledCommand() && !action->isCompleted() &&
+               !action->isCancelled();
+    });
+    if (underWay) {
+        return true;
+    }
+    // Entries left waiting once the dispatcher is cleared are no order: nothing
+    // hands them on until a new order brings a dispatcher back.
+    const auto *owner = findScheduled(actor);
+    if (!owner || !hasLiveDispatcher(actor)) {
+        return false;
+    }
+    return std::any_of(owner->actions.begin(), owner->actions.end(), [](const auto &entry) {
+        if (!entry || entry->saved.applied || !entry->referencesBound || !entry->node || !entry->node->action ||
+            !entry->node->action->isUserAction()) {
+            return false;
+        }
+        // One aimed at a place has no target.
+        if (entry->saved.target.isInvalid()) {
+            return true;
+        }
+        const auto target = entry->saved.target.boundObject();
+        return target && !target->isDead();
+    });
 }
 
 void Combat::pendingScheduled(const Object &actor, ISmallVector<PendingEntry> &entries) const {
     entries.clear();
-    auto found = _scheduled.find(actor.id());
-    if (found == _scheduled.end() || found->second->actor.resolve().get() != &actor) {
+    const auto *owner = findScheduled(actor);
+    if (!owner) {
         return;
     }
-    for (const auto &entry : found->second->actions) {
+    for (const auto &entry : owner->actions) {
         if (!entry || entry->saved.applied) {
             continue;
         }
@@ -560,14 +687,15 @@ void Combat::handOn(Creature &actor, const ScheduledEntry &entry) {
     handedOn.command = entry.node ? entry.node->action : nullptr;
 }
 
+bool Combat::isEntryUnderWay(const Creature &actor) const {
+    const auto *owner = findScheduled(actor);
+    return owner && !owner->actions.empty() && owner->actions.front()->saved.applied;
+}
+
 bool Combat::isRoundPaused(const Creature &actor) const {
-    if (isOwnerPaused(actor)) {
+    if (isOwnerPaused(actor) || isEntryUnderWay(actor)) {
         return true;
     }
-    const auto found = _scheduled.find(actor.id());
-    if (found != _scheduled.end() && found->second->actor.resolve().get() == &actor && !found->second->actions.empty() &&
-        found->second->actions.front()->saved.applied)
-        return true;
     return std::any_of(_rounds.begin(), _rounds.end(), [&actor](const auto &round) {
         return std::any_of(round->actions.begin(), round->actions.end(), [&actor](const auto &entry) {
             return entry.running() && entry.attacker.resolve().get() == &actor && entry.paused();
@@ -582,10 +710,9 @@ void Combat::releaseHandedOn(const Creature &actor) {
 }
 
 void Combat::ensureDispatcher(Creature &actor, bool toFront) {
-    for (const auto &node : actor.actions().nodes)
-        if (node->type() == SavedActionType::CombatDispatch && node->action && !node->action->isCompleted() && !node->action->isCancelled()) {
-            return;
-        }
+    if (hasLiveDispatcher(actor)) {
+        return;
+    }
     if (!toFront) {
         actor.addAction(_game.newAction<CombatDispatchAction>());
         return;
@@ -624,7 +751,7 @@ static void readyAfterRoundPause(Creature &creature, bool cutsceneRound) {
 }
 
 // A scheduled entry's pause ends like any round pause: the creature, and the
-// partner of a pair it masters, come back to their pose.
+// partner of a pair it masters unless it is swinging, come back to their pose.
 void Combat::readyAfterScheduledPause(Creature &actor) {
     std::vector<std::pair<std::shared_ptr<Creature>, bool>> posing;
     bool own = false;
@@ -636,7 +763,7 @@ void Combat::readyAfterScheduledPause(Creature &actor) {
         const bool master = round->duel && first.running() && first.attacker.resolve().get() == &actor;
         for (const auto &entry : round->actions) {
             auto creature = entry.running() ? entry.attacker.resolve() : nullptr;
-            if (!creature || (creature.get() != &actor && !master)) {
+            if (!creature || (creature.get() != &actor && (!master || isSwinging(*creature)))) {
                 continue;
             }
             own = own || creature.get() == &actor;
@@ -678,9 +805,7 @@ void Combat::reactToDamage(Creature &victim, const std::shared_ptr<Object> &dama
             }
             owned = true;
             if (!entry.paused()) {
-                rescaleRound(entry, std::max(0, milliseconds), false);
-                entry.pauseRemaining = seconds;
-                entry.pauseOwner = pausedBy;
+                holdRound(entry, std::max(0, milliseconds), pausedBy, true);
             }
         }
     }
@@ -689,7 +814,7 @@ void Combat::reactToDamage(Creature &victim, const std::shared_ptr<Object> &dama
         if (!pause.paused()) {
             pause.actor = _game.getObjectById<Creature>(victim.id());
             pause.pausedBy = pausedBy;
-            pause.remaining = seconds;
+            pause.remaining = timeToCome(victim) + seconds;
         }
     }
     // A creature the damage has brought down shows no spasm.
@@ -726,7 +851,7 @@ bool Combat::isOwnerPaused(const Creature &actor) const {
 // Going down replaces the pause on the creature's own round, and the one it
 // has while owning no round; a partner's round is left alone.
 void Combat::holdKnockedDown(const Creature &creature) {
-    clearPauses(creature, 0.0f);
+    clearPauses(creature);
 }
 
 bool Combat::isEngaged(const Creature &creature) const {
@@ -742,8 +867,9 @@ bool Combat::isEngaged(const Creature &creature) const {
     return false;
 }
 
-// A round not yet started always has room; one paused by someone else has
-// none; otherwise a reaction fits while half a second of the round remains.
+// A round paused by someone else has no room; otherwise a reaction fits while
+// half a second of the round remains. A creature owning no round has room
+// unless someone else holds it.
 bool Combat::hasReactionRoom(const Creature &creature, const Creature &attacker) const {
     for (const auto &round : _rounds) {
         const auto owned = std::find_if(round->actions.begin(), round->actions.end(), [&](const auto &entry) {
@@ -754,9 +880,6 @@ bool Combat::hasReactionRoom(const Creature &creature, const Creature &attacker)
         }
         if (owned->paused() && owned->pauseOwner.resolve().get() != &attacker) {
             return false;
-        }
-        if (owned->state == CombatRound::Pending) {
-            return true;
         }
         static constexpr int kReactionRoomMilliseconds = 500;
         const int remaining = static_cast<int>(owned->duration * 1000.0f) - static_cast<int>(owned->time * 1000.0f);
@@ -980,6 +1103,12 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
     auto owner = scheduledOwner(actor);
     // A round holds at most four pending entries; later requests are dropped.
     if (owner->actions.size() >= kScheduledCapacity) {
+        if (logsCombat()) {
+            // The refused entry's objects are found for the log alone.
+            entry->saved.bindObjectReferences(_game);
+            debug(LogChannel::GameCombat, "Scheduled: %s: %s refused; already waiting: %s", actor.tag(),
+                  describeEntry(entry->saved), describeScheduled(*owner, nullptr));
+        }
         return false;
     }
     if (entry->saved.command) {
@@ -991,6 +1120,11 @@ bool Combat::addScheduled(Creature &actor, std::shared_ptr<ScheduledEntry> entry
         }
     }
     owner->actions.push_back(std::move(entry));
+    if (logsCombat()) {
+        const auto &added = *owner->actions.back();
+        debug(LogChannel::GameCombat, "Scheduled: %s: added %s; waiting before it: %s", actor.tag(),
+              describeEntry(added.saved), describeScheduled(*owner, &added));
+    }
     return true;
 }
 
@@ -1230,6 +1364,9 @@ bool Combat::removeLastScheduled(Creature &actor) {
     if (entry->node && entry->node->action) {
         entry->node->action->markCancelled();
     }
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: dropped %s", actor.tag(), describeEntry(entry->saved));
+    }
     return true;
 }
 
@@ -1330,16 +1467,50 @@ void Combat::rescaleRound(CombatRound::RoundAction &round, int milliseconds, boo
     round.duration = scaled < 0 ? 0.0f : std::max(0, next) / 1000.0f;
 }
 
-void Combat::holdRound(CombatRound::RoundAction &round, int milliseconds, const std::shared_ptr<Object> &owner, bool rescale) {
+float Combat::timeToCome(const Creature &creature) const {
+    return creature.isUpdateToCome() ? _frameTime : 0.0f;
+}
+
+float Combat::leadOf(const Creature &creature) const {
+    return creature.id() == _leadActor ? _lead : 0.0f;
+}
+
+float Combat::takeLead(const Creature &creature) {
+    const float lead = leadOf(creature);
+    if (lead > 0.0f) {
+        _lead = 0.0f;
+    }
+    return lead;
+}
+
+// A swing has some of its pause left whatever its lead, for its hits to land over.
+static float swingLead(float lead, int pauseMilliseconds) {
+    static constexpr float kLeastPause = 0.001f;
+    return std::clamp(lead, 0.0f, std::max(0.0f, pauseMilliseconds / 1000.0f - kLeastPause));
+}
+
+void Combat::holdRound(CombatRound::RoundAction &round, int milliseconds, const std::shared_ptr<Object> &owner, bool rescale, float lead) {
+    // The time the creature's update has yet to count passed before the hold:
+    // what nothing held of it is its round's.
+    const auto creature = round.attacker.resolve();
+    const float toCome = creature ? timeToCome(*creature) : 0.0f;
+    if (!round.pauseOpenEnded) {
+        round.time += std::max(0.0f, toCome - std::max(round.pauseRemaining, round.heldToCome));
+    }
+    // A round that ran until now stood still for the lead.
+    if (!round.paused()) {
+        round.time = std::max(0.0f, round.time - lead);
+    }
+    round.heldToCome = 0.0f;
     if (rescale) {
         rescaleRound(round, milliseconds, false);
     }
-    round.pauseRemaining += milliseconds / 1000.0f;
+    round.pauseRemaining = std::max(round.pauseRemaining, toCome) + std::max(0.0f, milliseconds / 1000.0f - lead);
     round.pauseOpenEnded = false;
     round.pauseOwner = owner;
 }
 
-bool Combat::holdRounds(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded) {
+bool Combat::holdRounds(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded, float lead) {
     bool held = false;
     for (const auto &round : _rounds) {
         for (auto &entry : round->actions) {
@@ -1348,10 +1519,11 @@ bool Combat::holdRounds(const Creature &creature, int milliseconds, const std::s
             }
             if (openEnded) {
                 entry.pauseRemaining = milliseconds / 1000.0f;
+                entry.heldToCome = 0.0f;
                 entry.pauseOpenEnded = true;
                 entry.pauseOwner = owner;
             } else {
-                holdRound(entry, milliseconds, owner, false);
+                holdRound(entry, milliseconds, owner, false, lead);
             }
             held = true;
         }
@@ -1359,32 +1531,63 @@ bool Combat::holdRounds(const Creature &creature, int milliseconds, const std::s
     return held;
 }
 
-void Combat::holdCreature(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded) {
-    if (holdRounds(creature, milliseconds, owner, openEnded)) {
+void Combat::holdCreature(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded, float lead) {
+    if (holdRounds(creature, milliseconds, owner, openEnded, lead)) {
         return;
     }
     auto &pause = _ownerPauses[creature.id()];
     pause.actor = _game.getObjectById<Creature>(creature.id());
     pause.pausedBy = owner;
-    pause.remaining = openEnded ? milliseconds / 1000.0f : pause.remaining + milliseconds / 1000.0f;
+    pause.remaining = openEnded ? milliseconds / 1000.0f
+                                : std::max(pause.remaining, timeToCome(creature)) + std::max(0.0f, milliseconds / 1000.0f - lead);
     pause.openEnded = openEnded;
     pause.engaged = true;
 }
 
-bool Combat::clearPauses(const Creature &creature, float credit) {
+void Combat::clearPauses(const Creature &creature) {
     _ownerPauses.erase(creature.id());
-    bool cutscene = false;
     for (const auto &round : _rounds) {
         for (auto &entry : round->actions) {
             if (!entry.running() || entry.attacker.resolve().get() != &creature) {
                 continue;
             }
             entry.pauseRemaining = 0.0f;
+            entry.swingRemaining = 0.0f;
+            entry.heldToCome = 0.0f;
             entry.pauseOpenEnded = false;
             entry.pauseOwner.reset();
-            entry.time += credit;
-            cutscene = cutscene || isCutsceneRoundFor(*round, entry);
         }
+    }
+}
+
+bool Combat::releaseHold(const Creature &creature, float leftover) {
+    bool held = _ownerPauses.erase(creature.id()) != 0;
+    // An update still to come counts only the time after the release.
+    const float toCome = timeToCome(creature);
+    bool cutscene = false;
+    for (const auto &round : _rounds) {
+        for (auto &entry : round->actions) {
+            if (!entry.running() || entry.attacker.resolve().get() != &creature) {
+                continue;
+            }
+            cutscene = cutscene || isCutsceneRoundFor(*round, entry);
+            if (!entry.paused()) {
+                continue;
+            }
+            held = true;
+            entry.pauseRemaining = 0.0f;
+            entry.pauseOpenEnded = false;
+            entry.pauseOwner.reset();
+            if (toCome > 0.0f) {
+                entry.heldToCome = std::max(0.0f, toCome - leftover);
+            } else {
+                entry.time += leftover;
+            }
+        }
+    }
+    // What already waits to be taken up could have been from then on.
+    if (held && (hasScheduled(creature) || !creature.actions().empty())) {
+        _freed[creature.id()] = leftover - toCome;
     }
     return cutscene;
 }
@@ -1407,12 +1610,55 @@ std::vector<std::shared_ptr<Creature>> Combat::partnersOf(const Creature &actor)
     return partners;
 }
 
+static bool isMidSwing(const CombatRound::RoundAction &entry) {
+    return entry.running() && !entry.pauseOpenEnded && entry.swingRemaining > 0.0f;
+}
+
+bool Combat::isSwinging(const Creature &creature) const {
+    return std::any_of(_rounds.begin(), _rounds.end(), [&creature](const auto &round) {
+        return std::any_of(round->actions.begin(), round->actions.end(), [&creature](const auto &entry) {
+            return entry.attacker.resolve().get() == &creature && isMidSwing(entry);
+        });
+    });
+}
+
+void Combat::landSwingHits(Creature &creature) {
+    // Landing a hit may end rounds; the swings are taken first.
+    SmallVector<std::shared_ptr<Action>, 2> swings;
+    for (const auto &round : _rounds) {
+        for (const auto &entry : round->actions) {
+            if (entry.attacker.resolve().get() == &creature && isMidSwing(entry)) {
+                swings.push_back(entry.action);
+            }
+        }
+    }
+    for (const auto &swing : swings) {
+        swing->combatAction().releaseSwingHits(creature, 0, true);
+    }
+}
+
+// The master's swing or cast ends the round of its partner, whose own swing,
+// about to end, lands its hits first.
+bool Combat::landPartnerHits(const Creature &attacker, Object &target, const Action &command) {
+    auto *partner = dyn_cast<Creature>(&target);
+    if (!partner || !isSwinging(*partner) || !isEngagedBy(attacker, *partner) || !mastersExchange(attacker, *partner)) {
+        return true;
+    }
+    landSwingHits(*partner);
+    return attacker.isRuntimeLive() && !attacker.isDead() && !attacker.isKnockedDown() &&
+           !command.isCompleted() && !command.isCancelled() && attacker.permitsAction(command);
+}
+
 void Combat::endPartnerPauses(const Creature &actor, float overshoot, std::vector<std::pair<std::shared_ptr<Creature>, bool>> &released) {
     for (const auto &partner : partnersOf(actor)) {
         if (std::any_of(released.begin(), released.end(), [&](const auto &posed) { return posed.first == partner; })) {
             continue;
         }
-        const bool cutscene = clearPauses(*partner, overshoot);
+        // A swing of the partner's own runs on to its end.
+        if (isSwinging(*partner)) {
+            continue;
+        }
+        const bool cutscene = releaseHold(*partner, overshoot);
         released.emplace_back(partner, cutscene);
     }
 }
@@ -1497,8 +1743,10 @@ bool Combat::awaitsRoundEnd(const Creature &actor, std::optional<std::reference_
     }
     return anyOtherRunningEntry(actor, self, [](const CombatRound::RoundAction &entry) {
         // A round that a finished command began holds the next one while it
-        // is paused.
-        return entry.action->combatAction().tookRoundAction() || (entry.action->isCompleted() && entry.paused());
+        // is paused. A command that acted before the round started counts for
+        // nothing in it.
+        return (entry.action->combatAction().tookRoundAction() && !entry.actedBefore) ||
+               (entry.action->isCompleted() && entry.paused());
     });
 }
 
@@ -1526,11 +1774,12 @@ bool Combat::blocksOwnerActions(const Creature &actor) const {
     if (head->saved.applied) {
         return true;
     }
-    // A due entry waits for the dispatcher, and a round action for the end of
-    // the round its creature has acted in; whatever runs ahead of it goes on.
-    if (head->saved.type != SavedScheduledAction::kPauseType && (!dispatcherHeadsQueue(actor) ||
-                                                                 (!head->saved.isEquipment() && awaitsRoundEnd(actor, std::nullopt))))
+    // A due entry waits for the dispatcher, and for the end of the round its
+    // creature has acted in; whatever runs ahead of it goes on.
+    if (head->saved.type != SavedScheduledAction::kPauseType &&
+        (!dispatcherHeadsQueue(actor) || awaitsRoundEnd(actor, std::nullopt))) {
         return false;
+    }
     return head->saved.timer <= static_cast<int>(found->second->time * 1000.0f);
 }
 
@@ -1542,7 +1791,7 @@ static bool commandLost(const SavedScheduledAction &saved, bool referencesBound,
 
 void Combat::beginEquipmentPause(Creature &actor, ScheduledEntry &entry) {
     entry.saved.applied = true;
-    entry.saved.remainingPause = std::max(0, entry.saved.animationTime) / 1000.0f;
+    entry.saved.remainingPause = std::max<int32_t>(0, entry.saved.animationTime) / 1000.0f;
     actor.setRoundActionKind(entry.saved.type);
     handOn(actor, entry);
     actor.setStealthMode(false);
@@ -1550,6 +1799,7 @@ void Combat::beginEquipmentPause(Creature &actor, ScheduledEntry &entry) {
 }
 
 Combat::EntryTake Combat::useUpEntry(Creature &actor, ScheduledOwner &owner, ScheduledEntry &entry) {
+    debug(LogChannel::GameCombat, "Round entry: %s: type %d used up without its command", actor.tag(), entry.saved.type);
     // An equip or unequip is still taken: its creature leaves stealth and
     // holds its round for the entry's pause, but nothing is equipped or taken
     // off. Any other entry still becomes the round's action and takes its
@@ -1573,10 +1823,14 @@ Combat::EntryTake Combat::useUpEntry(Creature &actor, ScheduledOwner &owner, Sch
 }
 
 Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry) {
+    if (logsCombat()) {
+        debug(LogChannel::GameCombat, "Scheduled: %s: taking %s; after it: %s", actor.tag(), describeEntry(entry->saved),
+              describeScheduled(owner, entry.get()));
+    }
     auto &saved = entry->saved;
     if (saved.type == SavedScheduledAction::kPauseType) {
         saved.applied = true;
-        saved.remainingPause = std::max(0, saved.animationTime) / 1000.0f;
+        saved.remainingPause = std::max<int32_t>(0, saved.animationTime) / 1000.0f;
         actor.setRoundActionKind(SavedScheduledAction::kPauseType);
         handOn(actor, *entry);
         actor.setStealthMode(false);
@@ -1629,6 +1883,7 @@ Combat::EntryTake Combat::takeEntry(Creature &actor, ScheduledOwner &owner, cons
 Combat::EntryTake Combat::takeAttack(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry) {
     auto &saved = entry->saved;
     if (commandLost(saved, entry->referencesBound, entry->node) || !entry->node->action->runtimeDependenciesLive()) {
+        debug(LogChannel::GameCombat, "Round entry: %s: attack lost its command or target", actor.tag());
         return useUpEntry(actor, owner, *entry);
     }
     auto action = entry->node->action;
@@ -1638,6 +1893,9 @@ Combat::EntryTake Combat::takeAttack(Creature &actor, ScheduledOwner &owner, con
     const auto target = saved.target.boundObject();
     const bool refused = refusesAttack(actor) || (target && refusesAttackOnFriend(actor, *target));
     if (refused || !actor.permitsAction(*action)) {
+        debug(LogChannel::GameCombat, "Round entry: %s -> %s: attack refused, %s", actor.tag(),
+              target ? target->tag() : std::string("(none)"),
+              refused ? (refusesAttack(actor) ? "cannot be commanded" : "target is a friend") : "cannot attack");
         if (!refused) {
             actor.cancelAllCombatModes();
         }
@@ -1692,111 +1950,112 @@ Combat::EntryTake Combat::takeCast(Creature &actor, ScheduledOwner &owner, const
     return EntryTake::Left;
 }
 
-void Combat::updateEquipment(float dt) {
-    _equipmentTime.clear();
-    // Updating an owner may add or remove others; the owners of this frame
-    // are taken first, into a buffer kept from frame to frame.
-    auto owners = std::move(_ownersBuffer);
-    owners.clear();
-    for (const auto &[id, owner] : _scheduled) {
-        owners.push_back(owner);
+float Combat::updateScheduled(Creature &actor, float dt) {
+    const auto found = _scheduled.find(actor.id());
+    if (found == _scheduled.end()) {
+        return 0.0f;
     }
-    for (const auto &owner : owners) {
-        auto actor = owner->actor.resolve();
-        if (!actor) {
-            for (auto it = _scheduled.begin(); it != _scheduled.end();) {
-                if (it->second == owner) {
-                    it = _scheduled.erase(it);
-                } else {
-                    ++it;
-                }
+    if (actor.isDead()) {
+        discardEquipment(actor);
+        return 0.0f;
+    }
+    if (!actor.actions().nodes.empty()) {
+        const auto &head = actor.actions().nodes.front()->action;
+        if (head && head->isScheduledCommand() && !head->isCompleted() && !head->isCancelled()) {
+            return 0.0f;
+        }
+    }
+    // A knocked-down creature's schedule stands still.
+    if (actor.isKnockedDown()) {
+        return 0.0f;
+    }
+    // A pause with no end of its own holds the schedule for the whole frame.
+    float externalPause = 0.0f;
+    for (const auto &round : _rounds) {
+        for (const auto &entry : round->actions) {
+            if (entry.running() && entry.attacker.resolve().get() == &actor) {
+                externalPause = std::max({externalPause, entry.pauseOpenEnded ? dt : entry.pauseRemaining, entry.heldToCome});
             }
-            continue;
         }
-        if (actor->isDead()) {
-            discardEquipment(*actor);
-            continue;
-        }
-        // A creature held by a time stop keeps its schedule where it is.
-        if (_game.isFrozenByTimeStop(*actor)) {
-            continue;
-        }
-        if (!actor->actions().nodes.empty()) {
-            const auto &head = actor->actions().nodes.front()->action;
-            if (head && head->isScheduledCommand() && !head->isCompleted() && !head->isCancelled()) {
+    }
+    if (const auto paused = _ownerPauses.find(actor.id()); paused != _ownerPauses.end()) {
+        externalPause = std::max(externalPause, paused->second.openEnded ? dt : paused->second.remaining);
+    }
+    if (externalPause >= dt) {
+        return 0.0f;
+    }
+    const auto owner = found->second;
+    float frame = std::max(0.0f, dt - externalPause);
+    float pausedTime = 0.0f;
+    while (!owner->actions.empty()) {
+        auto entry = owner->actions.front();
+        if (!entry->saved.applied) {
+            const float wait = std::max(0.0f, entry->saved.timer / 1000.0f - owner->time);
+            const float used = std::min(frame, wait);
+            owner->time += used;
+            frame -= used;
+            if (used < wait) {
+                break;
+            }
+            // Only the dispatcher, running at the head of the queue, takes an entry,
+            // and it takes none while its creature's round action is spent.
+            if (entry->saved.type != SavedScheduledAction::kPauseType &&
+                (!dispatcherHeadsQueue(actor) || awaitsRoundEnd(actor, std::nullopt))) {
+                break;
+            }
+            const auto taken = takeEntry(actor, *owner, entry);
+            if (taken == EntryTake::Left) {
+                frame = 0.0f;
+                break;
+            }
+            // Carrying out an equip or unequip may end the schedule or the creature.
+            const auto active = _scheduled.find(actor.id());
+            if (active == _scheduled.end() || active->second != owner || !actor.isRuntimeLive()) {
+                break;
+            }
+            if (owner->actions.empty() || owner->actions.front() != entry) {
                 continue;
             }
         }
-        // A knocked-down creature's schedule stands still.
-        if (actor->isKnockedDown()) {
-            continue;
+        const float used = std::min(frame, entry->saved.remainingPause);
+        entry->saved.remainingPause -= used;
+        frame -= used;
+        pausedTime += used;
+        if (entry->saved.remainingPause > 0.0f) {
+            _lead = 0.0f;
+            break;
         }
-        // A pause with no end of its own holds the schedule for the whole frame.
-        float externalPause = 0.0f;
-        for (const auto &round : _rounds) {
-            for (const auto &entry : round->actions) {
-                if (entry.running() && entry.attacker.resolve() == actor) {
-                    externalPause = std::max(externalPause, entry.pauseOpenEnded ? dt : entry.pauseRemaining);
-                }
-            }
+        owner->actions.pop_front();
+        _lead = frame;
+        readyAfterScheduledPause(actor);
+        if (frame <= 0.0f) {
+            break;
         }
-        if (const auto paused = _ownerPauses.find(actor->id()); paused != _ownerPauses.end()) {
-            externalPause = std::max(externalPause, paused->second.openEnded ? dt : paused->second.remaining);
+    }
+    owner->time += frame;
+    const auto active = _scheduled.find(actor.id());
+    if (active != _scheduled.end() && active->second == owner && owner->actions.empty()) {
+        _scheduled.erase(active);
+    }
+    return pausedTime;
+}
+
+void Combat::dispatchDue(Creature &actor) {
+    // While the world is held, the round waits. An entry used up without a
+    // command leaves the dispatcher to take the next one at once.
+    while (!_game.holdsWorld() && actor.isRuntimeLive() && !actor.isKnockedDown() && dispatcherHeadsQueue(actor) &&
+           !isRoundPaused(actor) && blocksOwnerActions(actor)) {
+        const auto owner = _scheduled.find(actor.id())->second;
+        const auto entry = owner->actions.front();
+        releaseHandedOn(actor);
+        if (takeEntry(actor, *owner, entry) == EntryTake::Paused) {
+            entry->saved.remainingPause = std::max(0.0f, entry->saved.remainingPause - takeLead(actor));
         }
-        if (externalPause >= dt) {
-            continue;
-        }
-        float frame = std::max(0.0f, dt - externalPause);
-        while (!owner->actions.empty()) {
-            auto entry = owner->actions.front();
-            if (!entry->saved.applied) {
-                const float wait = std::max(0.0f, entry->saved.timer / 1000.0f - owner->time);
-                const float used = std::min(frame, wait);
-                owner->time += used;
-                frame -= used;
-                if (used < wait) {
-                    break;
-                }
-                // Only the dispatcher, running at the head of the queue, takes an entry,
-                // and it takes no round action while its creature's round action is spent.
-                if (entry->saved.type != SavedScheduledAction::kPauseType && (!dispatcherHeadsQueue(*actor) ||
-                                                                              (!entry->saved.isEquipment() && awaitsRoundEnd(*actor, std::nullopt))))
-                    break;
-                const auto taken = takeEntry(*actor, *owner, entry);
-                if (taken == EntryTake::Left) {
-                    frame = 0.0f;
-                    break;
-                }
-                // Carrying out an equip or unequip may end the schedule or the creature.
-                const auto active = _scheduled.find(actor->id());
-                if (active == _scheduled.end() || active->second != owner || !actor->isRuntimeLive()) {
-                    break;
-                }
-                if (owner->actions.empty() || owner->actions.front() != entry) {
-                    continue;
-                }
-            }
-            const float used = std::min(frame, entry->saved.remainingPause);
-            entry->saved.remainingPause -= used;
-            frame -= used;
-            _equipmentTime[actor->id()] += used;
-            if (entry->saved.remainingPause > 0.0f) {
-                break;
-            }
-            owner->actions.pop_front();
-            readyAfterScheduledPause(*actor);
-            if (frame <= 0.0f) {
-                break;
-            }
-        }
-        owner->time += frame;
-        const auto active = _scheduled.find(actor->id());
+        const auto active = _scheduled.find(actor.id());
         if (active != _scheduled.end() && active->second == owner && owner->actions.empty()) {
             _scheduled.erase(active);
         }
     }
-    owners.clear();
-    _ownersBuffer = std::move(owners);
 }
 
 void Combat::transferEquipment(Creature &actor) {
@@ -1946,8 +2205,9 @@ void Combat::discardSwingHits(const Creature &actor) {
 }
 
 // The master's round end undoes its pair: the partner's round loses its
-// pause, whoever set it, as does the hold of a partner owning no round.
-void Combat::releasePartner(Creature &actor) {
+// pause, whoever set it, as does the hold of a partner owning no round. A
+// swing of the partner's own runs on to its end.
+void Combat::releasePartner(Creature &actor, float leftover) {
     const auto partners = partnersOf(actor);
     for (const auto &round : _rounds) {
         if (round->master.resolve().get() != &actor) {
@@ -1958,7 +2218,9 @@ void Combat::releasePartner(Creature &actor) {
         round->duel = false;
     }
     for (const auto &partner : partners) {
-        clearPauses(*partner, 0.0f);
+        if (!isSwinging(*partner)) {
+            releaseHold(*partner, leftover);
+        }
     }
 }
 
@@ -1979,6 +2241,8 @@ void Combat::finishOwner(Creature &actor, int runEndRound, bool suppressScript) 
     if (!actor.isDead() && !actor.isTemporarilyDead()) {
         actor.showPauseReadyAnimation(false);
     }
+    // The script reads the round that has just ended as the last one.
+    actor.recordCombatRound();
     const auto leader = _game.party().getLeader();
     // The script is also withheld from a party member at zero vitality.
     if (runEndRound && !suppressScript && actor.currentSerializedActionId() != static_cast<uint32_t>(SavedActionType::MoveToPoint) &&
@@ -2007,64 +2271,131 @@ void Combat::endRound(Creature &actor, int runEndRound) {
             entry.target.reset();
         }
     }
-    releasePartner(actor);
-    transferEquipment(actor);
-    closeRound(actor, finished, runEndRound, suppressed, false);
+    releasePartner(actor, 0.0f);
+    closeRound(actor, finished, runEndRound, suppressed);
 }
 
 void Combat::closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
-                        int runEndRound, bool suppressScript, bool ranOut) {
+                        int runEndRound, bool suppressScript) {
+    debug(LogChannel::GameCombat, "Round end: %s%s", actor.tag(), runEndRound ? "" : ": without its end-of-round work");
+    const AttemptedTargets attempted {_game.getObjectById(actor.getAttemptedAttackTarget()), actor.attemptedSpellTarget()};
     finishOwner(actor, runEndRound, suppressScript);
     if (runEndRound) {
         for (const auto &[entry, cutscene] : ended) {
-            continueOwner(entry, cutscene, ranOut);
+            continueOwner(entry, cutscene, attempted);
         }
     }
-    actor.recordCombatRound();
 }
 
-void Combat::update(float dt) {
-    pruneInvalidRounds();
-    updateEquipment(dt);
-    // A pause held while owning no round ends like any round pause; one with
-    // no end of its own lasts until the pause of the creature holding it ends.
-    // Once the creature holding it is gone, the held creature's round ends.
-    std::vector<std::shared_ptr<Creature>> holderGone;
-    for (auto it = _ownerPauses.begin(); it != _ownerPauses.end();) {
-        auto actor = it->second.actor.resolve();
-        if (actor && _game.isFrozenByTimeStop(*actor)) {
-            ++it;
-            continue;
-        }
-        it->second.remaining = it->second.openEnded ? std::max(0.0f, it->second.remaining - dt) : it->second.remaining - dt;
-        const bool ownerGone = it->second.openEnded && !it->second.pausedBy.resolve();
-        if (actor && it->second.paused() && !ownerGone) {
-            ++it;
-            continue;
-        }
-        it = _ownerPauses.erase(it);
-        if (actor && ownerGone) {
-            holderGone.push_back(std::move(actor));
-        } else if (actor) {
-            readyAfterRoundPause(*actor, false);
+void Combat::update(Creature &actor, float dt) {
+    // A creature freed since its last update could have acted from then on.
+    _leadActor = actor.id();
+    _lead = 0.0f;
+    if (const auto freed = _freed.find(actor.id()); freed != _freed.end()) {
+        _lead = std::max(0.0f, freed->second + dt);
+        _freed.erase(freed);
+    }
+    giveUpLostCommands(actor);
+    // The time the creature's scheduled entries took is not its round's.
+    const float scheduled = updateScheduled(actor, dt);
+    updateOwnerPause(actor, dt);
+    updateRounds(actor, std::max(0.0f, dt - scheduled));
+    removeEndedRounds();
+}
+
+void Combat::forget(const Creature &creature) {
+    for (const auto &round : _rounds) {
+        for (auto &entry : round->actions) {
+            if (entry.retired || entry.attacker.resolve().get() != &creature) {
+                continue;
+            }
+            entry.retired = true;
+            entry.action->retireCombatRound();
+            if (!entry.action->isCompleted()) {
+                entry.action->markCancelled();
+                entry.action->complete();
+            }
         }
     }
-    for (const auto &actor : holderGone) {
-        endRound(*actor, 1);
+    _scheduled.erase(creature.id());
+    _ownerPauses.erase(creature.id());
+    _handedOn.erase(creature.id());
+    _freed.erase(creature.id());
+    removeEndedRounds();
+}
+
+void Combat::leaveArea(Creature &creature) {
+    if (ownsRound(creature)) {
+        endRound(creature, 0);
     }
-    // Updating a round may end or start others; the rounds of this frame are
-    // taken first, into a buffer kept from frame to frame.
+    _ownerPauses.erase(creature.id());
+    _handedOn.erase(creature.id());
+    _freed.erase(creature.id());
+}
+
+// A command that is cleared, or whose objects are gone, is given up, but its
+// creature's round runs on to its end.
+void Combat::giveUpLostCommands(Creature &actor) {
+    SmallVector<std::shared_ptr<Action>, 2> lost;
+    for (const auto &round : _rounds) {
+        for (const auto &entry : round->actions) {
+            if (entry.retired || entry.action->isCompleted() || entry.attacker.resolve().get() != &actor) {
+                continue;
+            }
+            if (entry.action->isCancelled() || !entry.participantBindingsLive() || !entry.remainsInActorQueue() ||
+                !entry.action->runtimeDependenciesLive()) {
+                lost.push_back(entry.action);
+            }
+        }
+    }
+    for (const auto &action : lost) {
+        action->retireCombatRound();
+        if (!action->isCancelled()) {
+            action->cancel(action, actor);
+        }
+        action->markCancelled();
+        action->complete();
+    }
+}
+
+// A pause held while owning no round ends like any round pause; one with no
+// end of its own lasts until the pause of the creature holding it ends. Once
+// the creature holding it is gone, the held creature's round ends.
+void Combat::updateOwnerPause(Creature &actor, float dt) {
+    const auto found = _ownerPauses.find(actor.id());
+    if (found == _ownerPauses.end()) {
+        return;
+    }
+    auto &pause = found->second;
+    pause.remaining = pause.openEnded ? std::max(0.0f, pause.remaining - dt) : pause.remaining - dt;
+    const bool holderGone = pause.openEnded && !pause.pausedBy.resolve();
+    if (pause.paused() && !holderGone) {
+        return;
+    }
+    _lead = std::clamp(-pause.remaining, 0.0f, dt);
+    _ownerPauses.erase(found);
+    if (holderGone) {
+        endRound(actor, 1);
+    } else {
+        readyAfterRoundPause(actor, false);
+    }
+}
+
+void Combat::updateRounds(const Creature &actor, float dt) {
+    // Updating a round may end or start others; the rounds there are now are
+    // taken first, into a buffer kept from update to update.
     auto rounds = std::move(_roundsBuffer);
     rounds.assign(_rounds.begin(), _rounds.end());
     for (const auto &round : rounds) {
-        if (std::find(_rounds.begin(), _rounds.end(), round) == _rounds.end()) {
-            continue;
+        for (size_t index = 0; index < round->actions.size(); ++index) {
+            const auto &entry = round->actions[index];
+            if (entry.running() && entry.attacker.resolve().get() == &actor) {
+                updateEntry(*round, index, dt);
+            }
         }
-        updateRound(*round, dt);
     }
     rounds.clear();
     _roundsBuffer = std::move(rounds);
-    pruneInvalidRounds();
 }
 
 // The entry is done with: it has left the round, or its creature's round has
@@ -2074,69 +2405,12 @@ static bool isEntryDone(const CombatRound::RoundAction &entry) {
            (entry.state == CombatRound::Finished && (entry.action->isCompleted() || entry.action->isCancelled()));
 }
 
-void Combat::pruneInvalidRounds() {
-    auto rounds = std::move(_pruneBuffer);
-    rounds.assign(_rounds.begin(), _rounds.end());
-    for (const auto &round : rounds) {
-        if (std::find(_rounds.begin(), _rounds.end(), round) == _rounds.end()) {
-            continue;
-        }
-        // A command that is cleared, or whose objects are gone, is given up,
-        // but its creature's round runs on to its end; a creature that is gone
-        // leaves the round. A live partner keeps its command.
-        SmallVector<CombatRound::RoundAction, 2> abandoned;
-        for (auto &entry : round->actions) {
-            if (entry.retired) {
-                continue;
-            }
-            // A creature that is gone leaves the round with a command it had
-            // finished with too.
-            if (entry.action->isCompleted() && !entry.attacker.resolve()) {
-                entry.retired = true;
-                entry.action->retireCombatRound();
-                continue;
-            }
-            if (!entry.action->isCompleted() && (entry.action->isCancelled() ||
-                                                 !entry.participantBindingsLive() || !entry.remainsInActorQueue() ||
-                                                 !entry.action->runtimeDependenciesLive())) {
-                abandoned.push_back(entry);
-                if (!entry.attacker.resolve()) {
-                    entry.retired = true;
-                }
-            }
-        }
-        for (const auto &entry : abandoned) {
-            entry.action->retireCombatRound();
-            auto actor = entry.attacker.resolve();
-            if (actor && !entry.action->isCancelled()) {
-                entry.action->cancel(entry.action, *actor);
-            }
-            entry.action->markCancelled();
-            entry.action->complete();
-        }
-        if (std::all_of(round->actions.begin(), round->actions.end(), isEntryDone)) {
-            auto position = std::find(_rounds.begin(), _rounds.end(), round);
-            if (position != _rounds.end()) {
-                _rounds.erase(position);
-            }
-        }
-    }
-    rounds.clear();
-    _pruneBuffer = std::move(rounds);
-}
-
-void Combat::updateRound(CombatRound &round, float dt) {
-    for (size_t index = 0; index < round.actions.size(); ++index) {
-        const auto &entry = round.actions[index];
-        auto actor = entry.running() ? entry.attacker.resolve() : nullptr;
-        // A creature held by a time stop keeps its round where it is.
-        if (!actor || _game.isFrozenByTimeStop(*actor)) {
-            continue;
-        }
-        // The time the creature's scheduled entries took this frame is not
-        // its round's.
-        updateEntry(round, index, std::max(0.0f, dt - _equipmentTime[actor->id()]));
-    }
+void Combat::removeEndedRounds() {
+    _rounds.erase(std::remove_if(_rounds.begin(), _rounds.end(),
+                                 [](const auto &round) {
+                                     return std::all_of(round->actions.begin(), round->actions.end(), isEntryDone);
+                                 }),
+                  _rounds.end());
 }
 
 void Combat::updateEntry(CombatRound &round, size_t index, float dt) {
@@ -2146,7 +2420,10 @@ void Combat::updateEntry(CombatRound &round, size_t index, float dt) {
     if (!entry.running() || !actor || actor->isKnockedDown()) {
         return;
     }
-    float advance = std::max(0.0f, dt);
+    // The part of the update that passed before a hold was released is not the
+    // round's.
+    float advance = std::max(0.0f, dt - entry.heldToCome);
+    entry.heldToCome = 0.0f;
     // A pause with no end of its own holds the round until the pause of the
     // creature holding it ends; once that creature is gone, the round ends.
     if (entry.pauseOpenEnded) {
@@ -2162,12 +2439,11 @@ void Combat::updateEntry(CombatRound &round, size_t index, float dt) {
     }
     // The round's clock stands still while it is paused, and goes on with
     // only the time left over once the pause runs out. A creature's hits
-    // come due as its round's pause runs: by the swing's length less the
-    // pause left. A pause another creature's swing has lengthened beyond the
-    // swing's leaves them all due, one an update, and the rest land as it
-    // runs out. Whoever's round pause runs out comes back to its pose, after
-    // any round end the leftover time brings: the creature, and the partners
-    // of the pairs it masters, whose pauses end with its own.
+    // come due as its swing runs, and the rest land as it ends, however long
+    // another creature's swing has made the pause. Whoever's round pause runs
+    // out comes back to its pose, after any round end the leftover time
+    // brings: the creature, and the partners of the pairs it masters, whose
+    // pauses end with its own.
     std::vector<std::pair<std::shared_ptr<Creature>, bool>> posing;
     bool pauseEnded = false;
     if (entry.pauseRemaining > 0.0f) {
@@ -2175,21 +2451,20 @@ void Combat::updateEntry(CombatRound &round, size_t index, float dt) {
         entry.pauseRemaining -= used;
         advance -= used;
         const bool runsOut = entry.pauseRemaining <= 0.0f;
-        const int left = static_cast<int>(std::ceil(static_cast<double>(entry.pauseRemaining) * 1000.0));
-        entry.action->combatAction().releaseSwingHits(*actor, left, runsOut);
+        entry.swingRemaining = std::max(0.0f, entry.swingRemaining - used);
+        const int left = static_cast<int>(std::ceil(static_cast<double>(entry.swingRemaining) * 1000.0));
+        entry.action->combatAction().releaseSwingHits(*actor, left, runsOut || left == 0);
         // A hit that brings a creature down may end the round meanwhile.
         if (!runsOut || !entry.running()) {
             return;
         }
         entry.pauseOwner.reset();
         pauseEnded = true;
+        _lead = advance;
         posing.emplace_back(actor, isCutsceneRoundFor(round, entry));
         endPartnerPauses(*actor, advance, posing);
     }
     entry.time += advance;
-    if (entry.state == CombatRound::Pending) {
-        entry.state = CombatRound::Running;
-    }
     // A timer driven below zero by a rescale ends the round at once.
     const bool overdrawn = entry.time < 0.0f;
     const bool held = blocksOwnerActions(*actor) || (!entry.action->isCancelled() && entry.action->holdsCombatRound());
@@ -2202,6 +2477,9 @@ void Combat::updateEntry(CombatRound &round, size_t index, float dt) {
     }
     const bool expired = overdrawn || entry.time >= entry.duration;
     if (!held && (expired || targetDown)) {
+        if (expired) {
+            _lead = std::clamp(entry.time - entry.duration, 0.0f, advance);
+        }
         finishEntry(round, index);
     }
     for (const auto &[creature, cutscene] : posing) {
@@ -2296,32 +2574,61 @@ bool Combat::engagePhysicalTarget(const Creature &attacker, Object &target, int 
     // A partner the attacker does not master has its round held by the swing
     // on top of any pause it has, or, owning none, the hold it has.
     if (!masters) {
-        holdCreature(*partner, pauseMilliseconds, master, false);
+        holdCreature(*partner, pauseMilliseconds, master, false, swingLead(leadOf(attacker), pauseMilliseconds));
         return true;
     }
-    // The master restarts its partner's round under it. A round the partner
-    // has acted in, or one of its own, ends as it would at its end. The
-    // master starts its partner's side of the round, whether or not the
-    // partner had one: a new side, with no command yet, aimed at the master,
-    // behind the master's own. A side of the round the two share whose
-    // command is still to act keeps it. Either way the shared round starts
-    // again from the beginning for both.
+    if (!restartPartner(round, *partner, master)) {
+        return true;
+    }
+    // The partner's round, or the hold of a partner owning none, stands
+    // still until the master's pause ends, whoever held it before; the
+    // partner may act as soon as it does.
+    holdCreature(*partner, pauseMilliseconds, master, true);
+    return true;
+}
+
+void Combat::startAfresh(CombatRound::RoundAction &entry) {
+    entry.time = 0.0f;
+    entry.duration = CombatRound::kDuration;
+    entry.pauseRemaining = 0.0f;
+    entry.swingRemaining = 0.0f;
+    entry.pauseOpenEnded = false;
+    entry.pauseOwner.reset();
+    // The time the creature's update has yet to count passed before now.
+    const auto creature = entry.attacker.resolve();
+    entry.heldToCome = creature ? timeToCome(*creature) : 0.0f;
+}
+
+// The master restarts its partner's round under it. A round the partner has
+// acted in, or one of its own, ends as it would at its end. The master starts
+// its partner's side of the round, whether or not the partner had one: a new
+// side, with no command yet, aimed at the master, behind the master's own. A
+// side of the round the two share whose command has not finished keeps it, and
+// what that command has done no longer counts. Either way the shared round
+// starts again from the beginning for both. The end of the partner's round may
+// end the master's too, as a surrender does; nothing starts under it then.
+bool Combat::restartPartner(const std::shared_ptr<CombatRound> &round, Creature &partner, const std::shared_ptr<Object> &master) {
     std::optional<size_t> shared;
     if (round) {
         for (size_t index = 0; index < round->actions.size(); ++index) {
             const auto &entry = round->actions[index];
-            if (entry.running() && entry.attacker.resolve().get() == partner) {
+            if (entry.running() && entry.attacker.resolve().get() == &partner) {
                 shared = index;
             }
         }
     }
     const bool keepsSide = shared && !round->actions[*shared].action->isCompleted();
-    if (!keepsSide && ownsRound(*partner)) {
-        endRound(*partner, 1);
+    if (!keepsSide && ownsRound(partner)) {
+        endRound(partner, 1);
+        if (round && std::none_of(round->actions.begin(), round->actions.end(), [&](const auto &entry) {
+                return entry.running() && entry.attacker.resolve() == master;
+            })) {
+            return false;
+        }
     }
     if (round && !keepsSide) {
         for (auto it = round->actions.begin(); it != round->actions.end();) {
-            if (!it->running() && it->attacker.resolve().get() == partner) {
+            if (!it->running() && it->attacker.resolve().get() == &partner) {
                 round->actions.erase(it);
             } else {
                 ++it;
@@ -2331,15 +2638,15 @@ bool Combat::engagePhysicalTarget(const Creature &attacker, Object &target, int 
             auto placeholder = _game.newAction<WaitAction>(0.0f);
             placeholder->complete();
             round->actions.front().slot = 0;
-            round->actions.emplace_back(placeholder, _game.getObjectById<Creature>(partner->id()), master, false);
+            round->actions.emplace_back(placeholder, _game.getObjectById<Creature>(partner.id()), master, false);
             auto &side = round->actions.back();
             side.slot = 1;
-            side.state = CombatRound::Running;
+            startAfresh(side);
             round->duel = true;
-            partner->setRoundTarget(master);
+            partner.setRoundTarget(master);
             // The new side ends any pause the partner held while owning no
-            // round; the master's hold below is its only one.
-            _ownerPauses.erase(partner->id());
+            // round; the hold the master puts on it next is its only one.
+            _ownerPauses.erase(partner.id());
         }
     }
     if (shared) {
@@ -2347,23 +2654,23 @@ bool Combat::engagePhysicalTarget(const Creature &attacker, Object &target, int 
             if (!entry.running()) {
                 continue;
             }
-            entry.state = CombatRound::Running;
-            entry.time = 0.0f;
-            entry.duration = CombatRound::kDuration;
-            entry.pauseRemaining = 0.0f;
-            entry.pauseOpenEnded = false;
-            entry.pauseOwner.reset();
+            startAfresh(entry);
+            entry.actedBefore = entry.action->combatAction().tookRoundAction();
         }
     }
-    // The partner's round, or the hold of a partner owning none, stands
-    // still until the master's pause ends, whoever held it before; the
-    // partner may act as soon as it does.
-    holdCreature(*partner, pauseMilliseconds, master, true);
     return true;
 }
 
 void Combat::pauseForSwing(const Creature &attacker, int pauseMilliseconds) {
-    holdRounds(attacker, pauseMilliseconds, _game.getObjectById(attacker.id()), false);
+    const float lead = swingLead(takeLead(attacker), pauseMilliseconds);
+    holdRounds(attacker, pauseMilliseconds, _game.getObjectById(attacker.id()), false, lead);
+    for (const auto &round : _rounds) {
+        for (auto &entry : round->actions) {
+            if (entry.running() && entry.attacker.resolve().get() == &attacker) {
+                entry.swingRemaining = pauseMilliseconds / 1000.0f - lead;
+            }
+        }
+    }
 }
 
 void Combat::shortenRounds(const Creature &creature, int milliseconds) {
@@ -2400,16 +2707,9 @@ void Combat::configureSpellPair(CombatRound &round, const std::shared_ptr<Action
     caster.setRoundMaster(master);
     round.master = engaged ? (master ? _game.getObjectById(caster.id()) : std::static_pointer_cast<Object>(target)) : nullptr;
     round.engaged = engaged ? target : nullptr;
-    if (engaged && round.actions.size() == 2 &&
-        std::all_of(round.actions.begin(), round.actions.end(), [](const auto &entry) { return entry.state == CombatRound::Pending; })) {
-        auto masterObject = round.master.resolve();
-        for (auto &entry : round.actions) {
-            entry.slot = entry.attacker.resolve() == masterObject ? 0 : 1;
-        }
-    }
-    // When the second command arrives while still pending, its master owns slot zero.
 }
-void Combat::beginCast(const std::shared_ptr<Action> &action, Creature &caster, float seconds, bool itemUse, bool fake) {
+
+void Combat::beginCast(const std::shared_ptr<Action> &action, Creature &caster, float seconds, float lead, bool itemUse, bool fake) {
     const auto owner = findRoundForAction(action, caster);
     if (!owner) {
         return;
@@ -2448,6 +2748,33 @@ void Combat::beginCast(const std::shared_ptr<Action> &action, Creature &caster, 
     if (target.get() == &caster) {
         target.reset();
     }
+    // A cast that begins its round starts the one its partner has afresh as
+    // well, under the one of the two that masters the pair. A partner that
+    // masters it goes on with its command, and with a swing it is in the
+    // middle of.
+    if (target && !joined && ownsRound(*target)) {
+        const auto casterObject = _game.getObjectById(caster.id());
+        const bool masters = owner->master.resolve() == casterObject;
+        target->setRoundMaster(!masters);
+        target->setOrientationLock(caster.id());
+        if (masters) {
+            if (!restartPartner(owner, *target, casterObject)) {
+                return;
+            }
+        } else {
+            for (const auto &round : _rounds) {
+                for (auto &entry : round->actions) {
+                    if (entry.running() && entry.attacker.resolve() == target && !isMidSwing(entry)) {
+                        startAfresh(entry);
+                    }
+                }
+            }
+        }
+        // The end of the partner's round may have cleared the cast.
+        if (action->isCompleted() || action->isCancelled()) {
+            return;
+        }
+    }
     // The caster's round, and its partner's, are each held and shortened.
     const int pause = std::max(0, static_cast<int>(seconds * 1000.0f));
     bool partnerHeld = false;
@@ -2463,7 +2790,7 @@ void Combat::beginCast(const std::shared_ptr<Action> &action, Creature &caster, 
                 continue;
             }
             partnerHere = partnerHere || partner;
-            holdRound(entry, pause, _game.getObjectById(caster.id()), true);
+            holdRound(entry, pause, _game.getObjectById(caster.id()), true, lead);
         }
         partnerHeld = partnerHeld || partnerHere;
         // A cast that begins its round brings its target's round into the
@@ -2479,7 +2806,7 @@ void Combat::beginCast(const std::shared_ptr<Action> &action, Creature &caster, 
         auto &hold = _ownerPauses[target->id()];
         hold.actor = target;
         hold.pausedBy = std::static_pointer_cast<Object>(target);
-        hold.remaining += pause / 1000.0f;
+        hold.remaining = std::max(hold.remaining, timeToCome(*target)) + std::max(0.0f, pause / 1000.0f - lead);
         hold.openEnded = false;
         hold.engaged = hold.engaged || !joined;
     }
@@ -2498,11 +2825,6 @@ void Combat::beginInstantCast(const std::shared_ptr<Action> &action, Creature &c
         attack->markInstantCastAttack();
         caster.addActionOnTop(attack);
         addAction(attack, caster);
-        for (auto &entry : findRoundForAction(attack, caster)->actions) {
-            if (entry.action == attack) {
-                entry.state = CombatRound::Running;
-            }
-        }
         attack->execute(attack, caster, 0.0f);
         return;
     }
@@ -2632,10 +2954,10 @@ void Combat::restoreEntry(const std::shared_ptr<Action> &action, const std::shar
     // An item use starts over after a load inside the round it had begun,
     // which keeps the pause it was given then rather than taking a new one.
     restored.joined = saved.joined || isItemUse(action->combatAction());
+    // As far as a save tells, what the command has done it did in this round.
+    restored.actedBefore = false;
     restored.spellRound = spellRound;
-    restored.state = saved.state == CombatRound::Pending || saved.state == CombatRound::Finished
-                         ? static_cast<CombatRound::State>(saved.state)
-                         : CombatRound::Running;
+    restored.state = saved.state == CombatRound::Finished ? CombatRound::Finished : CombatRound::Running;
     restored.time = saved.elapsed;
     restored.duration = saved.duration;
     restored.pauseOwner = saved.pauseOwner.boundObject();
@@ -2655,6 +2977,12 @@ void Combat::restoreEntry(const std::shared_ptr<Action> &action, const std::shar
     // hits it has left over that pause, after any pause already on it.
     if (const int left = action->combatAction().pauseLeftAtLoadMilliseconds(); left > 0) {
         holdRound(restored, left, actor, true);
+        restored.swingRemaining = left / 1000.0f;
+    } else if (const auto attacks = action->combatAction().combatAttacks();
+               attacks && (attacks->get().hasPendingMelee() || attacks->get().hasPendingDischarges() ||
+                           restored.pauseOwner.resolve() == actor)) {
+        // A swing ends with its round's pause, as far as a save tells.
+        restored.swingRemaining = restored.pauseRemaining;
     }
     round->duel = saved.duel;
     if (round->actions.size() == 2 && round->actions[0].slot > round->actions[1].slot) {
@@ -2675,8 +3003,8 @@ void Combat::finishEntry(CombatRound &round, size_t index) {
     // The round's end clears its attack records without ending the action's
     // queued lifetime. Undelivered events read the cleared records.
     ended.action->retireCombatRound();
-    releasePartner(*actor);
-    closeRound(*actor, {{ended, cutscene}}, 1, ended.action->combatAction().suppressesEndRoundScript() || cutscene, true);
+    releasePartner(*actor, leadOf(*actor));
+    closeRound(*actor, {{ended, cutscene}}, 1, ended.action->combatAction().suppressesEndRoundScript() || cutscene);
 }
 
 // The leader's next attack is an entry on its round, as the player's orders
@@ -2690,22 +3018,28 @@ void Combat::scheduleContinuation(Creature &actor, const std::shared_ptr<Object>
         actor.setOrderedAttackTarget(script::kObjectInvalid);
     }
     if (!action) {
+        debug(LogChannel::GameCombat, "Next attack: %s -> %s: dropped, not added to the round", actor.tag(), target->tag());
         return;
+    }
+    if (Logger::instance.isEnabled(LogChannel::GameCombat, LogSeverity::Debug)) {
+        debug(LogChannel::GameCombat, "Next attack: %s -> %s: queued, %s", actor.tag(), target->tag(),
+              hasLiveDispatcher(actor) ? "dispatcher waiting" : "no dispatcher to take it");
     }
     if (auto *attack = dyn_cast<AttackObjectAction>(action.get())) {
         attack->markRoundContinuation();
     }
 }
 
-// A round that runs out hands the creature on whether or not its command was
-// cleared; a round ended early does so only for a command still standing.
-void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, bool ranOut) {
+// A round that ends with its end-of-round work hands the creature on, whether
+// or not its command was cleared.
+void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, const AttemptedTargets &attempted) {
     auto actor = entry.attacker.resolve();
-    if (!actor || (entry.action->isCancelled() && !ranOut) ||
-        isUnavailableAttackTarget(*actor) || cutsceneRound)
-        return;
     // Only the controlled creature fights on into the next round.
-    if (actor != _game.party().getLeader()) {
+    if (!actor || actor != _game.party().getLeader()) {
+        return;
+    }
+    if (isUnavailableAttackTarget(*actor) || cutsceneRound) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, %s", actor->tag(), cutsceneRound ? "cutscene round" : "down");
         return;
     }
     Action &command = entry.action->combatAction();
@@ -2730,6 +3064,7 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
     // A spell round on a place finds nothing to attack in the next round: the
     // creature does nothing and keeps its modes.
     if (spellRound && kept && kept->type() == ObjectType::Area && !died) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, spell round on a place", actor->tag());
         return;
     }
     // A creature that is down is not kept, nor, after a round that is not a
@@ -2741,18 +3076,9 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
     } else if (const auto placeable = std::dynamic_pointer_cast<Placeable>(kept); placeable && !spellRound && placeable->isOpen()) {
         kept.reset();
     }
-    // Round commands still waiting keep the round from staying on its target:
-    // the round's pending entries, and the casts and attacks that wait in the
-    // queue without one.
-    bool pending = hasScheduled(*actor);
-    for (const auto &node : actor->actions().nodes) {
-        if (!node->action || node->action == entry.action || node->action->isCompleted() || node->action->isCancelled()) {
-            continue;
-        }
-        Action &queued = node->action->combatAction();
-        if (isa<AttackObjectAction>(&queued) || isa<UseFeatAction>(&queued) || isa<CastSpellAction>(&queued))
-            pending = true;
-    }
+    // Only the round's pending entries keep the round from staying on its
+    // target. Attacks, feats and casts in the action queue do not.
+    const bool pending = hasScheduled(*actor);
     // A target that died hands the round on to a new one in any case.
     bool retarget = died;
     bool stays = false;
@@ -2778,23 +3104,30 @@ void Combat::continueOwner(const CombatRound::RoundAction &entry, bool cutsceneR
         std::shared_ptr<Creature> enemy;
         auto &area = *_game.module()->area();
         const float searchRange = actor->maxCleaveRange(*actor);
-        // After a kill the search starts around the fallen target.
-        if (died) {
-            enemy = findNearestEnemy(area, *actor, *roundCreature, searchRange);
+        // After a kill the creature first looks among the enemies its
+        // attempted target saw, its attempted spell target after a spell
+        // round, which keeps it on that creature's side of the fight.
+        const auto from = std::dynamic_pointer_cast<Creature>(spellRound ? attempted.spell : attempted.attack);
+        if (died && from) {
+            enemy = findNearestEnemy(area, *actor, searchRange, std::nullopt, std::cref(*from));
         }
         if (!enemy) {
-            enemy = findNearestEnemy(area, *actor, *actor, searchRange);
+            enemy = findNearestEnemy(area, *actor, searchRange);
         }
         // With no enemy left the creature drops its combat modes; its combat
         // state runs out on its own.
         if (!enemy) {
+            debug(LogChannel::GameCombat, "Next attack: %s: none, no enemy found within %.2f", actor->tag(), searchRange);
             actor->cancelAllCombatModes();
             return;
         }
+        debug(LogChannel::GameCombat, "Next attack: %s: new target %s", actor->tag(), enemy->tag());
         takeNewAttackTarget(*actor, enemy);
         _game.setLastTarget(enemy->id(), true);
         target = enemy;
     } else if (!stays) {
+        debug(LogChannel::GameCombat, "Next attack: %s: none, target %s %s", actor->tag(),
+              kept ? kept->tag() : std::string("(none)"), pending ? "and an order still waits" : "is not one to stay on");
         return;
     }
     scheduleContinuation(*actor, target);

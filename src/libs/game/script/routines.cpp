@@ -35,8 +35,6 @@ namespace reone {
 
 namespace game {
 
-static constexpr int kBaseItemInvalid = 256;
-
 namespace {
 
 // What an effect constructor routine stamps on the effect it builds. Most

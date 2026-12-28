@@ -26,7 +26,6 @@
 #include "reone/game/areamapstate.h"
 #include "reone/game/minigame.h"
 #include "reone/game/transitioncandidate.h"
-#include "reone/graphics/aabb.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/types.h"
 #include "reone/input/event.h"
@@ -34,6 +33,9 @@
 #include "reone/resource/parser/gff/are.h"
 #include "reone/resource/parser/gff/git.h"
 #include "reone/resource/types.h"
+#include "reone/scene/grassproperties.h"
+#include "reone/scene/hook.h"
+#include "reone/scene/shownmodel.h"
 #include "reone/system/timer.h"
 
 #include "../object.h"
@@ -53,13 +55,24 @@ class AudioSource;
 
 }
 
+namespace graphics {
+
+class AABB;
+
+}
+
 namespace scene {
 
 class IAnimationEventListener;
-class ModelNodeSceneNode;
 class ModelSceneNode;
 
 } // namespace scene
+
+namespace script {
+
+struct ExecutionContext;
+
+}
 
 namespace game {
 
@@ -81,15 +94,6 @@ class Area : public Object {
 public:
     /** How far talk carries: the farthest any talk volume reaches. */
     static constexpr float kTalkRange = 1000.0f;
-
-    struct Grass {
-        std::shared_ptr<graphics::Texture> texture;
-        float density {0.0f};
-        float quadSize {0.0f};
-        int ambient {0};
-        int diffuse {0};
-        glm::vec4 probabilities {0.0f};
-    };
 
     /**
      * Background music, battle music and ambient sound of the area: the
@@ -171,19 +175,23 @@ public:
      * Keep a released effect model in the scene until its OmenEmitter01
      * emitter has no live particles.
      */
-    void releaseEffectModel(std::shared_ptr<scene::ModelSceneNode> model);
+    void releaseEffectModel(scene::ShownModel model);
     /**
      * Shows a visual effect once at a point, as presentation only: its
-     * location model plays its impact animation there and goes when that
-     * ends, and its impact sound plays at the point. Nothing of it is saved.
+     * location model plays its impact animation there and goes a while after
+     * that ends, and its impact sound plays at the point. Nothing of it is
+     * saved.
      */
     void presentVisualAt(int visualEffectId, const glm::vec3 &position);
+    /** Shows a model once, as presentation only: it plays its impact animation and goes a while after that ends. */
+    void presentModelAt(std::shared_ptr<graphics::Model> model, const glm::mat4 &transform);
     /**
      * Shows a hit spark, as presentation only: the impact model of a visual
      * effect at \p hook of \p target's body, turned by \p direction, the
      * direction of the blow, against the target's facing. The spark follows
      * the node's position but not its rotation, plays its impact animation
-     * once and goes when that ends. A creature shows at most twelve at once.
+     * once and goes a while after that ends. At most twelve play on a creature
+     * at once.
      */
     void presentHitSpark(const Creature &target, int visualEffectId, const glm::vec3 &direction,
                          const std::string &hook);
@@ -215,6 +223,8 @@ public:
     void applyEffectAtLocation(EffectInstance effect, const Location &location);
     /** The creature jumped: every area of effect it carries jumps with it. */
     void jumpCarriedAreaEffects(const Creature &carrier);
+    /** The one walk of the area's objects that every script shares, the next one last. */
+    std::vector<uint32_t> &scriptObjectWalk() { return _scriptObjectWalk; }
     /** Visit the objects whose world X lies in the range, in X order. */
     template <class Visit>
     void forEachObjectInXRange(float minX, float maxX, Visit &&visit) const {
@@ -223,30 +233,6 @@ public:
             [](const Object *entry, float x) { return entry->position().x < x; });
         for (; it != _objectsByX.end() && (*it)->position().x <= maxX; ++it) {
             visit(static_cast<const Object &>(**it));
-        }
-    }
-    /**
-     * Visit the objects outward from \p origin in X order, alternately the
-     * next one below it and the next one above it. \p visit takes the object
-     * and whether it lies above \p origin, and returns false to stop going
-     * that way. Nothing is visited when \p origin is not in the area.
-     */
-    template <class Visit>
-    void forEachObjectOutwardInX(const Object &origin, Visit &&visit) const {
-        const auto found = std::find(_objectsByX.begin(), _objectsByX.end(), &origin);
-        if (found == _objectsByX.end()) {
-            return;
-        }
-        const size_t index = static_cast<size_t>(found - _objectsByX.begin());
-        bool down = index > 0;
-        bool up = index + 1 < _objectsByX.size();
-        for (size_t step = 1; down || up; ++step) {
-            if (down) {
-                down = visit(static_cast<const Object &>(*_objectsByX[index - step]), false) && index > step;
-            }
-            if (up) {
-                up = visit(static_cast<const Object &>(*_objectsByX[index + step]), true) && index + step + 1 < _objectsByX.size();
-            }
         }
     }
     /**
@@ -306,6 +292,8 @@ public:
      * heights.
      */
     bool hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const;
+    /** What a creature's walk passes through: the creature itself, and the object it ignores. */
+    std::vector<const scene::IUser *> walkExcluded(const Creature &creature) const;
     /**
      * The door or placeable with a wall, as it stands, within the creature's
      * personal space of the level line between two points, between two
@@ -399,6 +387,12 @@ public:
      */
     void updateSubAreaOccupancy(const std::shared_ptr<Creature> &creature, bool announce = true,
                                 std::optional<glm::vec3> from = std::nullopt);
+    /**
+     * Note a creature put where it stands other than by its own steps: as
+     * updateSubAreaOccupancy, and signalled to the triggers it is in, but not
+     * to area transitions, which only a step sets off.
+     */
+    void noteArrival(const std::shared_ptr<Creature> &creature);
 
     /**
      * The first creature the mover walks into on a step between two points,
@@ -462,6 +456,8 @@ public:
                         std::optional<std::reference_wrapper<const Object>> observer,
                         std::optional<std::reference_wrapper<const Object>> target,
                         bool pastSeeThroughDoor = false) const;
+    /** Whether a closed door's wall crosses the level line between two points of the same height, at that height. */
+    bool isClosedDoorBetween(const glm::vec3 &from, const glm::vec3 &to) const;
     /**
      * The point a creature makes for to get a distance away from a threat. Of
      * the eight directions around it, the one leading farthest from the threat
@@ -485,9 +481,10 @@ public:
      * on each axis from its home, on the ground found from roomLookupHeight
      * of the home's height, which the walker can walk straight to from where
      * it stands. A blocked point is brought in by a
-     * quarter while it stays at least three tenths of the full distance away;
-     * then the same bearing is tried level with the walker at full distance.
-     * After 22 tries, or once the distance falls under a metre, there is none.
+     * quarter while it stays at least three tenths of the full distance away,
+     * and then tried again at full distance in a new direction, as a random
+     * destination is. After 22 tries, or once the distance falls under a
+     * metre, there is none.
      */
     std::optional<glm::vec3> randomWalkPoint(const Creature &walker, const glm::vec3 &home) const;
     void initCameras(const glm::vec3 &entryPosition, float entryFacing);
@@ -496,12 +493,13 @@ public:
     /**
      * Picks the rooms and objects drawn. With the area's visibility loaded,
      * the room shown around is the room found under the leader (see
-     * ISceneGraph::findRoomWalkmesh), or, while a conversation under way uses
-     * a camera of its own, under that camera; where none is found the last
-     * one stays, the first room of the layout at first. That room and those
-     * its visibility lists are shown, and an object is drawn when it is in a
-     * shown room (see isModelInShownRoom). Without the area's visibility, or
-     * before any room, everything is drawn.
+     * ISceneGraph::findRoomWalkmesh), under the player of a minigame while one
+     * runs, or, while a conversation under way uses a camera of its own, under
+     * that camera; where none is found the last one stays, the first room of
+     * the layout at first. That room and those its visibility lists are shown,
+     * and an object is drawn when it is in a shown room (see
+     * isModelInShownRoom). Without the area's visibility, or before any room,
+     * everything is drawn.
      */
     void updateRoomVisibility();
     /** Reveals the map around each party member where it stands. */
@@ -520,9 +518,10 @@ public:
      */
     bool isPointInShownRoom(const glm::vec3 &point) const;
     /**
-     * Where the room shown around is looked for: the leader's position, or
-     * the camera of a conversation under way that uses one of its own; none
-     * without a leader.
+     * Where the room shown around is looked for: the leader's position, that
+     * of a minigame's player while one runs, or, once a conversation's camera
+     * has taken the view, the camera that shows the scene; none without a
+     * leader.
      */
     std::optional<glm::vec3> roomViewPosition() const;
 
@@ -557,12 +556,26 @@ public:
 
     /** Keep a moved object in X order; it passes only objects strictly before or after it. */
     void updateObjectSpatialIndex(Object &object);
+    /** What a script looks for in a shape. */
+    struct ShapeQuery {
+        int shape {0};
+        float size {0.0f};
+        glm::vec3 target {0.0f};
+        glm::vec3 origin {0.0f};
+        int objectFilter {0};
+
+        bool operator==(const ShapeQuery &other) const {
+            return shape == other.shape && size == other.size && target == other.target &&
+                   origin == other.origin && objectFilter == other.objectFilter;
+        }
+    };
     /**
-     * The first or next object in X order, from minX to maxX, that matches.
-     * Every caller shares one cursor; a search that finds nothing leaves it
-     * where it was.
+     * The first or next object in X order, from minX to maxX, that matches
+     * what the script run looks for. Each search keeps its own place, so one
+     * made within another leaves the other where it was.
      */
-    std::optional<std::reference_wrapper<Object>> getObjectInShape(bool first, float minX, float maxX,
+    std::optional<std::reference_wrapper<Object>> getObjectInShape(const script::ExecutionContext &run, const ShapeQuery &query,
+                                                                   bool first, float minX, float maxX,
                                                                    const std::function<bool(const Object &)> &matches);
 
     /** How moving turns a creature. */
@@ -638,7 +651,9 @@ public:
      */
     bool testRoomSurface(const glm::vec2 &point, scene::Collision &outCollision) const;
 
-    bool isUnescapable() const { return _unescapable; }
+    bool isUnescapable() const { return _unescapable != 0; }
+    /** The value a script last set, or the area file's, as it was given. */
+    int unescapable() const { return _unescapable; }
 
     bool hasMinigame() const { return _miniGameSpec.has_value(); }
     const MinigameSpec &miniGame() const { return *_miniGameSpec; }
@@ -663,9 +678,8 @@ public:
     int transitionPendingId() const { return _transitionPendingCurrentId; }
     /**
      * Sets the area's transition pending under \p id, or clears it. Setting it
-     * lets go of the movement keys held and blocks the player's input;
-     * clearing it gives the input back, as does the end of a load. A game
-     * restored with the transition pending does not block the input.
+     * lets go of the movement keys held. The player's input is held while it
+     * is pending, in a game restored so as well.
      */
     void setTransitionPending(bool pending, int id);
     /**
@@ -700,13 +714,19 @@ public:
     AreaMapState &mapState() { return _mapState; }
     const AreaMapState &mapState() const { return _mapState; }
     const RoomMap &rooms() const { return _rooms; }
-    const Grass &grass() const { return _grass; }
+    const scene::GrassProperties &grass() const { return _grass; }
     const glm::vec3 &ambientColor() const { return _ambientColor; }
+    /**
+     * The reflection a creature takes when its appearance asks for the
+     * default one, in lower case. Empty when the area has none.
+     */
+    const std::string &defaultEnvironmentMap() const { return _defaultEnvironmentMap; }
 
     Pathfinder &pathfinder() { return _pathfinder; }
 
-    void setUnescapable(bool value);
+    void setUnescapable(int value);
     /** Whether the map's transit button is disabled; the area saves it. */
+    bool isTransitDisabled() const { return _transitDisabled; }
     void setTransitDisabled(bool disabled) { _transitDisabled = disabled; }
 
     // Music and ambient sound
@@ -744,7 +764,7 @@ public:
      * This removes Area indexes, Room/Trigger tenancy and presentation
      * attachment without firing authored exit behavior or ending semantic
      * object lifetime. It is the transfer seam for a world object moving into
-     * another owning graph.
+     * another owning graph. A creature's combat round ends with it.
      */
     bool releaseObject(const std::shared_ptr<Object> &object);
 
@@ -767,6 +787,13 @@ public:
     int modListenCheck() const { return _modListenCheck; }
     /** Have a creature look around at once, as when it stops leading the party. */
     void perceiveNow(const std::shared_ptr<Creature> &observer);
+    /**
+     * Mark the objects that exist for the player: the creatures the controlled
+     * creature perceives, the party and those always updated, and the doors,
+     * placeables, items, areas of effect and triggers within its perception
+     * range; every creature while a minigame has taken the leader.
+     */
+    void updatePresence();
 
     ObjectList &getObjectsByType(ObjectType type);
     std::shared_ptr<Object> getObjectByTag(const std::string &tag, int nth = 0) const;
@@ -794,8 +821,7 @@ public:
     std::optional<std::reference_wrapper<const Object>> getNearestObject(const Object &target, int nth, const std::function<bool(const Object &)> &matches) const;
 
     /**
-     * Find the nth nearest object to a position. The first object at or beyond
-     * the position along the x axis is never a result.
+     * Find the nth nearest object to a position.
      *
      * @param nth a 0-based object index
      */
@@ -982,6 +1008,7 @@ private:
 
     Pathfinder _pathfinder;
     std::string _localizedName;
+    std::string _defaultEnvironmentMap;
     AreaMapState _mapState;
     RoomMap _rooms;
 
@@ -995,8 +1022,8 @@ private:
         std::string omenEvent;
         std::string resRef;
         std::shared_ptr<scene::ModelSceneNode> roomModel;
-        /** The part of the room model the sound plays at, owned by the model. */
-        scene::ModelNodeSceneNode *partNode {nullptr};
+        /** The part of the room model the sound plays at. */
+        scene::Hook hook;
         std::shared_ptr<audio::AudioSource> source;
     };
     /** The rooms' part sounds, from the area file's room list. */
@@ -1051,10 +1078,10 @@ private:
     /** The ids of the pending transition's next and current steps. */
     uint8_t _transitionPendingNextId {0};
     uint8_t _transitionPendingCurrentId {0};
-    bool _unescapable {false};
+    int _unescapable {0};
     /** TSL: whether transit out of the area is disabled, as the area file says. */
     bool _transitDisabled {false};
-    Grass _grass;
+    scene::GrassProperties _grass;
     /** The rooms' grass has been made: grass has been shown in the area. */
     bool _grassBuilt {false};
     std::optional<MinigameSpec> _miniGameSpec;
@@ -1096,10 +1123,22 @@ private:
     // Objects
 
     ObjectList _objects;
+    /** The place in the list of the object an update comes to next. */
+    size_t _nextObject {0};
     /** Every object in the area, in X order. */
     std::vector<Object *> _objectsByX;
-    /** Where the last shape query found its object: every shape query shares this cursor. */
-    std::optional<size_t> _shapeQueryIndex;
+    /** The objects GetFirstObjectInArea and GetNextObjectInArea have still to walk, the next one last. */
+    std::vector<uint32_t> _scriptObjectWalk;
+    /** A script run's search of a shape, and the place in X order it goes on from. */
+    struct ShapeSearch {
+        const script::ExecutionContext *run {nullptr};
+        /** The run's instruction count, which lives as long as the run. */
+        std::weak_ptr<int> runCount;
+        ShapeQuery query;
+        size_t next {0};
+    };
+    /** The searches under way, the one last begun or gone on with at the end. */
+    std::vector<ShapeSearch> _shapeSearches;
     /** Where each persistent object's resident query resumes, by object id. */
     std::map<uint32_t, size_t> _persistentQueryIndex;
 
@@ -1138,26 +1177,30 @@ private:
     std::vector<ReleasedBody> _fadingBodies;
     std::deque<ReleasedBody> _corpses;
     std::vector<ReleasedBody> _corpseBagBodies;
-    std::vector<std::shared_ptr<scene::ModelSceneNode>> _releasedEffectModels;
-    std::vector<std::shared_ptr<scene::ModelSceneNode>> _presentedVisuals;
+    std::vector<scene::ShownModel> _releasedEffectModels;
     struct HitSpark {
         std::weak_ptr<scene::ModelSceneNode> body;
         std::string hook;
         glm::quat orientation {1.0f, 0.0f, 0.0f, 0.0f};
-        std::shared_ptr<scene::ModelSceneNode> model;
+        scene::ShownModel model;
+        /** Seconds until the spark goes. */
+        float remaining {0.0f};
     };
     std::vector<HitSpark> _hitSparks;
-    /** A removed mine's model, kept while it is shown leaving. */
-    struct RemovedMine {
-        /** The mine's model, no longer pickable. */
-        std::shared_ptr<scene::ModelSceneNode> model;
+    /** A model shown for a time where it is. */
+    struct PresentedModel {
+        scene::ShownModel model;
         /** Seconds until the model goes. */
         float remaining {0.0f};
     };
-    /** Removed mines still shown leaving. */
-    std::vector<RemovedMine> _removedMines;
+    /** Visual effects shown once, and removed mines still shown leaving. */
+    std::vector<PresentedModel> _presentedModels;
 
-    /** Keep the body of a destroyed object in the scene, as a fading body, a kept corpse or a corpse bag's body. */
+    /**
+     * End the visual effects of a destroyed object and, unless it goes at once,
+     * keep its body in the scene, as a fading body, a kept corpse or a corpse
+     * bag's body.
+     */
     void releaseDestroyedBody(const std::shared_ptr<Object> &object);
     /**
      * A mine removed with its explosion plays its explosion sound where its
@@ -1192,6 +1235,11 @@ private:
     uint32_t _sunFogColor {0};
 
     // END Fog
+
+    /** The wind's strength: none, light or strong. */
+    int _windPower {0};
+    /** The sun's lights, in an area that gives them a colour. */
+    std::shared_ptr<scene::ModelSceneNode> _sun;
 
     void init();
 
@@ -1330,23 +1378,25 @@ private:
                           PerceptionEvent event);
     /** Run the notices of the pass that found them. */
     void dispatchPerceptionNotices();
-    /** Mark the creatures the player is aware of. */
-    void updatePresence();
     void updateObjectSelection();
+    /** Whether the object under the pointer counts as hostile for its target range. */
+    bool isHostileUnderPointer(const Object &object, const Creature &leader) const;
 
     /**
      * The nth nearest creature to origin that matches the criteria, the
-     * excluded object never among them. Reputation and perception criteria
+     * searching object never among them. Reputation and perception criteria
      * are judged by the searching object.
      */
-    std::shared_ptr<Creature> findNearestCreature(const glm::vec3 &origin, const Object &excluded,
+    std::shared_ptr<Creature> findNearestCreature(const glm::vec3 &origin,
                                                   std::optional<std::reference_wrapper<const Object>> searching,
                                                   const SearchCriteriaList &criterias, int nth);
     /**
-     * The nth nearest object to origin that matches, walking out from the
-     * base entry of the x-ordered objects; see getNearestObject.
+     * The nth nearest object to origin that matches, the searching object
+     * never among them. Of objects equally near, the one fewer places from
+     * origin among the x-ordered objects comes first.
      */
-    std::optional<std::reference_wrapper<const Object>> findNearestObject(const glm::vec3 &origin, size_t base, int nth, const std::function<bool(const Object &)> &matches) const;
+    std::optional<std::reference_wrapper<const Object>> findNearestObject(const glm::vec3 &origin,
+                                                                          std::optional<std::reference_wrapper<const Object>> searching, int nth, const std::function<bool(const Object &)> &matches) const;
     bool matchesCriterias(const Creature &creature, const SearchCriteriaList &criterias,
                           std::optional<std::reference_wrapper<const Object>> searching) const;
 
@@ -1390,6 +1440,8 @@ private:
     void loadHearing(const resource::generated::ARE &are);
     void loadGrass(const resource::generated::ARE &are);
     void loadFog(const resource::generated::ARE &are);
+    void loadWind(const resource::generated::ARE &are);
+    void loadSun(const resource::generated::ARE &are);
     void loadMiniGame(const resource::generated::ARE &are);
 
     // END Loading ARE

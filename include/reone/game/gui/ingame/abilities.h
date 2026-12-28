@@ -37,10 +37,18 @@ namespace game {
 
 class Creature;
 
+/** The abilities screen's views. */
+enum class AbilitiesView {
+    Skills,
+    Powers,
+    Feats
+};
+
 /**
- * The party leader's skills, Force powers and feats, one view at a time. The
+ * A character's skills, Force powers and feats, one view at a time: the
+ * party leader's, or in KotOR a companion's the roster browse shows. The
  * powers and feats are shown as chains of icons; the powers view is offered
- * to a character whose newest class is a Jedi one.
+ * to a character with a Jedi class.
  */
 class AbilitiesMenu : public GameGUI {
 public:
@@ -49,15 +57,15 @@ public:
         _resRef = guiResRef("abilities");
     }
 
-    /** Show the party leader, in the view last chosen. */
+    /** The screen opens: it shows the leader, and its roster browse starts over. */
+    void open();
+    /** Show the character, in the view last chosen. */
     void refreshControls();
+    void refreshCharacter() override { refreshControls(); }
+    bool handle(const input::Event &event) override;
 
 private:
-    enum class View {
-        Skills,
-        Powers,
-        Feats
-    };
+    using View = AbilitiesView;
 
     struct SkillInfo {
         SkillType skill;
@@ -69,6 +77,10 @@ private:
     struct Controls {
         std::shared_ptr<gui::Button> BTN_CHANGE1;
         std::shared_ptr<gui::Button> BTN_CHANGE2;
+        /** KotOR only. */
+        std::shared_ptr<gui::Button> BTN_CHARLEFT;
+        /** KotOR only. */
+        std::shared_ptr<gui::Button> BTN_CHARRIGHT;
         std::shared_ptr<gui::Button> BTN_EXIT;
         std::shared_ptr<gui::Button> BTN_FEATS;
         std::shared_ptr<gui::Button> BTN_POWERS;
@@ -107,13 +119,28 @@ private:
 
     std::unordered_map<SkillType, SkillInfo> _skills;
     View _view {View::Skills};
+    /**
+     * Each view's place, kept across the views until the character changes:
+     * the skill list's row, and the focused feat's and power's tags; -1 and
+     * empty for the first.
+     */
+    int _skillRow {-1};
+    std::string _featFocus;
+    std::string _powerFocus;
+    /** KotOR's browse of the roster from the portrait buttons. */
+    RosterBrowse _rosterBrowse;
 
     void onGUILoaded() override;
+    void onEntered(const std::string &control) override;
+    /** The skill list's press and double click are silent. */
+    void onClick(const std::string &control) override;
 
     void setView(View view);
     void showSkillsView();
     void showFeatsView(const Creature &character);
     void showPowersView(const Creature &character);
+    /** Focuses the chart's entry tagged \p last, or with none, the one tagged \p topLeft. */
+    void focusChart(const std::string &last, const std::string &topLeft);
     void showSkill(SkillType skill);
     void showFeat(FeatType feat);
     void showPower(SpellType power);
@@ -125,6 +152,10 @@ private:
     void bindControls() {
         _controls.BTN_CHANGE1 = findControl<gui::Button>("BTN_CHANGE1");
         _controls.BTN_CHANGE2 = findControl<gui::Button>("BTN_CHANGE2");
+        if (!isTSL()) {
+            _controls.BTN_CHARLEFT = findControl<gui::Button>("BTN_CHARLEFT");
+            _controls.BTN_CHARRIGHT = findControl<gui::Button>("BTN_CHARRIGHT");
+        }
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");
         _controls.BTN_FEATS = findControl<gui::Button>("BTN_FEATS");
         _controls.BTN_POWERS = findControl<gui::Button>("BTN_POWERS");
@@ -153,8 +184,6 @@ private:
 
     void loadSkills();
     void refreshPortraits();
-    /** Hands control to a party member, whom the screen then shows. */
-    void changeCharacter(int member);
 };
 
 } // namespace game

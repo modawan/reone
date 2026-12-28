@@ -29,6 +29,7 @@
 #include "reone/game/combattables.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
@@ -73,11 +74,11 @@ static constexpr int kOnHitDurationParameterTable = 1;
 // The charges a new item holds.
 static constexpr int kNewItemCharges = 50;
 
-int Item::cost(float baseCostMultiplier) const {
+int Item::cost() const {
     if (plotFlag()) {
         return 0;
     }
-    const float scaled = static_cast<float>(static_cast<int32_t>(_addCost)) * baseCostMultiplier;
+    const float scaled = static_cast<float>(static_cast<int32_t>(_addCost)) * _game.party().itemCostMultiplier(*this);
     // KotOR raises a negative cost to 0; TSL keeps it.
     const float kept = _game.isTSL() ? scaled : std::max(scaled, 0.0f);
     const auto value = static_cast<int>(std::clamp<double>(
@@ -87,15 +88,15 @@ int Item::cost(float baseCostMultiplier) const {
     return value == 0 || value == 1 ? 1 : value;
 }
 
-int Item::componentValue(float baseCostMultiplier) const {
+int Item::componentValue() const {
     static constexpr int kCostPerComponent = 20;
-    const int value = cost(baseCostMultiplier);
+    const int value = cost();
     return value < kCostPerComponent ? 1 : value / kCostPerComponent;
 }
 
-int Item::chemicalValue(float baseCostMultiplier) const {
+int Item::chemicalValue() const {
     static constexpr int kCostPerChemical = 2;
-    const int value = cost(baseCostMultiplier);
+    const int value = cost();
     return value < kCostPerChemical ? 1 : value / kCostPerChemical;
 }
 
@@ -131,7 +132,11 @@ std::string Item::modelResRef(std::optional<char> genderLetter) const {
         resRef += '_';
         resRef += *genderLetter;
     }
-    return ResRef {resRef + str(boost::format("_%03d") % static_cast<int>(_modelVariation))}.value();
+    auto modelName = ResRef {resRef + str(boost::format("_%03d") % static_cast<int>(_modelVariation))}.value();
+    if (!_defaultModel.empty() && !_services.resource.models.get(modelName)) {
+        return _defaultModel;
+    }
+    return modelName;
 }
 
 bool Item::hasInstalledUpgrade() const {
@@ -195,10 +200,11 @@ void Item::deserializeAll(
     Object::deserialize(gff, identityContext);
 
     gff.readLocString(_localizedName, "LocalizedName", _services.resource.strings);
-    // A record with a description but no identified description shows its
+    // A record whose identified description is missing or blank shows its
     // description; a record with neither keeps what the item had.
     const bool describes = gff.readLocString(_description, "Description", _services.resource.strings);
-    if (!gff.readLocString(_descIdentified, "DescIdentified", _services.resource.strings) && describes) {
+    const bool identifies = gff.readLocString(_descIdentified, "DescIdentified", _services.resource.strings);
+    if (describes && (!identifies || _descIdentified.str().empty())) {
         _descIdentified = _description;
     }
 
@@ -268,6 +274,12 @@ void Item::deserializeAll(
 
     deserializeProperties(gff);
     deserializeBase(gff);
+
+    // An item recorded with an empty stack is still one item. Credits are as
+    // many as recorded.
+    if (_stackSize == 0 && !isCredits()) {
+        _stackSize = 1;
+    }
 
     loadAmmunitionType();
     updateTransform();
@@ -365,6 +377,8 @@ void Item::loadBaseItem() {
         baseItems->getInt(_baseItem, "equipableslots", 0));
     _itemClass = boost::to_lower_copy(
         baseItems->getString(_baseItem, "itemclass"));
+    _defaultModel = ResRef {baseItems->getString(_baseItem, "defaultmodel")}.value();
+    _defaultIcon = ResRef {baseItems->getString(_baseItem, "defaulticon")}.value();
     _numDice = baseItems->getInt(_baseItem, "numdice", 0);
     _acBonusType = static_cast<ACBonus>(baseItems->getInt(
         _baseItem,
@@ -429,6 +443,9 @@ void Item::loadIcon() {
                                 ? str(boost::format("i%s_m_%03d") % _itemClass % variation)
                                 : str(boost::format("i%s_%03d") % _itemClass % variation);
     _icon = _services.resource.textures.get(iconResRef, TextureUsage::GUI);
+    if (!_icon && !_defaultIcon.empty()) {
+        _icon = _services.resource.textures.get(_defaultIcon, TextureUsage::GUI);
+    }
 }
 
 void Item::loadAmmunitionType() {
@@ -503,6 +520,8 @@ void Item::clone(const Item &from) {
 
     _baseBodyVariation = from._baseBodyVariation;
     _itemClass = from._itemClass;
+    _defaultModel = from._defaultModel;
+    _defaultIcon = from._defaultIcon;
     _maxStackSize = from._maxStackSize;
 
     _icon = from._icon;
@@ -673,19 +692,11 @@ bool Item::consumeSpellUse(size_t index) {
                 other.usable = false;
             }
         }
-        // The item is spent unless the last of its use properties is still
-        // usable; then stims, medical kits and squad kits are spent, and
-        // anything else once no charged use is usable, whatever its upgrade.
-        const auto lastUse = std::find_if(_properties.rbegin(), _properties.rend(), [](const PropertyEntry &entry) {
-            return isUseProperty(entry.propertyName);
+        // The item is spent once its charges cover none of its uses, unless it
+        // has a use that takes no charges.
+        const bool exhausted = std::none_of(_properties.begin(), _properties.end(), [&](const PropertyEntry &entry) {
+            return isUseProperty(entry.propertyName) && (entry.usable || !isChargeUse(entry));
         });
-        bool exhausted = false;
-        if (!lastUse->usable) {
-            exhausted = _itemType == kStimItemType || _itemType == kMedicalItemType || _itemType == kSquadRecoveryItemType ||
-                        std::none_of(_properties.begin(), _properties.end(), [&](const PropertyEntry &entry) {
-                            return isChargeUse(entry) && entry.usable;
-                        });
-        }
         if (exhausted) {
             _stackSize = 0;
         }
@@ -814,6 +825,16 @@ bool Item::isEquippable() const {
 
 bool Item::isEquippable(int slot) const {
     return (_equipableSlots >> slot) & 1;
+}
+
+bool Item::isWornOnBody() const {
+    for (int slot : {InventorySlots::head, InventorySlots::body, InventorySlots::hands, InventorySlots::leftArm,
+                     InventorySlots::rightArm, InventorySlots::implant, InventorySlots::belt}) {
+        if (isEquippable(slot)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool Item::isStackCompatibleWith(const Item &other) const {
@@ -1113,6 +1134,10 @@ bool Item::isPropertyActive(const PropertyEntry &property) const {
     return property.upgradeType == PropertyEntry::kNoUpgrade || isUpgradeInstalled(property.upgradeType);
 }
 
+bool Item::hasActivePropertyTSL(ItemProperty type) const {
+    return _game.isTSL() && hasActiveProperty(type);
+}
+
 bool Item::hasActiveProperty(ItemProperty type) const {
     for (const PropertyEntry &property : _properties) {
         if (property.type() == type && isPropertyActive(property)) {
@@ -1120,6 +1145,22 @@ bool Item::hasActiveProperty(ItemProperty type) const {
         }
     }
     return false;
+}
+
+std::vector<int> Item::massiveCriticalCosts() const {
+    std::vector<int> costs;
+    for (const PropertyEntry &property : _properties) {
+        if (property.type() == ItemProperty::MassiveCriticals && isPropertyActive(property)) {
+            costs.push_back(property.costValue);
+        }
+    }
+    if (_game.isTSL() || costs.empty()) {
+        return costs;
+    }
+    const auto &tables = _services.game.combatTables;
+    return {*std::max_element(costs.begin(), costs.end(), [&tables](int left, int right) {
+        return tables.damageCost(left).rank < tables.damageCost(right).rank;
+    })};
 }
 
 static SavingThrow getItemOnHitSavingThrow(ItemOnHitSubtype subtype) {

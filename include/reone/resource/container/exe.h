@@ -17,7 +17,7 @@
 
 #pragma once
 
-#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/filereader.h"
 
 #include "../container.h"
 
@@ -35,7 +35,13 @@ public:
 
     // IResourceContainer
 
-    std::optional<ByteBuffer> findResourceData(const ResourceId &id) override;
+    std::shared_ptr<const IResourceBytes> openResource(const ResourceId &id) const override;
+    std::optional<ByteBuffer> findResourceData(const ResourceId &id) const override;
+
+    std::optional<std::uint64_t> resourceSize(const ResourceId &id) const override {
+        auto it = _idToResource.find(id);
+        return it != _idToResource.end() ? std::make_optional<std::uint64_t>(it->second.size) : std::nullopt;
+    }
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 
@@ -48,7 +54,8 @@ private:
     };
 
     std::filesystem::path _path;
-    std::unique_ptr<FileInputStream> _exe;
+    /** Shared with the resources opened from it, which read on after the container goes. */
+    std::shared_ptr<const FileReader> _exe;
 
     std::unordered_set<ResourceId> _resourceIds;
     std::unordered_map<ResourceId, Resource> _idToResource;

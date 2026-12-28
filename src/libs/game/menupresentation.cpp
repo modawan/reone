@@ -43,7 +43,6 @@ const std::string kMusicVolumeKey {"musicvol"};
 const std::string kVoiceVolumeKey {"voicevol"};
 const std::string kSoundVolumeKey {"soundvol"};
 const std::string kMovieVolumeKey {"movievol"};
-const std::string kForceSoftwareKey {"forcesoftware"};
 const std::string kShadowsKey {"shadows"};
 const std::string kSoftShadowsKey {"softshadows"};
 const std::string kGrassKey {"grass"};
@@ -55,6 +54,9 @@ const std::string kRefreshRateKey {"refresh"};
 const std::string kTextureQualityKey {"texquality"};
 const std::string kAnisotropicFilteringKey {"anisofilter"};
 const std::string kGUIScaleKey {"guiscale"};
+const std::string kEnvironmentalEffectsKey {"enveffects"};
+const std::string kBrightnessKey {"brightness"};
+const std::string kForceSpeedKey {"forcespeed"};
 
 // Top-level keys of the main menu's presentation.
 const std::string kMenuSelectorKey {"k2-menu-selector"};
@@ -84,6 +86,11 @@ const std::string kUnlockedPlanetSongsKey {"UnlockedPlanetSongs"};
 const std::string kGameCompletedKey {"GameCompleted"};
 const std::string kMouseLookKey {"Mouse Look"};
 const std::string kCombatMovementKey {"Combat Movement"};
+const std::string kAutoLevelUpNPCsKey {"Auto Level Up NPCs"};
+const std::string kAutoSaveKey {"AutoSave"};
+const std::string kReverseMinigameYAxisKey {"Reverse Minigame YAxis"};
+const std::string kReverseInGameYAxisKey {"Reverse Ingame YAxis"};
+const std::string kReverseMouseButtonsKey {"Reverse Mouse Buttons"};
 const std::string kMouseSensitivityKey {"Mouse Sensitivity"};
 
 // The Autopause Options keys.
@@ -96,7 +103,7 @@ const std::array<std::pair<std::string_view, bool AutoPauseOptions::*>, 6> kAuto
     {"New Target Selected", &AutoPauseOptions::newTargetSelected},
 }};
 
-const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKeybindOptionsKeys {{
+const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 22> kKeybindOptionsKeys {{
     {"moveForward", &KeybindOptions::moveForward},
     {"moveBackward", &KeybindOptions::moveBackward},
     {"moveLeft", &KeybindOptions::moveLeft},
@@ -112,6 +119,13 @@ const std::array<std::pair<std::string_view, Keybind KeybindOptions::*>, 15> kKe
     {"cancelCombat", &KeybindOptions::cancelCombat},
     {"defaultAction", &KeybindOptions::defaultAction},
     {"pause", &KeybindOptions::pause},
+    {"targetLeftAction", &KeybindOptions::targetLeftAction},
+    {"targetMiddleAction", &KeybindOptions::targetMiddleAction},
+    {"targetRightAction", &KeybindOptions::targetRightAction},
+    {"personalPowerAction", &KeybindOptions::personalPowerAction},
+    {"personalMedicalAction", &KeybindOptions::personalMedicalAction},
+    {"personalOtherAction", &KeybindOptions::personalOtherAction},
+    {"personalMinesAction", &KeybindOptions::personalMinesAction},
 }};
 
 std::string trim(const std::string &s) {
@@ -179,16 +193,6 @@ public:
         return result;
     }
 
-    bool exists(const std::string &section) const {
-        for (const auto &line : _lines) {
-            if (auto header = sectionHeader(line)) {
-                if (header == section)
-                    return true;
-            }
-        }
-        return false;
-    }
-
     /** The whole number of a key in a section, as last set there; none when the key is absent or holds no number. */
     std::optional<int> number(const std::string &section, const std::string &key) const {
         return lastValue<int>(section, key);
@@ -229,15 +233,14 @@ public:
     }
 
     std::optional<Keybind> keybind(const std::string &section, const std::string &keyPrefix) const {
-        auto value = Keybind();
-
-        if (exists(section)) {
-            value.keyCode = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCode") % keyPrefix)).value_or(0));
-            value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
-        } else {
+        // A bind the section does not name keeps its default.
+        auto keyCode = number(section, str(boost::format("%sKeyCode") % keyPrefix));
+        if (!keyCode) {
             return std::nullopt;
         }
-
+        auto value = Keybind();
+        value.keyCode = static_cast<input::KeyCode>(*keyCode);
+        value.keyCodeAlt = static_cast<input::KeyCode>(number(section, str(boost::format("%sKeyCodeAlt") % keyPrefix)).value_or(0));
         return value;
     }
 
@@ -526,12 +529,22 @@ GameplayOptions GameplayOptions::load(const std::filesystem::path &path) {
     const auto configuration = ConfigurationFile::read(path);
     GameplayOptions result;
     result.combatMovement = configuration.bit(kGameOptionsSection, kCombatMovementKey).value_or(result.combatMovement);
+    result.autoLevelUpNPCs = configuration.bit(kGameOptionsSection, kAutoLevelUpNPCsKey).value_or(result.autoLevelUpNPCs);
+    result.autoSave = configuration.bit(kGameOptionsSection, kAutoSaveKey).value_or(result.autoSave);
+    result.reverseMinigameYAxis = configuration.bit(kGameOptionsSection, kReverseMinigameYAxisKey).value_or(result.reverseMinigameYAxis);
+    result.reverseInGameYAxis = configuration.bit(kGameOptionsSection, kReverseInGameYAxisKey).value_or(result.reverseInGameYAxis);
     return result;
 }
 
 void GameplayOptions::save(const std::filesystem::path &path) const {
     auto configuration = ConfigurationFile::read(path);
-    configuration.set(kGameOptionsSection, {{kCombatMovementKey, combatMovement ? 1 : 0}});
+    configuration.set(kGameOptionsSection, {
+                                               {kCombatMovementKey, combatMovement ? 1 : 0},
+                                               {kAutoLevelUpNPCsKey, autoLevelUpNPCs ? 1 : 0},
+                                               {kAutoSaveKey, autoSave ? 1 : 0},
+                                               {kReverseMinigameYAxisKey, reverseMinigameYAxis ? 1 : 0},
+                                               {kReverseInGameYAxisKey, reverseInGameYAxis ? 1 : 0},
+                                           });
     configuration.write(path);
 }
 
@@ -542,7 +555,7 @@ void saveSoundOptions(const std::filesystem::path &path, const audio::AudioOptio
                                      {kVoiceVolumeKey, options.voiceVolume},
                                      {kSoundVolumeKey, options.soundVolume},
                                      {kMovieVolumeKey, options.movieVolume},
-                                     {kForceSoftwareKey, options.forceSoftware ? 1 : 0},
+                                     {kEnvironmentalEffectsKey, options.environmentalEffects ? 1 : 0},
                                  });
     configuration.write(path);
 }
@@ -557,6 +570,21 @@ void saveGraphicsOptions(const std::filesystem::path &path, const graphics::Grap
                                      {kVSyncKey, options.vsync ? 1 : 0},
                                  });
     configuration.write(path);
+}
+
+void saveDisplayOptions(const std::filesystem::path &path, int brightness, std::optional<bool> forceSpeed) {
+    auto configuration = ConfigurationFile::read(path);
+    std::vector<ConfigurationValue> values {{kBrightnessKey, brightness}};
+    if (forceSpeed) {
+        values.emplace_back(kForceSpeedKey, *forceSpeed ? 1 : 0);
+    }
+    configuration.set(kTopLevel, values);
+    configuration.write(path);
+}
+
+float gammaForBrightness(int brightness, bool tsl) {
+    const int level = tsl ? std::min(brightness + 15, kMaxBrightness) : brightness;
+    return 2.0f - 1.77f * level / static_cast<float>(kMaxBrightness);
 }
 
 StartGraphicsOptions StartGraphicsOptions::load(const std::filesystem::path &path, const graphics::GraphicsOptions &running) {
@@ -588,8 +616,10 @@ void StartGraphicsOptions::save(const std::filesystem::path &path) const {
 MouseOptions MouseOptions::load(const std::filesystem::path &path) {
     const auto configuration = ConfigurationFile::read(path);
     MouseOptions result;
-    result.mouseLook = configuration.flag(kGameOptionsSection, kMouseLookKey).value_or(result.mouseLook);
+    result.mouseLook = configuration.bit(kGameOptionsSection, kMouseLookKey).value_or(result.mouseLook);
     result.sensitivity = configuration.number(kGameOptionsSection, kMouseSensitivityKey).value_or(result.sensitivity);
+    // Unlike the one-bit switches, Reverse Mouse Buttons is on for any number but zero.
+    result.reverseButtons = configuration.flag(kGameOptionsSection, kReverseMouseButtonsKey).value_or(result.reverseButtons);
     return result;
 }
 
@@ -598,6 +628,7 @@ void MouseOptions::save(const std::filesystem::path &path) const {
     configuration.set(kGameOptionsSection, {
                                                {kMouseLookKey, mouseLook ? 1 : 0},
                                                {kMouseSensitivityKey, sensitivity},
+                                               {kReverseMouseButtonsKey, reverseButtons ? 1 : 0},
                                            });
     configuration.write(path);
 }

@@ -17,6 +17,9 @@
 
 #include "app.h"
 
+#include "reone/system/crashreport.h"
+#include "reone/system/logger.h"
+#include "reone/system/logutil.h"
 #include "reone/system/threadutil.h"
 
 #ifdef _WIN32
@@ -32,10 +35,51 @@ bool LauncherApp::OnInit() {
     SetProcessDPIAware();
 #endif
     markMainThread();
+    Logger::instance.init(LogSpec {LogSeverity::Info}, "launcher.log");
+    installCrashReport(Logger::instance);
     auto frame = new LauncherFrame(); // managed by the library
     frame->Show();
     return true;
 };
+
+#if wxUSE_EXCEPTIONS
+// Logs the exception being handled. Call it inside a catch block.
+static void logCurrentException() {
+    try {
+        throw;
+    } catch (const std::exception &ex) {
+        error(std::string("Launcher failure: ") + ex.what());
+    } catch (...) {
+        error("Launcher failure: unknown exception");
+    }
+}
+
+bool LauncherApp::OnExceptionInMainLoop() {
+    // A call while another waits on wxWidgets is for a new exception.
+    if (!_exceptionLogged || _exceptionHookDepth > 0) {
+        logCurrentException();
+    }
+    ++_exceptionHookDepth;
+    try {
+        bool keepRunning = wxApp::OnExceptionInMainLoop();
+        --_exceptionHookDepth;
+        // wxWidgets dropped the exception, so the next one is new.
+        _exceptionLogged = false;
+        return keepRunning;
+    } catch (...) {
+        --_exceptionHookDepth;
+        _exceptionLogged = true;
+        throw;
+    }
+}
+
+void LauncherApp::OnUnhandledException() {
+    if (!_exceptionLogged) {
+        logCurrentException();
+    }
+    wxApp::OnUnhandledException();
+}
+#endif
 
 } // namespace reone
 

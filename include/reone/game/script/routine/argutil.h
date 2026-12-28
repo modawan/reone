@@ -52,6 +52,10 @@ std::string getString(const std::vector<script::Variable> &args, int index);
 glm::vec3 getVector(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<Object> getObject(const std::vector<script::Variable> &args, int index, const RoutineContext &ctx);
 std::shared_ptr<Effect> getEffect(const std::vector<script::Variable> &args, int index);
+/** An effect argument; none for an effect of no type, which getEffect fails for. */
+std::shared_ptr<Effect> getEffectOrNull(const std::vector<script::Variable> &args, int index);
+/** An effect of no type, which a script gets for an effect it can't have. */
+script::Variable invalidEffect(const RoutineContext &ctx);
 std::shared_ptr<Event> getEvent(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<Location> getLocationArgument(const std::vector<script::Variable> &args, int index);
 std::shared_ptr<Talent> getTalent(const std::vector<script::Variable> &args, int index);

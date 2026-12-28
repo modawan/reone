@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <limits>
 #include <sstream>
 
 #include "reone/graphics/context.h"
@@ -47,12 +49,11 @@ namespace reone {
 
 namespace gui {
 
-static constexpr glm::vec3 kInvalidItemBorderColor {1.0f, 0.0f, 0.0f};
-
 void ListBox::clearItems() {
     _items.clear();
     _textBlockLines.clear();
     _itemOffset = 0;
+    _anchoredItemIndex = -1;
     _selectedItemIndex = -1;
 }
 
@@ -60,6 +61,11 @@ void ListBox::addItem(Item &&item) {
     if (!_protoItem)
         return;
 
+    // A row wraps at this list's width, wherever another list sharing the
+    // prototype last placed it.
+    if (_protoShared) {
+        matchProtoToRows();
+    }
     if (const auto &font = _protoItem->text().font) {
         item._textLines = breakText(item.text, *font, getItemTextWidth(), _protoItem->scale());
     }
@@ -147,11 +153,25 @@ void ListBox::selectByPointer(int index) {
         _selectionEntered = true;
     }
     selectItem(index);
+    // A part row is scrolled into view.
+    if (_partRowsDrawn) {
+        scrollToItem(index);
+    }
 }
 
+// Rows laid from the room's bottom are laid from its top again, from the
+// first whole row, as the selection moves.
 void ListBox::selectItem(int index) {
+    const bool changed = index != _selectedItemIndex;
     _selectedItemIndex = index;
     _selectionUnhilighted = false;
+    if (_anchoredItemIndex != -1) {
+        _anchoredItemIndex = -1;
+        updateItemSlots();
+    }
+    if (changed && _onSelectedItemChanged) {
+        _onSelectedItemChanged(index);
+    }
 }
 
 bool ListBox::takeSelectionEntered() {
@@ -164,9 +184,10 @@ bool ListBox::hasSelectableItemAt(int x, int y) const {
     return getPressableItemIndex(x, y) != -1;
 }
 
-// The drawn row under a point, or -1. Each row takes its own extent, so the
-// padding between two rows, rows below the drawn ones, the space beside the
-// rows and the scroll bar are no row.
+// The drawn row under a point, or -1. Each row takes its share of the list, a
+// row with an icon the room it is spaced by too, so the padding between two
+// rows, rows below the drawn ones, the space beside the rows and the scroll
+// bar are no row.
 int ListBox::getDrawnItemIndex(int x, int y) const {
     if (!_protoItem) {
         return -1;
@@ -174,19 +195,35 @@ int ListBox::getDrawnItemIndex(int x, int y) const {
     if (_scrollBar && _scrollBar->isVisible() && _scrollBar->extent().contains(x, y)) {
         return -1;
     }
-    const Control::Extent &protoExtent = _protoItem->extent();
+    const Control::Extent protoExtent = getFirstRowPlace();
     if (x < protoExtent.left || x >= protoExtent.left + protoExtent.width) {
         return -1;
     }
     const int end = std::min(_itemOffset + _slotCount, getItemCount());
-    float itemTop = static_cast<float>(protoExtent.top);
+    const float firstTop = static_cast<float>(protoExtent.top) + getFirstRowY();
+    float itemTop = firstTop;
+    const auto holds = [&](int index, float rowTop) {
+        const int top = static_cast<int>(std::lround(rowTop));
+        return y >= top && y < top + getRowShare(getItemHeight(_items[index]), rowTop);
+    };
     for (int i = _itemOffset; i < end; ++i) {
-        const Item &item = _items[i];
-        const int top = static_cast<int>(std::lround(itemTop));
-        if (y >= top && y < top + getItemHeight(item)) {
+        if (holds(i, itemTop)) {
             return i;
         }
-        itemTop += getItemPitch(item);
+        itemTop += getRowPitch(_items[i]);
+    }
+    // A part row takes the point where it shows, inside the room.
+    if (_partRowsDrawn) {
+        const Extent room = getRowsArea();
+        if (y < room.top || y >= room.top + room.height) {
+            return -1;
+        }
+        if (end < getItemCount() && holds(end, itemTop)) {
+            return end;
+        }
+        if (_itemOffset > 0 && holds(_itemOffset - 1, firstTop - getRowPitch(_items[_itemOffset - 1]))) {
+            return _itemOffset - 1;
+        }
     }
     return -1;
 }
@@ -204,6 +241,7 @@ bool ListBox::handleMouseWheel(int x, int y) {
 void ListBox::updateItemSlots() {
     _slotCount = 0;
 
+    _rowSpread = 0.0f;
     if (isTextBlock()) {
         _textBlockLines.clear();
         for (const Item &item : _items) {
@@ -220,20 +258,43 @@ void ListBox::updateItemSlots() {
         return;
     }
 
-    // Increase the number of slots until they no longer fit vertically.
-    // KOTOR lays out unequal rows inside the list border, with one padding
-    // interval accounted for by every visible row.
-    float y = 0.0f;
-    int innerHeight = getInnerHeight();
-    for (size_t i = _itemOffset; i < _items.size(); ++i) {
-        y += getItemPitch(_items[i]);
+    if (_protoItem && !_protoMatchContent) {
+        const int remaining = std::max(static_cast<int>(_items.size()) - _itemOffset, 0);
+        _slotCount = std::min(getEqualRowsShown(), remaining);
+    } else if (_anchoredItemIndex >= 0 && _anchoredItemIndex < static_cast<int>(_items.size())) {
+        // The row laid from the room's bottom, and those before it that fit
+        // whole above it, at least the row.
+        float y = 0.0f;
+        const int innerHeight = getInnerHeight();
+        int offset = _anchoredItemIndex + 1;
+        while (offset > 0) {
+            const float pitch = getItemPitch(_items[offset - 1]);
+            if (y > 0.0f && static_cast<int>(std::lround(y + pitch)) > innerHeight) {
+                break;
+            }
+            y += pitch;
+            --offset;
+        }
+        _itemOffset = offset;
+        _slotCount = _anchoredItemIndex - offset + 1;
+    } else {
+        // Increase the number of slots until they no longer fit vertically.
+        // KOTOR lays out unequal rows inside the list border, with one
+        // padding interval accounted for by every visible row.
+        float y = 0.0f;
+        int innerHeight = getInnerHeight();
+        for (size_t i = _itemOffset; i < _items.size(); ++i) {
+            y += getItemPitch(_items[i]);
 
-        if (static_cast<int>(std::lround(y)) > innerHeight)
-            break;
+            if (static_cast<int>(std::lround(y)) > innerHeight)
+                break;
 
-        ++_slotCount;
+            ++_slotCount;
+        }
     }
     _overflowing = _items.size() > _slotCount;
+    _rowsGrow = rowsGrow();
+    _rowSpread = getRowSpread();
 
     if (_scrollBar) {
         _scrollBar->setVisible(_scrollBarEnabled);
@@ -290,7 +351,10 @@ bool ListBox::handleMouseUp(int x, int y, bool over, int clicks) {
     if (itemIdx == -1 || _selectedItemIndex == -1) {
         return false;
     }
-    return _selectionMode == SelectionMode::OnHover ? itemIdx == pressedItemIdx : clicks > 1;
+    if (_selectionMode == SelectionMode::OnHover) {
+        return itemIdx == pressedItemIdx;
+    }
+    return _clickOnRelease || clicks > 1;
 }
 
 bool ListBox::handleClick(int x, int y, int clicks) {
@@ -318,11 +382,13 @@ void ListBox::update(float dt) {
 }
 
 void ListBox::scrollToPosition(int position) {
+    _anchoredItemIndex = -1;
     _itemOffset = position;
     updateItemSlots();
 }
 
 void ListBox::scrollPage(bool next) {
+    _anchoredItemIndex = -1;
     const int lastPosition = getScrollPositions() - 1;
     const int page = isTextBlock() ? _slotCount : getScrollState().visibleValue;
     if (!next) {
@@ -400,7 +466,7 @@ void ListBox::updateScrollBarState() {
 // drawing does.
 class ListBox::RowLook {
 public:
-    RowLook(Control &proto, const Item &item) :
+    RowLook(Control &proto, const Item &item, bool keepTextColor) :
         _proto(proto),
         _textColor(proto.text().color),
         _usesFrameColor(proto.usesBorderColorOverride()),
@@ -422,13 +488,19 @@ public:
         }
         if (item.hilightColor && proto.hasHilight()) {
             _hilightColor = proto.hilight().color;
-            _selectedTextColor = proto.text().selectedColor;
+            _selectedText = proto.selectedText();
             proto.setHilightColor(*item.hilightColor);
         }
         if (item.on && proto.type() == ControlType::ToggleButton) {
             auto &toggle = static_cast<ToggleButton &>(proto);
             _on = toggle.isOn();
             toggle.setOn(*item.on);
+        }
+        if (keepTextColor) {
+            if (!_selectedText) {
+                _selectedText = proto.selectedText();
+            }
+            proto.setSelectedTextColor(proto.text().color);
         }
     }
 
@@ -441,10 +513,12 @@ public:
             _proto.setBorderColor(*_borderColor);
         }
         // Only colours the row changed are put back: the hilight's, then the
-        // selected text's, which setting the hilight's also sets.
+        // selected text's as it was, which setting the hilight's can change.
         if (_hilightColor) {
             _proto.setHilightColor(*_hilightColor);
-            _proto.setSelectedTextColor(_selectedTextColor);
+        }
+        if (_selectedText) {
+            _proto.setSelectedText(*_selectedText);
         }
         if (_on) {
             static_cast<ToggleButton &>(_proto).setOn(*_on);
@@ -462,7 +536,8 @@ private:
     float _borderAlpha;
     std::optional<glm::vec3> _borderColor;
     std::optional<glm::vec3> _hilightColor;
-    std::optional<glm::vec3> _selectedTextColor;
+    /** The selected text as it was, where the row changed it. */
+    std::optional<Control::SelectedText> _selectedText;
     std::optional<bool> _on;
 };
 
@@ -472,6 +547,7 @@ void ListBox::render(const glm::ivec2 &screenSize,
     if (!_visible)
         return;
 
+    fitScrollBarFrame();
     if (_backgroundRenderer) {
         _backgroundRenderer(*this, offset, pass);
     }
@@ -481,47 +557,74 @@ void ListBox::render(const glm::ivec2 &screenSize,
 
     if (!_protoItem)
         return;
+    // A prototype two lists share is wherever the other last placed it.
+    if (_protoShared) {
+        matchProtoToRows();
+    }
 
     if (isTextBlock()) {
         renderTextBlock(screenSize, offset, pass);
         return;
     }
 
-    float itemY = 0.0f;
-    for (int i = 0; i < _slotCount; ++i) {
-        int itemIdx = i + _itemOffset;
-        if (itemIdx >= _items.size())
-            break;
-
+    const bool rowsStretch = _rowSpread > 0.0f && _rowsGrow;
+    const int protoHeight = _protoItem->extent().height;
+    const auto renderRow = [&](int itemIdx, float itemY) {
         const Item &item = _items[itemIdx];
         glm::ivec2 itemOffset(offset);
         itemOffset.y += static_cast<int>(std::lround(itemY));
         if (_protoMatchContent) {
             _protoItem->setExtentHeight(getItemHeight(item));
+        } else if (rowsStretch) {
+            // Each row grows from the prototype's own height, not from the
+            // height the row above it was drawn at.
+            _protoItem->setExtentHeight(getRowShare(protoHeight, itemY));
         }
         _protoItem->setSelected(_selectedItemIndex == itemIdx && !_selectionUnhilighted);
 
-        {
-            const RowLook look(*_protoItem, item);
-            if (_protoItem->type() == ControlType::ImageButton) {
-                static_cast<ImageButton &>(*_protoItem).render(itemOffset, item._textLines, item.iconText, item.iconTexture, item.iconFrame, pass, item.iconTextColor);
-            } else if (shouldRenderItemIconsForButtonProto()) {
-                renderItemWithButtonProtoIcon(screenSize, itemOffset, item, pass);
-            } else {
-                _protoItem->setTextLines(item._textLines);
-                _protoItem->render(screenSize, itemOffset, pass);
-            }
+        const RowLook look(*_protoItem, item, _selectedTextKept);
+        if (_protoItem->type() == ControlType::ImageButton) {
+            static_cast<ImageButton &>(*_protoItem).render(itemOffset, item._textLines, item.iconText, item.iconTexture, item.iconFrame, pass, item.iconTextColor);
+        } else if (shouldRenderItemIconsForButtonProto()) {
+            renderItemWithButtonProtoIcon(screenSize, itemOffset, item, pass);
+        } else {
+            _protoItem->setTextLines(item._textLines);
+            _protoItem->render(screenSize, itemOffset, pass);
         }
-
-        // Round the accumulated authored stride, not every row separately.
-        // At fractional layout factors, truncating height and padding for each
-        // row makes the error grow down the list relative to the scaled art.
-        itemY += getItemPitch(item);
+    };
+    const auto renderRows = [&]() {
+        const int end = std::min(_itemOffset + _slotCount, getItemCount());
+        const float firstY = getFirstRowY();
+        if (_partRowsDrawn && _itemOffset > 0 && _itemOffset < end) {
+            renderRow(_itemOffset - 1, firstY - getRowPitch(_items[_itemOffset - 1]));
+        }
+        float itemY = firstY;
+        for (int itemIdx = _itemOffset; itemIdx < end; ++itemIdx) {
+            renderRow(itemIdx, itemY);
+            // Round the accumulated authored stride, not every row separately.
+            // At fractional layout factors, truncating height and padding for each
+            // row makes the error grow down the list relative to the scaled art.
+            itemY += getRowPitch(_items[itemIdx]);
+        }
+        if (_partRowsDrawn && end < getItemCount()) {
+            renderRow(end, itemY);
+        }
+    };
+    // Part rows are drawn clipped to the room.
+    if (_partRowsDrawn) {
+        const Extent room = getRowsArea();
+        const glm::ivec4 clip {offset.x + room.left, offset.y + room.top, room.width, room.height};
+        withScissorRect(_graphicsSvc.context, screenSize, clip, renderRows);
+    } else {
+        renderRows();
+    }
+    if (rowsStretch) {
+        _protoItem->setExtentHeight(protoHeight);
     }
 }
 
 void ListBox::renderScrollBar(const glm::ivec2 &screenSize, const glm::ivec2 &offset, IRenderPass &pass) {
-    if (_scrollBar && _scrollBarEnabled) {
+    if (_scrollBar && _scrollBarEnabled && _scrollBarDrawn) {
         updateScrollBarState();
         _scrollBar->render(screenSize, offset, pass);
     }
@@ -559,24 +662,48 @@ void ListBox::stretch(float x, float y, int mask) {
         _protoItem->setPresentationScale(_layoutScale, listLayoutScale);
     }
     if (_scrollBar) {
+        _narrowedScrollBarWidth = -1;
         if (x == y) {
             _scrollBar->stretch(x, y, mask);
-            // The bar serves rows drawn at the density unit, so its width
-            // follows that unit too; at the full layout factor it comes out
-            // twice the authored bar-to-row proportion once rows compress.
-            if (mask & kStretchWidth) {
-                auto extent = _scrollBar->extent();
-                extent.width = static_cast<int>(_scrollBar->authoredExtent().width * _layoutScale);
-                _scrollBar->setExtent(std::move(extent));
-            }
         } else {
             _scrollBar->stretch(x, y, mask & ~kStretchWidth);
+        }
+        _scrollBarRoom = _scrollBar->extent().width;
+        _scrollBarRoomScale = listLayoutScale;
+        _fittedScrollBarWidth = _scrollBarRoom;
+        // The bar serves rows drawn at the density unit, so its width
+        // follows that unit too; at the full layout factor it comes out
+        // twice the authored bar-to-row proportion once rows compress.
+        // Its frame and arrows follow it, leaving the thumb its room.
+        if (x == y && (mask & kStretchWidth)) {
+            auto extent = _scrollBar->extent();
+            extent.width = static_cast<int>(_scrollBar->authoredExtent().width * _layoutScale);
+            _narrowedScrollBarWidth = extent.width;
+            _scrollBar->setExtent(std::move(extent));
+            fitScrollBarFrame();
         }
         if (_border && _border->dimension > 0) {
             insetScrollBar(*_scrollBar, _extent, _border->dimension, _leftScrollBar, x);
         }
     }
     updateItemsLayout();
+}
+
+void ListBox::fitScrollBarFrame() {
+    if (!_scrollBar || _scrollBarRoom <= 0 || _scrollBar->extent().width == _fittedScrollBarWidth) {
+        return;
+    }
+    const int width = _scrollBar->extent().width;
+    _fittedScrollBarWidth = width;
+    // A width a pixel off the layout's, as rounding instead of truncating
+    // its scaled width gives, is the layout's.
+    float scale = _scrollBarRoomScale;
+    if (width == _narrowedScrollBarWidth) {
+        scale = _layoutScale;
+    } else if (std::abs(width - _scrollBarRoom) > 1) {
+        scale = _scrollBarRoomScale * static_cast<float>(width) / static_cast<float>(_scrollBarRoom);
+    }
+    _scrollBar->setPresentationScale(scale, _scrollBarRoomScale);
 }
 
 void ListBox::insetScrollBar(Control &scrollBar,
@@ -625,7 +752,7 @@ bool ListBox::selectAdjacentItem(bool next, bool repeat) {
     if (count == 0) {
         return false;
     }
-    int index = 0;
+    int index = std::clamp(_itemOffset, 0, count - 1);
     if (_selectedItemIndex >= 0) {
         index = _selectedItemIndex + (next ? 1 : -1);
         if (index < 0 || index >= count) {
@@ -647,6 +774,7 @@ bool ListBox::stepSelection(bool next, bool repeat) {
         if (offset == _itemOffset) {
             return false;
         }
+        _anchoredItemIndex = -1;
         _itemOffset = offset;
         updateItemSlots();
         return true;
@@ -699,16 +827,23 @@ void ListBox::setScrollBarEnabled(bool enabled) {
     updateItemSlots();
 }
 
-void ListBox::shareProtoItem(const ListBox &list) {
+void ListBox::shareProtoItem(ListBox &list) {
     if (!list._protoItem) {
         return;
     }
     _protoItem = list._protoItem;
+    _protoShared = true;
+    list._protoShared = true;
     updateItemsLayout();
 }
 
 void ListBox::setProtoMatchContent(bool match) {
     _protoMatchContent = match;
+    updateItemsLayout();
+}
+
+void ListBox::setProtoMatchContentFramed(bool framed) {
+    _protoMatchContentFramed = framed;
     updateItemsLayout();
 }
 
@@ -741,7 +876,7 @@ void ListBox::renderTextBlock(const glm::ivec2 &screenSize, const glm::ivec2 &of
         height = content + spare / rows + (spare % rows > 0 ? 1 : 0);
     }
     const glm::ivec4 clip {offset.x + inner.left, offset.y + inner.top, inner.width, inner.height};
-    withScissorRect(_graphicsSvc.context, screenSize.y, clip, [&]() {
+    withScissorRect(_graphicsSvc.context, screenSize, clip, [&]() {
         glm::ivec2 blockOffset(offset);
         blockOffset.x += inner.left + padding - _protoItem->extent().left;
         blockOffset.y += inner.top + top - _protoItem->extent().top;
@@ -774,7 +909,7 @@ void ListBox::setIconTextFont(std::string baseFont) {
 }
 
 void ListBox::resolveIconTextFont() {
-    _iconTextFont = _resourceSvc.fonts.get(fontName(_iconTextBaseFont, _gui.smallFonts()));
+    _iconTextFont = findFont(_resourceSvc.fonts, _iconTextBaseFont, _gui.smallFonts());
 }
 
 void ListBox::setIconTextBox(IconTextBox box) {
@@ -802,17 +937,31 @@ void ListBox::setIconsCentred(bool centred) {
     }
 }
 
-void ListBox::setItemOffset(int offset) {
-    if (_items.size()) {
-        _itemOffset = std::min(offset, static_cast<int>(_items.size() - 1));
+void ListBox::setIconSquares(bool squares) {
+    if (auto imageButton = imageButtonProto()) {
+        imageButton->setIconSquare(squares);
     }
 }
 
+void ListBox::restoreItemOffset(int offset) {
+    _anchoredItemIndex = -1;
+    _itemOffset = 0;
+    updateItemSlots();
+    _itemOffset = std::clamp(offset, 0, getScrollPositions() - 1);
+    updateItemSlots();
+}
+
 void ListBox::scrollToItem(int index) {
+    _anchoredItemIndex = -1;
     if (index < _itemOffset) {
         _itemOffset = index;
     }
     updateItemSlots();
+    if (_bottomAnchoring && _protoMatchContent && index >= _itemOffset + _slotCount && index < getItemCount()) {
+        _anchoredItemIndex = index;
+        updateItemSlots();
+        return;
+    }
     while (index >= _itemOffset + _slotCount && _itemOffset < index) {
         ++_itemOffset;
         updateItemSlots();
@@ -820,8 +969,16 @@ void ListBox::scrollToItem(int index) {
 }
 
 void ListBox::scrollToBottom() {
+    _anchoredItemIndex = -1;
     if (!_protoItem || _items.empty()) {
         _itemOffset = 0;
+        updateItemSlots();
+        return;
+    }
+
+    if (!_protoMatchContent) {
+        const int shown = std::min(std::max(getEqualRowsShown(), 1), static_cast<int>(_items.size()));
+        _itemOffset = static_cast<int>(_items.size()) - shown;
         updateItemSlots();
         return;
     }
@@ -842,6 +999,18 @@ void ListBox::scrollToBottom() {
 
     _itemOffset = static_cast<int>(offset);
     updateItemSlots();
+}
+
+void ListBox::placeScrollBar(int width) {
+    if (!_scrollBar) {
+        return;
+    }
+    const int barWidth {std::min(width, _extent.width)};
+    _scrollBar->setExtent({_leftScrollBar ? _extent.left : _extent.left + _extent.width - barWidth,
+                           _extent.top,
+                           barWidth,
+                           _extent.height});
+    updateItemsLayout();
 }
 
 void ListBox::setItemAuthoredHeight(int height) {
@@ -866,9 +1035,9 @@ void ListBox::updateItemsLayout() {
         return;
     }
 
-    if (_protoMatchContent) {
-        matchProtoToRows();
-    }
+    // The rows are laid out in the room inside the list's border, wherever
+    // the layout places the prototype.
+    matchProtoToRows();
 
     int textWidth = getItemTextWidth();
     const auto &font = _protoItem->text().font;
@@ -882,8 +1051,16 @@ int ListBox::getInnerHeight() const {
     return std::max(getRowsArea().height, 0);
 }
 
+// The rows leave the scroll bar its width, or, while it keeps the width the
+// list narrowed it to, the width it had at the list's layout scale.
 Control::Extent ListBox::getRowsArea() const {
-    const int scrollBarWidth = _scrollBar && _scrollBarEnabled ? _scrollBar->extent().width : 0;
+    int scrollBarWidth = 0;
+    if (_scrollBar && _scrollBarEnabled) {
+        scrollBarWidth = _scrollBar->extent().width;
+        if (scrollBarWidth == _narrowedScrollBarWidth) {
+            scrollBarWidth = _scrollBarRoom;
+        }
+    }
     return innerExtent({_extent.left + (_leftScrollBar ? scrollBarWidth : 0),
                         _extent.top,
                         _extent.width - scrollBarWidth,
@@ -895,7 +1072,7 @@ Control::Extent ListBox::itemsViewport() const {
         return {};
     }
     const Extent inner = innerExtent(_extent);
-    int top = _protoItem->extent().top;
+    int top = getFirstRowPlace().top;
     return {
         inner.left,
         top,
@@ -914,23 +1091,104 @@ std::vector<Control::Extent> ListBox::visibleItemExtents() const {
     }
     // Accumulate the fractional pitch and round each row once, so rows do
     // not creep away from the artwork behind them as the list gets longer.
-    const Extent &proto = _protoItem->extent();
+    const Extent proto = getFirstRowPlace();
     const int count = visibleItemCount();
     extents.reserve(count);
-    float y = 0.0f;
+    float y = getFirstRowY();
     for (int i = 0; i < count; ++i) {
-        extents.emplace_back(proto.left, proto.top + static_cast<int>(std::lround(y)), proto.width, proto.height);
-        y += getItemPitch(_items[i + _itemOffset]);
+        const Item &item = _items[i + _itemOffset];
+        extents.emplace_back(proto.left, proto.top + static_cast<int>(std::lround(y)), proto.width, getRowHeight(item, y));
+        y += getRowPitch(item);
     }
     return extents;
 }
 
-float ListBox::getItemPitch(const Item &item) const {
-    float padding = _padding * _layoutScale;
-    if (_protoMatchContent) {
-        return getItemHeight(item) + padding;
+// Rows laid from the room's bottom leave the room above them, less the
+// padding the first row is placed below the room's top by.
+float ListBox::getFirstRowY() const {
+    if (_anchoredItemIndex < 0) {
+        return 0.0f;
     }
-    return _protoItem->authoredExtent().height * _layoutScale + padding;
+    float height = 0.0f;
+    const int end = std::min(_itemOffset + _slotCount, getItemCount());
+    for (int i = _itemOffset; i < end; ++i) {
+        height += getRowPitch(_items[i]);
+    }
+    return static_cast<float>(getInnerHeight()) - height - _padding * _layoutScale;
+}
+
+float ListBox::getItemPitch(const Item &item) const {
+    if (_protoMatchContent) {
+        return getItemHeight(item) + _padding * _layoutScale;
+    }
+    return getProtoPitch();
+}
+
+float ListBox::getProtoPitch() const {
+    return _protoItem->authoredExtent().height * _layoutScale + _padding * _layoutScale;
+}
+
+// The sum of the rows' pitches is rounded as the rows are placed. Without a
+// pitch, any number of rows fits.
+int ListBox::getEqualRowsShown() const {
+    const float pitch = getProtoPitch();
+    if (pitch <= 0.0f) {
+        return std::numeric_limits<int>::max();
+    }
+    const int innerHeight = getInnerHeight();
+    int rows = static_cast<int>(static_cast<float>(innerHeight) / pitch);
+    while (rows > 0 && std::lround(rows * pitch) > innerHeight) {
+        --rows;
+    }
+    while (std::lround((rows + 1) * pitch) <= innerHeight) {
+        ++rows;
+    }
+    return rows;
+}
+
+float ListBox::getRowPitch(const Item &item) const {
+    return getItemPitch(item) + _rowSpread;
+}
+
+// Rows of one height share the room left below as many as the list holds,
+// less the padding, so that the last row of a full list ends the padding
+// above the room's bottom. The count is the one updateItemSlots makes.
+float ListBox::getRowSpread() const {
+    if (_protoMatchContent || !_protoItem) {
+        return 0.0f;
+    }
+    const float pitch = getProtoPitch();
+    if (pitch <= 0.0f) {
+        return 0.0f;
+    }
+    const int rows = getEqualRowsShown();
+    if (rows == 0) {
+        return 0.0f;
+    }
+    const float spare = static_cast<float>(getInnerHeight()) - rows * pitch - _padding * _layoutScale;
+    return spare > 0.0f ? spare / static_cast<float>(rows) : 0.0f;
+}
+
+// Rows with icons keep the height of their art, and their share of the
+// room only spaces them.
+bool ListBox::rowsGrow() const {
+    if (shouldRenderItemIconsForButtonProto()) {
+        return false;
+    }
+    return std::none_of(_items.begin(), _items.end(), [](const Item &item) {
+        return item.iconTexture || item.iconFrame;
+    });
+}
+
+int ListBox::getRowShare(int height, float top) const {
+    if (_rowSpread <= 0.0f) {
+        return height;
+    }
+    return static_cast<int>(std::lround(top + height + _rowSpread)) - static_cast<int>(std::lround(top));
+}
+
+int ListBox::getRowHeight(const Item &item, float top) const {
+    return _rowsGrow ? getRowShare(getItemHeight(item), top) : getItemHeight(item);
 }
 
 int ListBox::getItemWidth() const {
@@ -938,14 +1196,25 @@ int ListBox::getItemWidth() const {
     return std::max(width, 0);
 }
 
-void ListBox::matchProtoToRows() {
+// A prototype two lists share is wherever the other last placed it, so its
+// place in this list is worked out; any other is where this list put it, or
+// where its screen moved it since.
+Control::Extent ListBox::getFirstRowPlace() const {
+    return _protoShared ? getFirstRowPlaceInRoom() : _protoItem->extent();
+}
+
+Control::Extent ListBox::getFirstRowPlaceInRoom() const {
     const Extent rows = getRowsArea();
     const int padding = static_cast<int>(_padding * _layoutScale);
     auto extent = _protoItem->extent();
     extent.left = rows.left + padding;
     extent.top = rows.top + padding;
     extent.width = getItemWidth();
-    _protoItem->setExtent(std::move(extent));
+    return extent;
+}
+
+void ListBox::matchProtoToRows() {
+    _protoItem->setExtent(getFirstRowPlaceInRoom());
 }
 
 int ListBox::getItemHeight(const Item &item) const {
@@ -958,7 +1227,11 @@ int ListBox::getItemHeight(const Item &item) const {
         return _protoItem->extent().height;
     }
 
-    return _protoItem->textBlockHeight(static_cast<int>(item._textLines.size()));
+    const int lineCount = static_cast<int>(item._textLines.size());
+    if (_protoMatchContentFramed) {
+        return _protoItem->idealTextHeight(lineCount) + 2 * _protoItem->hilightDimension();
+    }
+    return _protoItem->textBlockHeight(lineCount);
 }
 
 int ListBox::getItemTextWidth() const {
@@ -999,10 +1272,6 @@ void ListBox::renderItemWithButtonProtoIcon(
 
     _protoItem->setExtent(textExtent);
     _protoItem->setTextLines(item._textLines);
-    if (item.invalid) {
-        _protoItem->setBorderColorOverride(kInvalidItemBorderColor);
-        _protoItem->setUseBorderColorOverride(true);
-    }
     _protoItem->render(screenSize, offset, pass);
     _protoItem->setExtent(originalExtent);
 
@@ -1011,6 +1280,9 @@ void ListBox::renderItemWithButtonProtoIcon(
     // unless given its own.
     ImageButton::IconSlotLook look;
     look.frameColor = ImageButton::iconFrameColor(*_protoItem, std::nullopt, _iconFrameHilightPulsing ? std::optional<float>(_gui.pulsingAlpha()) : std::nullopt);
+    if (item.iconFrameAlpha && !(_protoItem->isSelected() && _protoItem->hasHilight())) {
+        look.frameColor.a = *item.iconFrameAlpha;
+    }
     look.textColor = item.iconTextColor.value_or(_protoItem->text().color);
     look.centred = _iconsCentred;
     look.artScale = _protoItem->frameScale();

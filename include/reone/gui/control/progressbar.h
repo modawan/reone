@@ -50,7 +50,8 @@ public:
      * value's share of the maximum, truncated to whole pixels, or over all
      * of it with no maximum; the art fits the cut by its fill style. The
      * share starts at the top or left edge, or with STARTFROMLEFT 0 at the
-     * bottom or right edge. An empty share draws nothing.
+     * bottom or right edge. An empty share draws nothing. A bar that reveals
+     * its art (setRevealsArt) draws it as described there.
      */
     void render(const glm::ivec2 &screenSize, const glm::ivec2 &offset, scene::IRenderPass &pass) override;
 
@@ -63,10 +64,20 @@ public:
      */
     static float fillFraction(int curValue, int maxValue);
 
+    /**
+     * Sets whether the bar lays its progress art over its whole extent and
+     * shows only the value's share of it, cut from the whole extent, rather
+     * than fitting the art to the share of its inner extent.
+     */
+    void setRevealsArt(bool reveals) { _revealsArt = reveals; }
     /** The value a full bar shows; a negative one is ignored. */
     void setMaxValue(int value);
     /** The value the bar shows, kept between 0 and the maximum. */
     void setCurValue(int value);
+    /** Names the art the progress border's fill is drawn with; an empty name, none. */
+    void setProgressFill(const std::string &resRef);
+    /** Sets the colour the progress border, fill included, is drawn in. */
+    void setProgressColor(glm::vec3 color) { _progress.color = color; }
 
 protected:
     /** The progress border's dimension takes the frame's scale, as the border's does. */
@@ -84,6 +95,8 @@ private:
     int _maxValue {0};
     int _curValue {0};
     bool _startFromLeft {true};
+    /** The progress art keeps the bar's size and only the share shows (setRevealsArt). */
+    bool _revealsArt {false};
 };
 
 } // namespace gui

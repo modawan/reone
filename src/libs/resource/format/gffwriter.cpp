@@ -17,6 +17,8 @@
 
 #include "reone/resource/format/gffwriter.h"
 
+#include <boost/core/bit.hpp>
+
 #include "reone/resource/gff.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/fileoutput.h"
@@ -144,7 +146,7 @@ static FieldClassification getFieldData(const Gff::Field &field, uint32_t &simpl
         return FieldClassification::Complex;
 
     case Gff::FieldType::Float:
-        simple = *reinterpret_cast<const uint32_t *>(&field.floatValue);
+        simple = boost::core::bit_cast<uint32_t>(field.floatValue);
         return FieldClassification::Simple;
 
     case Gff::FieldType::Double:

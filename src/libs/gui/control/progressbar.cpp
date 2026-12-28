@@ -19,6 +19,7 @@
 
 #include <algorithm>
 
+#include "reone/graphics/context.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/renderbuffer.h"
@@ -61,22 +62,31 @@ void ProgressBar::render(const glm::ivec2 &screenSize,
     // The progress border, frame and fill, is laid over the inner extent cut
     // to the value's share, its art fitted to the cut by its fill style. The
     // share starts at the bar's top or left edge, or at its bottom or right
-    // edge when the bar does not start from the left.
-    const Extent inner = innerExtent(_extent);
+    // edge when the bar does not start from the left. A bar that reveals its
+    // art cuts the whole extent instead, and lays the art over all of it,
+    // showing only the share.
+    const Extent area = _revealsArt ? _extent : innerExtent(_extent);
     const float fraction {fillFraction(_curValue, _maxValue)};
-    Extent fill = inner;
+    Extent fill = area;
     if (_extent.height > _extent.width) {
-        fill.height = static_cast<int>(static_cast<float>(inner.height) * fraction);
+        fill.height = static_cast<int>(static_cast<float>(area.height) * fraction);
         if (!_startFromLeft) {
-            fill.top = inner.top + inner.height - fill.height;
+            fill.top = area.top + area.height - fill.height;
         }
     } else {
-        fill.width = static_cast<int>(static_cast<float>(inner.width) * fraction);
+        fill.width = static_cast<int>(static_cast<float>(area.width) * fraction);
         if (!_startFromLeft) {
-            fill.left = inner.left + inner.width - fill.width;
+            fill.left = area.left + area.width - fill.width;
         }
     }
     if (fill.width <= 0 || fill.height <= 0) {
+        return;
+    }
+    if (_revealsArt) {
+        const glm::ivec4 clip {offset.x + fill.left, offset.y + fill.top, fill.width, fill.height};
+        withScissorRect(_graphicsSvc.context, screenSize, clip, [&]() {
+            renderBorder(_progress, offset, {_extent.width, _extent.height}, pass, BorderRenderPart::All, false, _progress.color);
+        });
         return;
     }
     renderBorder(
@@ -104,6 +114,14 @@ void ProgressBar::setMaxValue(int value) {
 
 void ProgressBar::setCurValue(int value) {
     _curValue = std::clamp(value, 0, _maxValue);
+}
+
+void ProgressBar::setProgressFill(const std::string &resRef) {
+    _progress.clearFill();
+    if (!resRef.empty()) {
+        _progress.fill = _resourceSvc.textures.get(resRef, TextureUsage::GUI);
+        _progress.fillMissing = !_progress.fill;
+    }
 }
 
 void ProgressBar::scaleOwnFrames() {

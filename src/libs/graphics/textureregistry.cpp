@@ -18,7 +18,6 @@
 #include "reone/graphics/textureregistry.h"
 
 #include "reone/graphics/textureutil.h"
-#include "reone/system/randomutil.h"
 
 namespace reone {
 
@@ -37,13 +36,16 @@ void TextureRegistry::init() {
     default2DRGB->init();
     add(TextureName::default2dRgb, std::move(default2DRGB));
 
-    auto defaultCubemapRGB = std::make_shared<Texture>(
-        "default_cubemap_rgb",
-        TextureType::CubeMap,
+    auto whitePixels = std::make_shared<ByteBuffer>();
+    whitePixels->resize(3, static_cast<char>(0xff));
+    auto whiteLayer = Texture::Layer {std::move(whitePixels)};
+    auto white2DRGB = std::make_shared<Texture>(
+        "white_2d_rgb",
+        TextureType::TwoDim,
         getTextureProperties(TextureUsage::Default));
-    defaultCubemapRGB->clear(1, 1, PixelFormat::RGB8, kNumCubeFaces);
-    defaultCubemapRGB->init();
-    add(TextureName::defaultCubemapRgb, std::move(defaultCubemapRGB));
+    white2DRGB->setPixels(1, 1, PixelFormat::RGB8, std::move(whiteLayer));
+    white2DRGB->init();
+    add(TextureName::white2dRgb, std::move(white2DRGB));
 
     auto defaultCubemapDepth = std::make_shared<Texture>(
         "default_cubemap_depth",
@@ -61,11 +63,16 @@ void TextureRegistry::init() {
     defaultArrayDepth->init();
     add(TextureName::defaultArrayDepth, std::move(defaultArrayDepth));
 
+    // The noise has a generator of its own, so it comes out the same on every
+    // run and leaves the shared random stream alone. The seed is arbitrary,
+    // but must differ from the SSAO kernel's, or the two would share values.
+    std::mt19937 noiseGenerator(1);
+    std::uniform_real_distribution<float> noiseDistribution(-1.0f, 1.0f);
     auto noisePixels = std::make_shared<ByteBuffer>();
     noisePixels->resize(4 * 4 * 2 * sizeof(float));
     for (int i = 0; i < 4 * 4 * 2; ++i) {
-        float *pixel = reinterpret_cast<float *>(&(*noisePixels)[4 * i]);
-        *pixel = randomFloat(-1.0f, 1.0f);
+        float value = noiseDistribution(noiseGenerator);
+        std::memcpy(&(*noisePixels)[4 * i], &value, sizeof(value));
     }
     auto noiseLayer = Texture::Layer {std::move(noisePixels)};
     auto noiseRG = std::make_shared<Texture>(

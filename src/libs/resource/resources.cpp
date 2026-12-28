@@ -23,6 +23,9 @@
 #include "reone/resource/container/keybif.h"
 #include "reone/resource/container/rim.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/exception/readfailed.h"
+#include "reone/system/exception/filenotfound.h"
+#include "reone/system/exception/fileread.h"
 
 namespace reone {
 
@@ -124,8 +127,7 @@ std::string describe(const ResourceSourceRef &source) {
         {ResourceOwner::Global, "global"},
         {ResourceOwner::SaveSlot, "save slot"},
         {ResourceOwner::ActiveModule, "module"},
-        {ResourceOwner::ActiveModuleState, "module state"},
-        {ResourceOwner::TemporaryDiscovery, "module being prepared"}};
+        {ResourceOwner::ActiveModuleState, "module state"}};
     auto text = forms.at(source.form) + " " + (source.path.empty() ? std::string("in memory") : source.path.string());
     text += " (";
     if (source.bucket) {
@@ -144,17 +146,63 @@ Resource Resources::get(const ResourceId &id) {
 }
 
 std::optional<Resource> Resources::find(const ResourceId &id) {
-    return findExcludingOwners(id, {});
-}
-
-std::optional<Resource> Resources::findExcludingOwners(
-    const ResourceId &id,
-    const std::set<ResourceOwner> &excludedOwners) {
-    auto container = _containers.resolve(holds(id), excludedOwners);
+    auto container = _containers.resolve(holds(id));
     if (!container) {
         return std::nullopt;
     }
-    return Resource {*container->provider->findResourceData(id), ResourceContainerList::sourceRef(*container)};
+    auto source = ResourceContainerList::sourceRef(*container);
+    // The bytes are read before anything is made of the source, so that a
+    // read that fails still has the source to name.
+    std::optional<ByteBuffer> data;
+    try {
+        data = container->provider->findResourceData(id);
+    } catch (const FileReadException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    } catch (const FileNotFoundException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    }
+    return Resource {std::move(*data), std::move(source)};
+}
+
+std::optional<OpenedResource> Resources::open(const ResourceId &id) {
+    auto container = _containers.resolve(holds(id));
+    if (!container) {
+        return std::nullopt;
+    }
+    auto source = ResourceContainerList::sourceRef(*container);
+    std::shared_ptr<const IResourceBytes> bytes;
+    try {
+        bytes = container->provider->openResource(id);
+    } catch (const FileReadException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    } catch (const FileNotFoundException &e) {
+        throw ResourceReadException(id, std::move(source), e.what());
+    }
+    return OpenedResource {std::move(bytes), std::move(source)};
+}
+
+std::optional<std::uint64_t> Resources::size(const ResourceId &id) const {
+    auto container = _containers.resolve(holds(id));
+    return container ? container->provider->resourceSize(id) : std::nullopt;
+}
+
+std::unique_ptr<IResources> Resources::detached(const std::set<ResourceOwner> &excludedOwners) const {
+    auto copy = std::make_unique<Resources>();
+    copy->_containers = _containers.detached(excludedOwners);
+    return copy;
+}
+
+std::vector<ResourceContainerPair> Resources::mountsSince(ResourceMountToken token) const {
+    std::vector<ResourceContainerPair> mounts;
+    for (const auto &container : _containers) {
+        if (container.entered >= token) {
+            mounts.push_back(container);
+        }
+    }
+    std::sort(mounts.begin(), mounts.end(), [](const auto &left, const auto &right) {
+        return left.entered < right.entered;
+    });
+    return mounts;
 }
 
 std::optional<ResourceSourceRef> Resources::locate(const ResourceId &id) const {

@@ -348,6 +348,52 @@ TEST_P(EntryLifecycleFixture, a_fresh_entry_runs_both_hooks_outside_a_restore) {
     EXPECT_THAT(observedDuring(kOnEnterScript), Optional(false));
 }
 
+// A load shows frames as it goes, and showing them runs no authored hook a
+// second time.
+TEST_P(EntryLifecycleFixture, a_load_shows_frames_and_still_runs_each_hook_once) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    int frames = 0;
+    game->setLoadFramePump([&frames]() {
+        ++frames;
+        return true;
+    });
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+    game->module()->update(0.0f);
+
+    // At least the first, the middle and the last; a slow run shows more.
+    EXPECT_GE(frames, 3);
+    EXPECT_EQ(1, dispatchCount(kOnLoadScript));
+    EXPECT_EQ(1, dispatchCount(kOnEnterScript));
+}
+
+// Quitting as the loading screen comes up gives the load up before anything is
+// committed, and the game stays where it was.
+TEST_P(EntryLifecycleFixture, quitting_as_a_load_starts_gives_it_up_uncommitted) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_)).Times(0);
+    const auto screenBefore = game->currentScreen();
+    game->setLoadFramePump([]() { return false; });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+    EXPECT_FALSE(game->module());
+    EXPECT_EQ(screenBefore, game->currentScreen());
+}
+
+// Quitting part-way through a load gives it up at that frame: what was
+// committed is retired as after a failed load, and no authored hook runs.
+TEST_P(EntryLifecycleFixture, quitting_part_way_through_a_load_retires_it) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    int frames = 0;
+    game->setLoadFramePump([&frames]() { return ++frames < 2; });
+
+    EXPECT_FALSE(game->loadModule("module_b"));
+    EXPECT_FALSE(game->module());
+    EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
+    EXPECT_EQ(0, dispatchCount(kOnLoadScript));
+    EXPECT_EQ(0, dispatchCount(kOnEnterScript));
+}
+
 // Coming back to a module reone has persisted state for is still an entry, and
 // the authored hooks are what make the module fit for the party arriving again.
 TEST_P(EntryLifecycleFixture, revisiting_a_module_with_persisted_state_still_runs_both_hooks) {
@@ -709,6 +755,38 @@ TEST_P(EntryLifecycleFixture, transition_during_a_conversation_releases_its_part
 
     EXPECT_FALSE(player->isInConversation());
     EXPECT_FALSE(game->globalFade().dialogPending());
+}
+
+TEST_P(EntryLifecycleFixture, destination_whose_preparation_went_stale_is_prepared_again_before_entry) {
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+
+    // The engine is shared by the whole binary, so what is taught here holds
+    // nothing of this test once it is over.
+    auto &director = engine.resourceModule().director();
+    auto preparations = std::make_shared<int>(0);
+    EXPECT_CALL(director, prepareModuleLoad(testing::AnyOf("module_c", "module_d"), _))
+        .Times(AnyNumber())
+        .WillRepeatedly(Invoke([preparations, ifo = moduleIfo, are = areaAre, git = areaGit](
+                                   const std::string &name,
+                                   std::shared_ptr<const SaveWorkingState>) {
+            ++*preparations;
+            return PreparedModuleLoadTestFactory::validated(name, ifo, are, git);
+        }));
+
+    ASSERT_TRUE(game->loadModule("module_c"));
+    EXPECT_EQ(1, *preparations);
+
+    // Stale once, and not stale to whoever asks after that.
+    *preparations = 0;
+    EXPECT_CALL(director, isPreparationStale(_, _))
+        .Times(AnyNumber())
+        .WillRepeatedly(Return(false));
+    EXPECT_CALL(director, isPreparationStale(_, _))
+        .WillOnce(Return(true))
+        .RetiresOnSaturation();
+    ASSERT_TRUE(game->loadModule("module_d"));
+    EXPECT_EQ(2, *preparations);
 }
 
 TEST_P(EntryLifecycleFixture, rejected_destination_preserves_source_fade_and_admission) {

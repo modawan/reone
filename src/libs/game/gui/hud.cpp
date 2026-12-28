@@ -21,6 +21,8 @@
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "reone/audio/mixer.h"
@@ -35,6 +37,7 @@
 #include "reone/game/effect/visual.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/map.h"
+#include "reone/game/gui/portraitmarks.h"
 #include "reone/game/gui/sounds.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/camera.h"
@@ -51,8 +54,10 @@
 #include "reone/gui/control/label.h"
 #include "reone/gui/guis.h"
 #include "reone/resource/exception/notfound.h"
+#include "reone/resource/parser/gff/gui.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/fonts.h"
+#include "reone/resource/provider/gffs.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 #include "reone/system/logutil.h"
@@ -67,132 +72,6 @@ using namespace reone::resource;
 namespace reone {
 
 namespace game {
-
-/**
- * TSL enlarges parts of its interface by half for each full 1024 pixels of
- * screen width past 1022.
- */
-static float interfaceScalar(bool tsl, int screenWidth) {
-    return tsl && screenWidth > 1022 ? 1.0f + ((screenWidth - 1022) / 1024) * 0.5f : 1.0f;
-}
-
-/**
- * The state a party portrait shows, in order of precedence: fallen, able to
- * level up, held helpless. A fallen member shows no mark; a pending level-up
- * shows ahead of being held helpless.
- */
-enum class PortraitState {
-    Normal,
-    Down,
-    LevelUp,
-    Debilitated
-};
-
-static PortraitState portraitState(const Creature &member) {
-    if (member.isDead() || member.isTemporarilyDead()) {
-        return PortraitState::Down;
-    }
-    if (member.isLevelUpPending()) {
-        return PortraitState::LevelUp;
-    }
-    if (member.isDebilitated()) {
-        return PortraitState::Debilitated;
-    }
-    return PortraitState::Normal;
-}
-
-// Effect stacks
-//
-// Each portrait shows one icon for every beneficial effect on its member and
-// one for every harmful effect, stacked over the portrait. A member who is
-// fallen, able to level up or held helpless shows no stacks. The icons are
-// laid out to the pixel by the rules below.
-
-/** The leader's portrait stacks at most nine icons of a kind; another member's at most five. */
-static constexpr int kLeaderEffectStackMax = 9;
-static constexpr int kMemberEffectStackMax = 5;
-/** A stack of up to four icons is centred on the portrait's effect icon. */
-static constexpr int kCentredEffectStackMax = 4;
-/** A longer harmful stack starts this far above the bottom of the portrait. */
-static constexpr int kLeaderEffectStackBottomMargin = 16;
-static constexpr int kMemberEffectStackBottomMargin = 8;
-
-/** The distance between the icons of a stack, before scaling. */
-static int effectStackSpacing(int count, bool leader) {
-    if (!leader) {
-        return 5;
-    }
-    switch (count) {
-    case 6:
-        return 8;
-    case 7:
-        return 7;
-    case 8:
-        return 6;
-    case 9:
-        return 5;
-    default:
-        return 10;
-    }
-}
-
-/** In a stack of seven or eight icons, the gaps after the first and the third icon are a pixel narrower. */
-static bool isEffectStackGapNarrowed(int count, int index) {
-    return (count == 7 || count == 8) && (index == 0 || index == 2);
-}
-
-/**
- * Draw \p label once for each icon of a stack of \p effects, clipped to the
- * portrait. Beneficial icons are drawn from the top down, harmful ones from the
- * bottom up.
- */
-static void renderEffectStack(
-    Label &label,
-    const Control::Extent &portrait,
-    int effects,
-    bool leader,
-    bool beneficial,
-    float scalar,
-    const glm::ivec2 &screenSize,
-    const glm::ivec2 &controlOffset,
-    scene::IRenderPass &pass,
-    graphics::IContext &context) {
-
-    const int count = std::min(effects, leader ? kLeaderEffectStackMax : kMemberEffectStackMax);
-    if (count == 0) {
-        return;
-    }
-    const int spacing = static_cast<int>(effectStackSpacing(count, leader) * scalar);
-    const int direction = beneficial ? 1 : -1;
-    int top;
-    if (count <= kCentredEffectStackMax) {
-        top = label.extent().top - direction * (count - 1) * (spacing / 2);
-    } else if (beneficial) {
-        top = portrait.top + 1;
-    } else {
-        const int bottomMargin = leader ? kLeaderEffectStackBottomMargin : kMemberEffectStackBottomMargin;
-        top = portrait.top + portrait.height - bottomMargin - 1;
-    }
-
-    const glm::ivec4 clip {controlOffset.x + portrait.left, controlOffset.y + portrait.top, portrait.width, portrait.height};
-
-    bool wasVisible = label.isVisible();
-    label.setVisible(true);
-    graphics::withScissorRect(context, screenSize.y, clip, [&]() {
-        for (int index = 0; index < count; ++index) {
-            glm::ivec2 offset = controlOffset;
-            offset.y += top - label.extent().top;
-            label.render(screenSize, offset, pass);
-            top += direction * spacing;
-            if (isEffectStackGapNarrowed(count, index)) {
-                top -= direction;
-            }
-        }
-    });
-    label.setVisible(wasVisible);
-}
-
-// END Effect stacks
 
 // Pause indicator
 
@@ -235,10 +114,10 @@ static constexpr int kK2MinigamePausePressStrRef = 136318;
 /** The prompt sits this far below the reason, and the panel ends this far below its last line, before scaling. */
 static constexpr int kPausePromptGap = 2;
 static constexpr int kPausePanelBottomPadding = 5;
-/** The panel's distance below the menu bar and from the right edge of the screen: KotOR's, and TSL's before scaling. */
+/** The panel's distance below the menu bar and from the right edge of the screen, before scaling. */
 static constexpr int kK1PausePanelMargin = 3;
-static constexpr float kK2PausePanelTop = 11.0f;
-static constexpr float kK2PausePanelRight = 6.0f;
+static constexpr int kK2PausePanelTop = 11;
+static constexpr int kK2PausePanelRight = 6;
 
 // END Pause indicator
 
@@ -265,9 +144,6 @@ static std::shared_ptr<graphics::Texture> castIcon(const Spell &spell, const std
     return *item && (*item)->isRuntimeLive() ? (*item)->icon() : nullptr;
 }
 
-/** Authored-canvas gap between the minimap frame and the TSL bark bubble. */
-static constexpr int kBarkBubbleMapGap = 8;
-
 /**
  * TSL's box of the action bar's announcements and prompts: its place on the
  * authored canvas, its frame in the interface's green, its fill tinted like
@@ -279,8 +155,8 @@ static constexpr char kNoticeBoxCorner[] = "uibit_brdr_16bct";
 static constexpr char kNoticeBoxEdge[] = "uibit_brdr_16bet";
 static constexpr char kNoticeBoxFill[] = "uibit_fill_2bt";
 static constexpr int kNoticeBoxBorderDimension = 16;
-static const glm::vec3 kNoticeBoxBorderColor = kTSLColorNewGreen;
-static const glm::vec3 kNoticeBoxTextColor {0.7f, 0.7f, 0.6f};
+static constexpr int kNoticeBoxInnerOffset = 10;
+static constexpr int kNoticeBoxInnerOffsetY = 12;
 static constexpr char kNoticeBoxFont[] = "dialogfont16x16";
 
 /** The combat line shown while the leader is held helpless. */
@@ -289,29 +165,170 @@ static constexpr int kLeaderDebilitatedCombatMessage = 47915;
 static constexpr int kDarkSideVisual = 9014;
 static constexpr int kLightSideVisual = 9015;
 
-static void tintHUDMenuButton(const std::shared_ptr<Button> &button, const glm::vec3 &baseColor) {
-    if (!button) {
+/** The canvas the HUD is laid out on and scaled from, whatever its layout. */
+static constexpr glm::ivec2 kLayoutCanvasSize {800, 600};
+/** The combat controls, centred under the screen's middle. */
+static constexpr const char *kCentredCombatControls[] = {
+    "BTN_CLEARALL", "BTN_CLEARONE", "BTN_CLEARONE2",
+    "LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3",
+    "LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"};
+/** How far inside its box's top KotOR's layouts place a portrait, clear of the box's top line. */
+static constexpr int kPortraitInset = 2;
+
+/**
+ * The controls KotOR's layouts for larger screens stretch with the screen:
+ * the combat line and its backing across the top, and the margin bounding
+ * the hover reticle.
+ */
+static constexpr const char *kStretchedControls[] = {"LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_ARROW_MARGIN"};
+
+/**
+ * The HUD's plain art, which takes no clicks of its own but keeps the pointer
+ * from the world behind it. The portraits' pictures and marks lie on their
+ * backs, and the queue's icons on the combat backing.
+ */
+static constexpr const char *kPlainArt[] = {
+    "LBL_MOULDING1", "LBL_MOULDING2", "LBL_MOULDING3", "LBL_MENUBG", "LBL_MAPBORDER",
+    "LBL_BACK1", "LBL_BACK2", "LBL_BACK3",
+    "PB_VIT1", "PB_VIT2", "PB_VIT3", "PB_FORCE1", "PB_FORCE2", "PB_FORCE3",
+    "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3", "LBL_CMBTMODEMSG",
+    "LBL_ACTIONDESCBG", kNoticeBoxTag,
+    "LBL_JOURNAL", "LBL_CASH", "LBL_PLOTXP", "LBL_STEALTHXP",
+    "LBL_DARKSHIFT", "LBL_LIGHTSHIFT", "LBL_ITEMRCVD", "LBL_ITEMLOST"};
+
+void HUD::init() {
+    // Picked as the HUD loads rather than as it is made, so making one reads
+    // no files.
+    _layout = chooseLayout();
+    _resRef = _layout.resRef;
+    GameGUI::init();
+}
+
+HUD::Layout HUD::chooseLayout() const {
+    if (isTSL()) {
+        return {guiResRef("mipc28x6"), kLayoutCanvasSize};
+    }
+    // KotOR has a HUD for each of the screen sizes it offered, picked by the
+    // screen's width and, 1280 wide, its height; any other screen takes the
+    // 800x600 one. A layout missing from the game's files gives way to the
+    // next one here: KotOR ships no layout for 1280x1024, whose screen takes
+    // the 1280x960 one, made for the same width. Whichever it is, the HUD is
+    // placed on the 800x600 canvas (placeOnCanvas) and scaled from it.
+    const GraphicsOptions &options = _game.options().graphics;
+    SmallVector<Layout, 3> candidates;
+    if (options.width == 1024) {
+        candidates.push_back({"mipc210x7", {1024, 768}});
+    } else if (options.width == 1280 && options.height == 1024) {
+        candidates.push_back({"mipc212x10", {1280, 1024}});
+        candidates.push_back({"mipc212x9", {1280, 960}});
+    } else if (options.width == 1280 && options.height == 960) {
+        candidates.push_back({"mipc212x9", {1280, 960}});
+    } else if (options.width == 1600) {
+        candidates.push_back({"mipc216x12", {1600, 1200}});
+    }
+    candidates.push_back({"mipc28x6", kLayoutCanvasSize});
+    for (size_t i = 0; i + 1 < candidates.size(); ++i) {
+        if (_services.resource.gffs.get(candidates[i].resRef, ResType::Gui)) {
+            return candidates[i];
+        }
+    }
+    return candidates.back();
+}
+
+// Places the HUD's controls of a layout made for a larger screen on the
+// 800x600 canvas, on one axis: a control in the far half of the layout's
+// \p size comes \p extra nearer, a centred one half of it, and one stretched
+// across the middle keeps its near edge and is \p extra shorter.
+static void placeOnCanvasAxis(int &position, int &length, int size, int extra, bool stretched, bool centred) {
+    if (stretched && 2 * position < size && 2 * (position + length) > size) {
+        length -= extra;
+    } else if (centred) {
+        position -= extra / 2;
+    } else if (2 * position >= size) {
+        position -= extra;
+    }
+}
+
+void HUD::placeOnCanvas() {
+    if (_layout.size == kLayoutCanvasSize) {
         return;
     }
-    button->setBorderColor(baseColor);
+    const auto gff = _services.resource.gffs.get(_layout.resRef, ResType::Gui);
+    if (!gff) {
+        return;
+    }
+    const glm::ivec2 extra = _layout.size - kLayoutCanvasSize;
+    const auto layout = resource::generated::parseGUI(*gff);
+    for (const auto &entry : layout.CONTROLS) {
+        auto control = _gui->findControl(entry.TAG);
+        if (!control) {
+            continue;
+        }
+        const bool stretched = std::find(std::begin(kStretchedControls), std::end(kStretchedControls), entry.TAG) != std::end(kStretchedControls);
+        const bool centred = std::find(std::begin(kCentredCombatControls), std::end(kCentredCombatControls), entry.TAG) != std::end(kCentredCombatControls);
+        // From the layout's own extent, so a HUD built again on the same
+        // controls places them once.
+        Control::Extent extent(entry.EXTENT.LEFT, entry.EXTENT.TOP, entry.EXTENT.WIDTH, entry.EXTENT.HEIGHT);
+        placeOnCanvasAxis(extent.left, extent.width, _layout.size.x, extra.x, stretched, centred);
+        placeOnCanvasAxis(extent.top, extent.height, _layout.size.y, extra.y, stretched, false);
+        control->setAuthoredExtent(std::move(extent));
+    }
+    // The layout for a screen 1600 wide has the portraits' boxes a row lower
+    // than the others do, where each portrait covers its box's top line.
+    for (int i = 1; i <= 3; ++i) {
+        auto box = _gui->findControl("LBL_BACK" + std::to_string(i));
+        auto portrait = _gui->findControl("LBL_CHAR" + std::to_string(i));
+        if (box && portrait) {
+            auto extent = box->authoredExtent();
+            extent.top = std::min(extent.top, portrait->authoredExtent().top - kPortraitInset);
+            box->setAuthoredExtent(std::move(extent));
+        }
+    }
+    _gui->refreshLayout();
+}
+
+// Places a control in its box along an axis by where the layout has it there,
+// its edges rounded inwards: the box's art is stretched to the box as drawn,
+// and rounding the two apart could cover a line of it.
+static void fitInBoxAxis(int authored, int authoredLength, int authoredBox, int authoredBoxLength, int box, int boxLength,
+                         int &position, int &length) {
+    if (authoredBoxLength <= 0) {
+        return;
+    }
+    const int start = authored - authoredBox;
+    const int end = start + authoredLength;
+    const int inset = (start * boxLength + authoredBoxLength - 1) / authoredBoxLength;
+    position = box + inset;
+    length = std::max(end * boxLength / authoredBoxLength - inset, 0);
+}
+
+static void fitInBox(Control &control, const Control &box) {
+    const auto &authored = control.authoredExtent();
+    const auto &authoredBox = box.authoredExtent();
+    const auto &boxExtent = box.extent();
+    auto extent = control.extent();
+    fitInBoxAxis(authored.left, authored.width, authoredBox.left, authoredBox.width, boxExtent.left, boxExtent.width,
+                 extent.left, extent.width);
+    fitInBoxAxis(authored.top, authored.height, authoredBox.top, authoredBox.height, boxExtent.top, boxExtent.height,
+                 extent.top, extent.height);
+    control.setExtent(std::move(extent));
 }
 
 void HUD::preload(IGUI &gui) {
-    gui.setResolution(800, 600);
+    gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
     gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
-    gui.setImageButtonTextPulses(isTSL());
+    setActiveTextColors(gui);
 
-    static constexpr const char *kCentredCombatControls[] = {
-        "BTN_CLEARALL", "BTN_CLEARONE", "BTN_CLEARONE2",
-        "LBL_CMBTMODEMSG", "LBL_CMBTMSGBG", "LBL_COMBATBG1", "LBL_COMBATBG2", "LBL_COMBATBG3",
-        "LBL_QUEUE0", "LBL_QUEUE1", "LBL_QUEUE2", "LBL_QUEUE3"};
     for (auto tag : kCentredCombatControls) {
         gui.setControlScaling(tag, GUI::ScalingMode::ScaledRelativeToCenter);
     }
 }
 
 void HUD::onGUILoaded() {
+    placeOnCanvas();
     bindControls();
+    bindPortraits();
+    fitPortraits();
 
     if (!_game.isTSL()) {
         // The GUI control tree outlives this wrapper in the GUI cache. Derive
@@ -320,6 +337,7 @@ void HUD::onGUILoaded() {
         const float combatTextScale = _gui->scale() * _gui->textScale() * kK1CombatTextScale;
         for (Control *control : {
                  static_cast<Control *>(_controls.LBL_CMBTMODEMSG.get()),
+                 static_cast<Control *>(_controls.LBL_NAME.get()),
                  static_cast<Control *>(_controls.BTN_CLEARALL.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE.get()),
                  static_cast<Control *>(_controls.BTN_CLEARONE2.get())}) {
@@ -329,6 +347,14 @@ void HUD::onGUILoaded() {
         }
         if (auto actionDescription = findControl<gui::Label>("LBL_ACTIONDESC")) {
             actionDescription->setScale(combatTextScale);
+        }
+    }
+
+    // TSL's party bars show their art at the bar's size, cut to the value.
+    if (_game.isTSL()) {
+        for (auto &bar : {_controls.PB_VIT1, _controls.PB_VIT2, _controls.PB_VIT3,
+                          _controls.PB_FORCE1, _controls.PB_FORCE2, _controls.PB_FORCE3}) {
+            bar->setRevealsArt(true);
         }
     }
 
@@ -350,18 +376,22 @@ void HUD::onGUILoaded() {
     if (_game.isTSL()) {
         loadNoticeBox();
     }
+    loadTooltips();
+    loadTooltipMessage();
 
-    // TSL adds a sixth slot, the forms.
-    const int actionSlots = _game.isTSL() ? 6 : 5;
+    // KotOR lays out and fills four action bars; TSL six, its fifth with the
+    // behaviours and its sixth with the forms. The bars stop at the first one
+    // missing a control, so each bar that is added keeps its place.
+    const int actionSlots = _game.isTSL() ? 6 : 4;
     for (int i = 0; i < actionSlots; ++i) {
-        auto action = findControl<gui::Button>(str(boost::format("BTN_ACTION%d") % i));
+        auto button = findControl<gui::Button>(str(boost::format("BTN_ACTION%d") % i));
         auto icon = findControl<gui::Button>(str(boost::format("LBL_ACTION%d") % i));
         auto up = findControl<gui::Button>(str(boost::format("BTN_ACTIONUP%d") % i));
         auto down = findControl<gui::Button>(str(boost::format("BTN_ACTIONDOWN%d") % i));
-
-        if (action && icon && up && down) {
-            _actionBar.addSlot(action, icon, up, down);
+        if (!button || !icon || !up || !down) {
+            break;
         }
+        _actionBar.addSlot(button, icon, up, down);
     }
 
     _controls.BTN_CLEARALL->setVisible(false);
@@ -374,6 +404,11 @@ void HUD::onGUILoaded() {
     _controls.BTN_TARGETUP0->setVisible(false);
     _controls.BTN_TARGETUP1->setVisible(false);
     _controls.BTN_TARGETUP2->setVisible(false);
+    // The layout leaves the icons on top of the minimap, where they would take
+    // its clicks.
+    _controls.LBL_TARGET0->setVisible(false);
+    _controls.LBL_TARGET1->setVisible(false);
+    _controls.LBL_TARGET2->setVisible(false);
     _controls.LBL_ARROW_MARGIN->setVisible(false);
     _controls.LBL_CASH->setVisible(false);
     _controls.LBL_CMBTEFCTINC1->setVisible(false);
@@ -398,10 +433,22 @@ void HUD::onGUILoaded() {
     }
     _controls.LBL_JOURNAL->setVisible(false);
     _controls.LBL_HEALTHBG->setVisible(false);
+    _controls.PB_HEALTH->setVisible(false);
     _controls.LBL_ITEMRCVD->setVisible(false);
     _controls.LBL_ITEMLOST->setVisible(false);
     _controls.LBL_LIGHTSHIFT->setVisible(false);
+    // Every status mark and the level-up marks pulse their fill whenever they
+    // show.
+    for (size_t i = 0; i < _statusFlashes.size(); ++i) {
+        if (auto mark = statusFlashLabel(static_cast<StatusSummaryCategory>(i))) {
+            mark->get().setBorderPulsing(false, true);
+        }
+    }
+    for (const auto &mark : {_controls.LBL_LEVELUP1, _controls.LBL_LEVELUP2, _controls.LBL_LEVELUP3}) {
+        mark->setBorderPulsing(false, true);
+    }
     _controls.LBL_MAP->setVisible(false);
+    _controls.LBL_MAPVIEW->setVisible(false);
     _controls.LBL_NAME->setVisible(false);
     _controls.LBL_NAMEBG->setVisible(false);
     _controls.LBL_PLOTXP->setVisible(false);
@@ -409,24 +456,17 @@ void HUD::onGUILoaded() {
     _controls.LBL_ARROW->setVisible(false);
     _controls.BTN_TARGET0->setVisible(false);
 
-    // KotOR shows its three mouldings; TSL only the second.
+    // Every moulding the layout holds shows: KotOR's three, TSL's first and
+    // third, the third the box behind its action bars.
     if (_game.isTSL()) {
-        _controls.LBL_MOULDING1->setVisible(false);
-        _controls.LBL_MOULDING3->setVisible(false);
         // The weapon swap queues through the leader's combat round.
         _controls.BTN_SWAPWEAPONS->setOnClick([this]() {
+            // Its picture flips with every click, whichever weapons are in hand.
+            _controls.BTN_SWAPWEAPONS->toggle();
             if (auto leader = _game.party().getLeader()) {
                 leader->requestSwitchWeapons(false);
             }
         });
-        tintHUDMenuButton(_controls.BTN_EQU, _baseColor);
-        tintHUDMenuButton(_controls.BTN_INV, _baseColor);
-        tintHUDMenuButton(_controls.BTN_CHAR, _baseColor);
-        tintHUDMenuButton(_controls.BTN_ABI, _baseColor);
-        tintHUDMenuButton(_controls.BTN_MSG, _baseColor);
-        tintHUDMenuButton(_controls.BTN_JOU, _baseColor);
-        tintHUDMenuButton(_controls.BTN_MAP, _baseColor);
-        tintHUDMenuButton(_controls.BTN_OPT, _baseColor);
     } else {
         _controls.LBL_COMBATBG1->setVisible(false);
         _controls.LBL_COMBATBG2->setVisible(false);
@@ -457,6 +497,9 @@ void HUD::onGUILoaded() {
     _controls.BTN_MAP->setOnClick([this]() {
         _game.openInGameMenu(InGameMenuTab::Map);
     });
+    _controls.BTN_MINIMAP->setOnClick([this]() {
+        _game.openInGameMenu(InGameMenuTab::Map);
+    });
     _controls.BTN_OPT->setOnClick([this]() {
         _game.openInGameMenu(InGameMenuTab::Options);
     });
@@ -474,22 +517,25 @@ void HUD::onGUILoaded() {
     // that cannot be commanded keeps, its pending round entries and its targets.
     // The button shows only while the leader is in combat mode.
     // It also takes the rejection message off the action bar.
-    _controls.BTN_CLEARALL->setOnClick([this]() {
-        const auto leader = _game.party().getLeader();
-        leader->setPartyCombatMode(false);
-        _game.combat().clearAllOrders(*leader);
-        _actionBar.clearRejection();
-    });
+    _controls.BTN_CLEARALL->setOnClick([this]() { clearAllActions(); });
+    // An entry clicked with the alternate actions key held clears all first,
+    // with the click sound.
+    auto clearAllWithClick = [this]() {
+        _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+        clearAllActions();
+    };
+    _actionBar.setOnClearAll(clearAllWithClick);
+    _select.setOnClearAll(clearAllWithClick);
+    // The HUD's own controls take the pointer before the target menu's gaps.
+    _select.setHudHoldsPointer([this](int x, int y) { return holdsPointer(x, y); });
     // Both clear-one buttons clear one action.
     _controls.BTN_CLEARONE->setOnClick([this]() { _game.clearOneAction(); });
     _controls.BTN_CLEARONE2->setOnClick([this]() { _game.clearOneAction(); });
     // While the action bar waits for the party member to use an item on, a
     // portrait picks its member, and pointing at one names it.
-    const std::array<std::shared_ptr<gui::Button>, 3> portraitButtons {
-        _controls.BTN_CHAR1, _controls.BTN_CHAR2, _controls.BTN_CHAR3};
-    for (int portrait = 0; portrait < 3; ++portrait) {
-        portraitButtons[portrait]->setOnSelectionChanged([this, portrait](bool selected) {
-            _actionBar.pointAtPartyItemTarget(selected ? portraitMemberIndex(portrait) : std::nullopt);
+    for (int portrait = 0; portrait < static_cast<int>(_portraits.size()); ++portrait) {
+        _portraits[portrait].button->setOnSelectionChanged([this, portrait](bool selected) {
+            _actionBar.pointAtPartyItemTarget(portraitMemberIndex(portrait), selected);
         });
     }
     _controls.BTN_CHAR1->setOnClick([this]() {
@@ -497,10 +543,13 @@ void HUD::onGUILoaded() {
             _actionBar.usePartyItemOn(0);
             return;
         }
-        // The controlled character's portrait opens the character sheet
-        // while a level-up is due, the equipment otherwise.
-        const bool levelUp = _game.party().getLeader()->isLevelUpPending();
-        _game.openInGameMenu(levelUp ? InGameMenuTab::Character : InGameMenuTab::Equipment);
+        // The leader's portrait opens the character sheet when the leader can
+        // level up, the equipment otherwise, as their menu buttons do.
+        auto leader = _game.party().getLeader();
+        if (!leader) {
+            return;
+        }
+        _game.openInGameMenu(leader->isLevelUpPending() ? InGameMenuTab::Character : InGameMenuTab::Equipment);
     });
     // Otherwise a member who is down cannot take control.
     auto selectMember = [this](int portrait) {
@@ -512,24 +561,20 @@ void HUD::onGUILoaded() {
             _actionBar.usePartyItemOn(*index);
             return;
         }
-        auto member = _game.party().getMember(*index);
-        if (member->isDead() || member->isTemporarilyDead()) {
-            return;
-        }
-        _game.party().setPartyLeaderByIndex(*index);
+        _game.party().changeToMember(*index, true);
     };
     _controls.BTN_CHAR2->setOnClick([selectMember]() { selectMember(1); });
     _controls.BTN_CHAR3->setOnClick([selectMember]() { selectMember(2); });
 
-    _select.init(_controls.LBL_ARROW_MARGIN);
+    // The target menu takes its name, health bar and bounds from the layout,
+    // and its columns stand as the layout places them.
+    _select.init({_controls.LBL_ARROW_MARGIN, _controls.LBL_NAME, _controls.LBL_NAMEBG, _controls.PB_HEALTH,
+                  _controls.LBL_HEALTHBG, _controls.LBL_MENUBG, _controls.TB_PAUSE},
+                 {SelectionOverlay::ColumnControls {_controls.BTN_TARGET0, _controls.BTN_TARGETUP0, _controls.BTN_TARGETDOWN0, _controls.LBL_TARGET0},
+                  SelectionOverlay::ColumnControls {_controls.BTN_TARGET1, _controls.BTN_TARGETUP1, _controls.BTN_TARGETDOWN1, _controls.LBL_TARGET1},
+                  SelectionOverlay::ColumnControls {_controls.BTN_TARGET2, _controls.BTN_TARGETUP2, _controls.BTN_TARGETDOWN2, _controls.LBL_TARGET2}});
 
     _barkBubble = std::make_unique<BarkBubble>(_game, _services);
-    if (_game.isTSL()) {
-        // TSL authors the bark bubble over the minimap frame. Keep it below;
-        // both GUIs share the 800x600 authored canvas.
-        const auto &mapBorder = _controls.LBL_MAPBORDER->authoredExtent();
-        _barkBubble->setAuthoredTop(mapBorder.top + mapBorder.height + kBarkBubbleMapGap);
-    }
     _barkBubble->init();
 
     _statusSummary = std::make_unique<StatusSummary>(_game, _services, _game.statusSummary());
@@ -539,23 +584,61 @@ void HUD::onGUILoaded() {
     _areaTransition = std::make_unique<AreaTransition>(_game, _services);
     _areaTransition->init();
 
+    // The menu buttons, the minimap, the combat queue's clear buttons, the
+    // mode toggles and TSL's weapon swap and notice box never take the
+    // keyboard as the pointer comes onto them; KotOR's layouts have no weapon
+    // swap or notice box.
+    followKeyboard(*_gui, {"BTN_EQU", "BTN_INV", "BTN_CHAR", "BTN_ABI", "BTN_MSG", "BTN_JOU", "BTN_MAP", "BTN_OPT",
+                           "BTN_MINIMAP", "BTN_CLEARONE", "BTN_CLEARONE2", "BTN_CLEARALL",
+                           "TB_PAUSE", "TB_SOLO", "TB_STEALTH", "BTN_SWAPWEAPONS", kNoticeBoxTag});
+    // Nor do the action slots' buttons and the party portraits: no control of
+    // the HUD takes the keyboard. The target menu draws its own.
+    for (int i = 0; i < actionSlots; ++i) {
+        for (const char *format : {"BTN_ACTION%d", "LBL_ACTION%d", "BTN_ACTIONUP%d", "BTN_ACTIONDOWN%d"}) {
+            if (auto control = findControl<Control>(str(boost::format(format) % i))) {
+                control->setTakesKeyboardOnHover(false);
+            }
+        }
+    }
+    for (const auto &portrait : _portraits) {
+        portrait.button->setTakesKeyboardOnHover(false);
+    }
+
+    gatherPlainArt();
     loadPausePanel();
+}
+
+void HUD::gatherPlainArt() {
+    // Art that a layout leaves without a picture draws nothing, and so takes
+    // no pointer.
+    for (const char *tag : kPlainArt) {
+        auto art = findControl<Control>(tag);
+        if (art && art->hasBorder() && (art->border().hasCorner() || art->border().hasEdge() || art->border().hasFill())) {
+            _plainArt.push_back(std::move(art));
+        }
+    }
 }
 
 void HUD::loadNoticeBox() {
     auto notice = std::static_pointer_cast<gui::Button>(std::shared_ptr<Control>(_gui->newControl(ControlType::Button, kNoticeBoxTag)));
     notice->setAuthoredExtent(kNoticeBoxExtent);
     gui::Control::Border border;
+    // The box's pieces are named, so missing art still draws.
     border.corner = _services.resource.textures.get(kNoticeBoxCorner, TextureUsage::GUI);
+    border.cornerMissing = !border.corner;
     border.edge = _services.resource.textures.get(kNoticeBoxEdge, TextureUsage::GUI);
+    border.edgeMissing = !border.edge;
     border.fill = _services.resource.textures.get(kNoticeBoxFill, TextureUsage::GUI);
-    border.color = kNoticeBoxBorderColor;
+    border.fillMissing = !border.fill;
+    border.color = kTSLColorNewGreen;
     border.dimension = kNoticeBoxBorderDimension;
+    border.innerOffset = kNoticeBoxInnerOffset;
+    border.innerOffsetY = kNoticeBoxInnerOffsetY;
     notice->setBorder(border);
     notice->setHilight(border);
     notice->setTextFont(kNoticeBoxFont);
     notice->setTextAlignment(Control::TextAlign::LeftTop);
-    notice->setTextColor(kNoticeBoxTextColor);
+    notice->setTextColor(kTSLColorNewHighlight);
     _actionBar.addNotice(notice);
     _gui->addControlToFront(notice, IGUI::ControlCoordinates::Authored);
 }
@@ -578,12 +661,17 @@ std::optional<int> HUD::portraitMemberIndex(int portrait) const {
 void HUD::loadPausePanel() {
     _pauseGUI = _services.gui.guis.get(guiResRef("pause"), [this](IGUI &gui) {
         GameGUI::preload(gui);
+        // Laid out on the HUD's canvas, so the panel keeps its size against
+        // the HUD.
+        gui.setResolution(kHUDCanvasWidth, kHUDCanvasHeight);
         gui.setScaling(GUI::ScalingMode::PositionRelativeToCenter);
     });
     if (!_pauseGUI) {
         throw ResourceNotFoundException("GUI not found: " + guiResRef("pause"));
     }
     _pauseGUI->setEventListener(*this);
+    // The indicator never takes the keyboard.
+    followKeyboard(*_pauseGUI, {"BTN_UNPAUSE"});
     auto find = [this](const std::string &tag) { return _pauseGUI->findControl(tag); };
     _pauseControls.BTN_UNPAUSE = std::static_pointer_cast<Button>(find("BTN_UNPAUSE"));
     _pauseControls.LBL_PAUSEREASON = std::static_pointer_cast<Label>(find("LBL_PAUSEREASON"));
@@ -598,6 +686,11 @@ void HUD::loadPausePanel() {
         _game.togglePlayerPause();
     });
     _pauseLayoutReason.reset();
+}
+
+void HUD::hoverOnOpening(glm::ivec2 pointer) {
+    _pauseLayoutReason.reset();
+    GameGUI::hoverOnOpening(pointer);
 }
 
 bool HUD::isPausePanelShown() const {
@@ -657,7 +750,7 @@ void HUD::layoutPausePanel(PauseReason reason) {
             static_cast<int>(std::lround(authored.height * scale))};
     };
     auto textHeight = [](const Label &label) {
-        return label.textBlockHeight(std::max(1, static_cast<int>(label.textLines().size())));
+        return label.textBlockHeight(static_cast<int>(label.textLines().size()));
     };
     for (Control *control : {static_cast<Control *>(&root), static_cast<Control *>(&reasonLabel),
                              static_cast<Control *>(&pressLabel), static_cast<Control *>(&unpause)}) {
@@ -691,20 +784,22 @@ void HUD::layoutPausePanel(PauseReason reason) {
     panelExtent.height = last.top + last.height + static_cast<int>(std::lround(kPausePanelBottomPadding * scale));
     Control::Extent unpauseExtent {reasonExtent.left, reasonExtent.top, reasonExtent.width, panelExtent.height};
 
-    // Top-right, just under the menu bar; in a minigame, centred.
+    // Top-right, just under the menu bar unless the in-game GUI is hidden; in
+    // a minigame, centred.
     const int screenWidth = _game.options().graphics.width;
-    const auto &menuButton = _controls.BTN_EQU->extent();
-    panelExtent.top = menuButton.top + menuButton.height - 1;
+    panelExtent.top = 0;
+    if (!_game.feedbackOptions().hideInGameGui) {
+        const auto &menuButton = _controls.BTN_EQU->extent();
+        panelExtent.top = menuButton.top + menuButton.height - 1;
+    }
     if (minigame) {
         panelExtent.left = (screenWidth - panelExtent.width) / 2;
         panelExtent.top = (_game.options().graphics.height - panelExtent.height) / 2;
-    } else if (tsl) {
-        const float scalar = interfaceScalar(true, screenWidth);
-        panelExtent.top += static_cast<int>(kK2PausePanelTop * scalar);
-        panelExtent.left = static_cast<int>(static_cast<float>(screenWidth - panelExtent.width) - scalar * kK2PausePanelRight);
     } else {
-        panelExtent.top += kK1PausePanelMargin;
-        panelExtent.left = screenWidth - panelExtent.width - kK1PausePanelMargin;
+        const int top = tsl ? kK2PausePanelTop : kK1PausePanelMargin;
+        const int right = tsl ? kK2PausePanelRight : kK1PausePanelMargin;
+        panelExtent.top += static_cast<int>(std::lround(top * scale));
+        panelExtent.left = screenWidth - panelExtent.width - static_cast<int>(std::lround(right * scale));
     }
 
     auto place = [&panelExtent](Control::Extent extent) {
@@ -761,7 +856,7 @@ void HUD::presentAlignmentShift(const StatusSummaryBatch &batch) {
     }
     _services.game.guiSounds.play(_services.game.guiSounds.getAlignmentShift(light > dark));
     auto leader = _game.party().getLeader();
-    if (!leader->isPlayerCreated()) {
+    if (!leader || !leader->isPlayerCreated()) {
         return;
     }
     auto visual = std::make_shared<VisualEffect>(light > dark ? kLightSideVisual : kDarkSideVisual, false, _services);
@@ -816,6 +911,15 @@ void HUD::flashStatus(StatusSummaryCategory category) {
     label->get().setVisible(true);
 }
 
+void HUD::restartStatusSummaryWait() {
+    _statusSummaryWait = 0.0f;
+    _statusSummaryLongFrame = false;
+}
+
+bool HUD::isStatusSummaryShown() const {
+    return _statusSummary && _statusSummary->isVisible();
+}
+
 void HUD::resetStatusSummaryPresentation() {
     for (size_t i = 0; i < _statusFlashes.size(); ++i) {
         _statusFlashes[i].reset();
@@ -829,9 +933,10 @@ void HUD::resetStatusSummaryPresentation() {
 }
 
 void HUD::onClick(const std::string &control) {
-    // The pause, solo and stealth toggles click like checkboxes.
-    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH") {
-        _audioSource = _services.game.guiSounds.play(_services.game.guiSounds.getCheckboxCheck());
+    // The pause, solo and stealth toggles and TSL's weapon swap click like
+    // checkboxes.
+    if (control == "TB_PAUSE" || control == "TB_SOLO" || control == "TB_STEALTH" || control == "BTN_SWAPWEAPONS") {
+        playCheckBoxSound();
         return;
     }
     // An action slot sounds its own acceptance or rejection, with no click before it.
@@ -844,6 +949,18 @@ bool HUD::handle(const input::Event &event) {
     if (_statusSummary && _statusSummary->isVisible()) {
         return _statusSummary->handle(event);
     }
+    // In play the keys go to the game, not to the interface's controls.
+    if (event.type == input::EventType::KeyDown) {
+        return false;
+    }
+    // While the mouse turns the camera the pointer is hidden and on nothing:
+    // the HUD leaves what it was on, and the presses and turns of the wheel go
+    // to the camera and the leader, as the moves do.
+    if (_game.isMouseLooking() &&
+        (event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseWheel)) {
+        clearSelection();
+        return false;
+    }
     // The pause indicator is not modal: it takes only what lands on it. It is
     // laid out by the first update after play pauses.
     if (isPausePanelShown() && _pauseLayoutReason) {
@@ -855,25 +972,42 @@ bool HUD::handle(const input::Event &event) {
             return true;
         }
     }
-    // The HUD's controls come before the target menu floating over the world.
+    // The HUD's controls come before the world, and the target menu's
+    // controls, drawn over them, before both (holdsPointer).
     switch (event.type) {
     case input::EventType::MouseMotion: {
+        // The pointer on an action slot's frame is on that slot, unless a
+        // target menu control, drawn over it, takes it.
+        std::optional<size_t> slot;
+        if (!_select.controlAt(event.motion.x, event.motion.y)) {
+            slot = _actionBar.slotAt(event.motion.x, event.motion.y);
+        }
+        _actionBar.setPointedSlot(slot);
         if (holdsPointer(event.motion.x, event.motion.y)) {
             _select.clearHover();
             return _gui->handle(event);
         }
-        // Off the HUD's controls the HUD leaves the control it hovered, then
-        // the target menu takes the move.
-        const bool taken {_gui->handle(event)};
+        // Off the HUD's controls, or on a target menu control over them, the
+        // HUD leaves the control it hovered, then the target menu takes the
+        // move.
+        bool taken {false};
+        if (_select.controlAt(event.motion.x, event.motion.y)) {
+            _gui->clearSelection();
+        } else {
+            taken = _gui->handle(event);
+        }
         return _select.handle(event) || taken;
     }
     case input::EventType::MouseButtonDown:
         if (holdsPointer(event.button.x, event.button.y)) {
-            return _gui->handle(event);
+            // A left press off the HUD's buttons, on an action slot's frame
+            // or on plain art, is taken and does nothing.
+            return _gui->handle(event) || event.button.button == input::MouseButton::Left;
         }
-        // A press while the mouse turns the camera moves the leader; the
-        // hidden pointer clicks no HUD control.
-        if (event.button.button == input::MouseButton::Left && _game.isMouseLooking()) {
+        // A press on a target menu control goes to the menu alone; one on
+        // the target's name or health bar is left to the world, as a press
+        // on the target.
+        if (_select.controlAt(event.button.x, event.button.y)) {
             return _select.handle(event);
         }
         break;
@@ -883,7 +1017,12 @@ bool HUD::handle(const input::Event &event) {
     if (_select.handle(event)) {
         return true;
     }
-    return _gui->handle(event);
+    if (_gui->handle(event)) {
+        return true;
+    }
+    // The GUI leaves the wheel on an action slot's frame around its icon and
+    // arrows to the action bar.
+    return event.type == input::EventType::MouseWheel && _actionBar.handleFrameWheel(event.wheel);
 }
 
 bool HUD::holdsPointer(int x, int y) const {
@@ -893,10 +1032,119 @@ bool HUD::holdsPointer(int x, int y) const {
     if (isPausePanelShown() && _pauseLayoutReason && _pauseGUI && _pauseGUI->hasSelectableControlAt(x, y)) {
         return true;
     }
-    return _gui && _gui->hasSelectableControlAt(x, y);
+    // The target menu's controls are drawn over the HUD's and take the
+    // pointer before them; the gaps between its columns do not.
+    if (_select.controlAt(x, y)) {
+        return false;
+    }
+    if ((_gui && _gui->hasSelectableControlAt(x, y)) || _actionBar.slotAt(x, y)) {
+        return true;
+    }
+    // Plain art leaves the gaps between the menu's columns to the menu, so
+    // the pointer crossing it stays on it.
+    return _select.partAt(x, y) == TargetMenuPart::None && isPlainArtAt(x, y);
+}
+
+bool HUD::isPlainArtAt(int x, int y) const {
+    return std::any_of(_plainArt.begin(), _plainArt.end(), [x, y](const auto &art) {
+        return art->isVisible() && art->extent().contains(x, y);
+    });
+}
+
+void HUD::clearSelection() {
+    GameGUI::clearSelection();
+    if (_pauseGUI) {
+        _pauseGUI->clearSelection();
+    }
+    _actionBar.losePointer();
+    _select.clearHover();
+}
+
+TargetMenuPart HUD::targetMenuPartAt(int x, int y) const {
+    if (_game.isMouseLooking() || holdsPointer(x, y)) {
+        return TargetMenuPart::None;
+    }
+    return _select.partAt(x, y);
+}
+
+// A pending summary waits a quarter second after play is ready, and the wait
+// starts again whenever play is not ready, so a summary never comes between
+// two conversations, under a fade or while play does not have the keys. The
+// wait holds while the world is paused. A frame of a quarter second or more
+// does not count, so a hitch such as a load's leaves the wait as it was; a
+// run of them counts a quarter second each after the first, so the summary
+// still comes when every frame is that slow.
+bool HUD::statusSummaryDue(float dt) {
+    static constexpr float kStatusSummaryWait = 0.25f;
+    const bool longFrame = dt >= kStatusSummaryWait;
+    const bool slowFrames = longFrame && _statusSummaryLongFrame;
+    _statusSummaryLongFrame = longFrame;
+    const auto &pending = _game.statusSummary().pending();
+    const bool waiting = !pending.empty() || pending.levelUpSound || pending.questNewSound || pending.questCompleteSound;
+    const bool summaryShown = _statusSummary && _statusSummary->isVisible();
+    if (!waiting || summaryShown || !_game.statusSummaryMayCome() || _game.inputClass() != InputClass::Play) {
+        _statusSummaryWait = 0.0f;
+        return false;
+    }
+    if (_statusSummaryWait == 0.0f) {
+        _statusSummaryWait = kStatusSummaryWait;
+        return false;
+    }
+    if (_game.holdsWorld()) {
+        return false;
+    }
+    if (!longFrame) {
+        _statusSummaryWait -= dt;
+    } else if (slowFrames) {
+        _statusSummaryWait -= kStatusSummaryWait;
+    }
+    if (_statusSummaryWait > 0.0f) {
+        return false;
+    }
+    _statusSummaryWait = 0.0f;
+    return true;
+}
+
+void HUD::updateStatusSummary(float dt) {
+    auto &summary = _game.statusSummary();
+    if (!statusSummaryDue(dt)) {
+        // What is pending waits for play to settle.
+    } else if (_statusSummary && !_game.feedbackOptions().statusSummary) {
+        // With the summary option off, the pending rows only flash their
+        // indicators, the pending sounds play, and the batch is dropped.
+        // Credits that came back to where they were do not flash.
+        const auto &pending = summary.pending();
+        for (auto category : pending.activeCategories()) {
+            const bool creditsUnchanged =
+                category == StatusSummaryCategory::Credits && pending.entry(category).amount == 0;
+            if (pending.flashes(category) && !creditsUnchanged) {
+                flashStatus(category);
+            }
+        }
+        playSummarySounds(pending);
+        presentAlignmentShift(pending);
+        summary.discardPending();
+        _game.finishStatusSummaryCycle();
+    } else if (_statusSummary && _statusSummary->presentPending()) {
+        // The summary takes all input, releases included; steering stops. The
+        // menus have the keys while it shows, over play's HUD.
+        _game.stopMovement();
+        _game.pauseForStatusSummary();
+        _game.setInputClass(InputClass::Menu, false);
+        playSummarySounds(*summary.displayed());
+        presentAlignmentShift(*summary.displayed());
+    } else if (const auto sounds = summary.takeSoundBatch()) {
+        playSummarySounds(*sounds);
+        _game.finishStatusSummaryCycle();
+    }
 }
 
 void HUD::update(float dt) {
+    // The pointer is on nothing here while the mouse turns the camera, or
+    // while a box or a conversation's control over the HUD has it.
+    if (_game.isMouseLooking() || _game.hasModalPanel() || isStatusSummaryShown() || _game.isPointerOnConversation()) {
+        clearSelection();
+    }
     _gui->update(dt);
     // The toggle shows any pause, not only the player's.
     _controls.TB_PAUSE->setOn(_game.isPaused());
@@ -910,81 +1158,24 @@ void HUD::update(float dt) {
 
     // Module/script work is updated before the HUD. Snapshotting here gives
     // all status events in that batch one deterministic coalescing boundary,
-    // without a user-visible timer or synchronous popup from the mutation.
-    // A pending level-up chime plays when its batch is presented, or at once
-    // when the batch has nothing to show.
+    // without a synchronous popup from the mutation; what comes in during the
+    // wait joins the batch. A pending level-up chime plays when its batch is
+    // presented, or after the wait when the batch has nothing to show.
+    updateStatusSummary(dt);
+
     auto &summary = _game.statusSummary();
-    if (_statusSummary && !_game.feedbackOptions().statusSummary) {
-        // With the summary option off, the pending rows only flash their
-        // indicators, the pending sounds play, and the batch is dropped.
-        const auto &pending = summary.pending();
-        for (auto category : pending.activeCategories()) {
-            if (pending.flashes(category, _game.isTSL())) {
-                flashStatus(category);
-            }
-        }
-        playSummarySounds(pending);
-        presentAlignmentShift(pending);
-        const bool reported = !pending.empty();
-        summary.discardPending();
-        if (reported) {
-            _game.finishStatusSummaryCycle();
-        }
-    } else if (_statusSummary && _statusSummary->presentPending()) {
-        // The summary takes all input, releases included; steering stops.
-        _game.stopMovement();
-        playSummarySounds(*summary.displayed());
-        presentAlignmentShift(*summary.displayed());
-    } else if (const auto sounds = summary.takeSoundBatch()) {
-        playSummarySounds(*sounds);
-    }
-
     Party &party = _game.party();
-    std::vector<Label *> charLabels {
-        _controls.LBL_CHAR1.get(),
-        _controls.LBL_CHAR2.get(),
-        _controls.LBL_CHAR3.get()};
-    std::vector<Label *> backLabels {
-        _controls.LBL_BACK1.get(),
-        _controls.LBL_BACK2.get(),
-        _controls.LBL_BACK3.get()};
-    std::vector<Label *> lvlUpBgLabels {
-        _controls.LBL_LVLUPBG1.get(),
-        _controls.LBL_LVLUPBG2.get(),
-        _controls.LBL_LVLUPBG3.get()};
-    std::vector<Label *> levevlUpLabels {
-        _controls.LBL_LEVELUP1.get(),
-        _controls.LBL_LEVELUP2.get(),
-        _controls.LBL_LEVELUP3.get()};
-    std::array<Label *, 3> debilitatedLabels {
-        _controls.LBL_DEBILATATED1.get(),
-        _controls.LBL_DEBILATATED2.get(),
-        _controls.LBL_DEBILATATED3.get()};
-    std::array<ProgressBar *, 3> vitalityBars {
-        _controls.PB_VIT1.get(),
-        _controls.PB_VIT2.get(),
-        _controls.PB_VIT3.get()};
-    std::array<ProgressBar *, 3> forceBars {
-        _controls.PB_FORCE1.get(),
-        _controls.PB_FORCE2.get(),
-        _controls.PB_FORCE3.get()};
-
-    for (int i = 0; i < 3; ++i) {
-        Label &LBL_CHAR = *charLabels[i];
-        Label &LBL_BACK = *backLabels[i];
-        Label &LBL_LEVELUP = *levevlUpLabels[i];
-
-        Label *LBL_LVLUPBG;
-        if (!_game.isTSL()) {
-            LBL_LVLUPBG = lvlUpBgLabels[i];
-        }
-
+    for (int i = 0; i < static_cast<int>(_portraits.size()); ++i) {
+        const PortraitControls &portrait = _portraits[i];
         auto memberIndex = portraitMemberIndex(i);
         std::shared_ptr<Creature> member(memberIndex ? party.getMember(*memberIndex) : nullptr);
         if (member) {
-            LBL_CHAR.setVisible(true);
-            LBL_CHAR.setBorderFill(member->portraitResRefForGoodEvil());
-            LBL_BACK.setVisible(true);
+            portrait.button->setVisible(true);
+            portrait.portrait->setVisible(true);
+            portrait.portrait->setBorderFill(member->portraitResRefForGoodEvil());
+            // A tooltip shown keeps up with the member.
+            updatePortraitTooltip(i, *member);
+            portrait.back->setVisible(true);
             const PortraitState state = portraitState(*member);
             const bool levelUp = state == PortraitState::LevelUp;
             const bool debilitated = state == PortraitState::Debilitated;
@@ -994,43 +1185,47 @@ void HUD::update(float dt) {
                 summary.submitLevelUpSound();
                 member->setLevelUpChimeArmed(false);
             }
-            LBL_LEVELUP.setVisible(levelUp);
-            if (!_game.isTSL()) {
-                LBL_LVLUPBG->setVisible(levelUp);
+            portrait.levelUp->setVisible(levelUp);
+            if (portrait.levelUpBackground) {
+                portrait.levelUpBackground->setVisible(levelUp);
             }
-            debilitatedLabels[i]->setVisible(debilitated);
-            // A helpless leader says so on the combat line. Any member able
-            // to act, the leader included, returns it to the idle line, so
-            // it stays only while the whole party is helpless or fallen.
-            if (*memberIndex == 0 && debilitated) {
-                setCombatMessage(kLeaderDebilitatedCombatMessage);
+            portrait.debilitated->setVisible(debilitated);
+            // A helpless leader says so on the combat line until it can act
+            // again, whatever its companions can do.
+            if (*memberIndex == 0) {
+                const bool helpless = member->isDebilitated();
+                if (helpless && state != PortraitState::Down) {
+                    setCombatMessage(kLeaderDebilitatedCombatMessage);
+                } else if (!helpless && _combatMessageStrref == kLeaderDebilitatedCombatMessage) {
+                    setCombatMessage(party.idleCombatMessage());
+                }
             }
-            if (!member->isDebilitated() && _combatMessageStrref == kLeaderDebilitatedCombatMessage) {
-                setCombatMessage(party.idleCombatMessage());
+            portrait.vitality->setVisible(true);
+            portrait.vitality->setMaxValue(member->maxHitPoints());
+            portrait.vitality->setCurValue(member->currentHitPoints());
+            const bool poisoned {member->isPoisoned()};
+            if (_portraitPoisoned[i] != poisoned) {
+                _portraitPoisoned[i] = poisoned;
+                showVitalityPoisoned(*portrait.vitality, poisoned);
             }
-            int maxHitPoints = member->maxHitPoints();
-            vitalityBars[i]->setVisible(true);
-            vitalityBars[i]->setMaxValue(100);
-            vitalityBars[i]->setCurValue(maxHitPoints > 0
-                                             ? std::clamp(100 * member->currentHitPoints() / maxHitPoints, 0, 100)
-                                             : 0);
 
-            int forcePoints = member->maxForcePoints();
-            forceBars[i]->setVisible(forcePoints > 0);
-            forceBars[i]->setMaxValue(100);
-            forceBars[i]->setCurValue(forcePoints > 0
-                                          ? std::clamp(100 * member->currentForce() / forcePoints, 0, 100)
-                                          : 0);
+            portrait.force->setVisible(true);
+            showForcePoints(*portrait.force, member->currentForce(), member->maxForcePoints());
         } else {
-            LBL_CHAR.setVisible(false);
-            LBL_BACK.setVisible(false);
-            LBL_LEVELUP.setVisible(false);
-            if (!_game.isTSL()) {
-                LBL_LVLUPBG->setVisible(false);
+            // A portrait without a member is gone, its button and tooltip
+            // with it.
+            portrait.button->setVisible(false);
+            portrait.button->setTooltip(std::string());
+            _portraitTooltipSources[i] = {};
+            portrait.portrait->setVisible(false);
+            portrait.back->setVisible(false);
+            portrait.levelUp->setVisible(false);
+            if (portrait.levelUpBackground) {
+                portrait.levelUpBackground->setVisible(false);
             }
-            debilitatedLabels[i]->setVisible(false);
-            vitalityBars[i]->setVisible(false);
-            forceBars[i]->setVisible(false);
+            portrait.debilitated->setVisible(false);
+            portrait.vitality->setVisible(false);
+            portrait.force->setVisible(false);
         }
     }
 
@@ -1040,9 +1235,14 @@ void HUD::update(float dt) {
         refreshActionQueueItems();
     } else {
         toggleCombat(false);
+        // A timed line does not outlast the fight it came in.
+        endTimedCombatMessage();
     }
 
-    updateCombatMessage(dt);
+    // The combat line, the status flashes and a bark go by the world's clock,
+    // and so wait while play is paused.
+    const float worldStep = _game.worldClockStep();
+    updateCombatMessage(worldStep);
     for (size_t i = 0; i < _statusFlashes.size(); ++i) {
         const auto category = static_cast<StatusSummaryCategory>(i);
         auto label = statusFlashLabel(category);
@@ -1051,7 +1251,7 @@ void HUD::update(float dt) {
         }
         // An indicator other than the journal's sounds the new quest notice
         // as its flash gets under way; it plays with the next summary.
-        if (_statusFlashes[i].update(dt) && category != StatusSummaryCategory::Journal) {
+        if (_statusFlashes[i].update(worldStep) && category != StatusSummaryCategory::Journal) {
             summary.submitQuestSound(false);
         }
         label->get().setVisible(_statusFlashes[i].visible());
@@ -1059,24 +1259,35 @@ void HUD::update(float dt) {
 
     _select.update(dt);
     _actionBar.update(dt);
+    // The minimap's frame and button show with the minimap, and the bark
+    // bubble takes its width from whether it shows this frame.
+    const bool minimap {minimapShown()};
+    _controls.LBL_MAPBORDER->setVisible(minimap);
+    _controls.BTN_MINIMAP->setVisible(minimap);
+    _barkBubble->setMinimapVisible(minimap);
+    _barkBubble->update(worldStep);
+    // The banner goes under the bubble as it stands this frame.
     updateTransitionPresentation();
-    _barkBubble->update(dt);
     if (_statusSummary && _statusSummary->isVisible()) {
         _statusSummary->update(dt);
     }
-
-    // The minimap and its button show only while there is a map to show and
-    // the party's map isn't disabled.
-    const bool minimap = _game.map().isLoaded() && !_game.map().isDisabled();
-    _controls.LBL_MAPBORDER->setVisible(minimap);
-    _controls.BTN_MINIMAP->setVisible(minimap);
+    // The menu bar shows unless the feedback options hide the in-game GUI.
+    const bool menuBar = !_game.feedbackOptions().hideInGameGui;
+    for (const auto &control : std::initializer_list<std::shared_ptr<Control>> {
+             _controls.BTN_EQU, _controls.BTN_INV, _controls.BTN_CHAR, _controls.BTN_ABI, _controls.BTN_MSG,
+             _controls.BTN_JOU, _controls.BTN_MAP, _controls.BTN_OPT, _controls.LBL_MENUBG}) {
+        control->setVisible(menuBar);
+    }
+    // TSL's inventory and journal buttons pulse their fill while there is
+    // something new.
+    if (_game.isTSL()) {
+        _controls.BTN_INV->setBorderPulsing(false, _game.party().hasNewItems());
+        _controls.BTN_JOU->setBorderPulsing(false, _game.journal().hasNewEntries());
+    }
 
     if (_capturePresentation) {
         _controls.LBL_CHAR1->setVisible(true);
         _controls.LBL_BACK1->setVisible(true);
-        _controls.PB_HEALTH->setVisible(true);
-        _controls.PB_HEALTH->setMaxValue(100);
-        _controls.PB_HEALTH->setCurValue(65);
         _controls.PB_VIT1->setVisible(true);
         _controls.PB_VIT1->setMaxValue(100);
         _controls.PB_VIT1->setCurValue(65);
@@ -1132,6 +1343,8 @@ void HUD::updateTransitionPresentation() {
     } else {
         _areaTransition->hide();
     }
+    // While a bark shows, the banner stands under its bubble.
+    _areaTransition->setTop(_barkBubble->shownBottom());
 }
 
 std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
@@ -1153,30 +1366,60 @@ std::optional<TransitionPortal> HUD::currentTransitionCandidate() const {
     }
     auto &graphicsCamera = *cameraSceneNode->camera();
 
-    TransitionView view;
-    view.leaderPosition = leader->position();
-    view.cameraViewProjection = graphicsCamera.projection() * graphicsCamera.view();
+    // The sight runs from the leader along the camera's view across the
+    // ground.
+    const glm::mat4 &view = graphicsCamera.view();
+    const glm::vec2 forward(-view[0][2], -view[1][2]);
+    if (glm::dot(forward, forward) == 0.0f) {
+        return std::nullopt;
+    }
+    TransitionSight sight;
+    sight.leaderPosition = leader->position();
+    sight.direction = glm::normalize(forward);
 
-    return pickTransitionPortal(module->area()->transitionPresentationPortals(), view);
+    // The point found must be in the leader's sight from its head, past
+    // nothing in the scene and no closed door, see-through or not. The ground
+    // between them does not count.
+    const Area &area = *module->area();
+    auto visible = [&](const TransitionPortal &portal, const glm::vec3 &point) {
+        const glm::vec3 &position = leader->position();
+        const float eyeHeight = position.z + leader->headHeight();
+        const glm::vec3 eye(position.x, position.y, eyeHeight);
+        const glm::vec3 to(point.x, point.y, eyeHeight);
+        std::optional<std::reference_wrapper<const Object>> target;
+        const auto object = _game.getObjectById(portal.objectId);
+        if (object) {
+            target = *object;
+        }
+        return area.isEyeLineClear(eye, to, *leader, target) &&
+               !area.isClosedDoorBetween(eye, to);
+    };
+    return pickTransitionPortal(area.transitionPresentationPortals(), sight, visible);
 }
 
 void HUD::render() {
-    _gui->render();
-    if (isPausePanelShown() && _pauseLayoutReason) {
-        _pauseGUI->render();
+    // The minimap lies under its frame.
+    if (minimapShown()) {
+        renderMinimap();
     }
-
-    renderEffectStacks();
-    renderMinimap();
-
+    _gui->render();
 
     _barkBubble->render();
     if (_areaTransition && _areaTransition->isVisible()) {
         _areaTransition->render();
     }
+    // The target menu is drawn over the action bar, as it takes the pointer
+    // before it, and the floating text and the portraits' effects over the
+    // menu.
+    _actionBar.render();
     _select.render(_actionBar.isLeaderDown());
-    _actionBar.render(_gui->scale());
     _game.floatingText().render();
+    renderEffectStacks();
+    // The pause indicator is drawn over the rest, the target menu included,
+    // as it takes the pointer before them.
+    if (isPausePanelShown() && _pauseLayoutReason) {
+        _pauseGUI->render();
+    }
 }
 
 void HUD::renderModal() {
@@ -1185,6 +1428,13 @@ void HUD::renderModal() {
     }
 }
 
+bool HUD::minimapShown() const {
+    auto module = _game.module();
+    return _game.feedbackOptions().miniMap && module && module->area() && !module->area()->hasMinigame() &&
+           _game.map().isLoaded() && !_game.map().isDisabled();
+}
+
+// The map is drawn inside the frame's view.
 void HUD::renderMinimap() {
     const Control::Extent &extent = _controls.LBL_MAPVIEW->extent();
 
@@ -1194,20 +1444,223 @@ void HUD::renderMinimap() {
     bounds[2] = static_cast<float>(extent.width);
     bounds[3] = static_cast<float>(extent.height);
 
-    std::shared_ptr<Area> area(_game.module()->area());
     // The frame is a control and scales with the layout; the map drawn inside
     // it is not, so it has to be told.
     _game.map().render(Map::Mode::Minimap, bounds, _gui->scale(), _gui->pulsingAlpha());
 }
 
+// Tooltips
+
+/**
+ * The tooltips of the HUD's other buttons, set after the page buttons'. On
+ * TSL the HUD's messages button has a string of its own.
+ */
+static constexpr std::array<ControlTooltip, 7> kHUDTooltipsK1 {{
+    {"BTN_MINIMAP", 48221, InputEvents::mapPage},
+    {"TB_PAUSE", 48019, InputEvents::pause},
+    {"TB_SOLO", 48035, InputEvents::soloMode},
+    {"TB_STEALTH", 247, InputEvents::stealth},
+    {"BTN_CLEARONE", 48456, InputEvents::clearOneAction},
+    {"BTN_CLEARONE2", 48456, InputEvents::clearOneAction},
+    {"BTN_CLEARALL", 48518, InputEvents::cancelCombat},
+}};
+static constexpr std::array<ControlTooltip, 9> kHUDTooltipsTSL {{
+    {"BTN_MINIMAP", 32181, InputEvents::mapPage},
+    {"BTN_MSG", 124289, InputEvents::messagesPage},
+    {"TB_PAUSE", 48798, InputEvents::pause},
+    {"TB_SOLO", 48799, InputEvents::soloMode},
+    {"TB_STEALTH", 247, InputEvents::stealth},
+    {"BTN_CLEARONE", 48800, InputEvents::clearOneAction},
+    {"BTN_CLEARONE2", 48800, InputEvents::clearOneAction},
+    {"BTN_CLEARALL", 109864, InputEvents::cancelCombat},
+    {"BTN_SWAPWEAPONS", 49127, InputEvents::switchWeapons},
+}};
+
+/** A bar's tooltip by its place in the row: its string and the input event whose key it names. */
+struct BarTooltip {
+    int strRef;
+    int inputEvent;
+};
+
+static constexpr std::array<BarTooltip, 7> kBarTooltipsK1 {{
+    {48486, InputEvents::personalPowerAction},
+    {48291, InputEvents::personalMedicalAction},
+    {48299, InputEvents::personalOtherAction},
+    {48295, InputEvents::personalMinesAction},
+    {48303, InputEvents::targetLeftAction},
+    {48307, InputEvents::targetMiddleAction},
+    {48311, InputEvents::targetRightAction},
+}};
+static constexpr std::array<BarTooltip, 9> kBarTooltipsTSL {{
+    {48803, InputEvents::personalPowerAction},
+    {48804, InputEvents::personalMedicalAction},
+    {48805, InputEvents::personalOtherAction},
+    {48806, InputEvents::personalMinesAction},
+    {125001, kNoInputEvent},
+    {125002, kNoInputEvent},
+    {48792, InputEvents::targetLeftAction},
+    {48807, InputEvents::targetMiddleAction},
+    {48808, InputEvents::targetRightAction},
+}};
+/** The bars of the target row, which take the last places' tooltips. */
+static constexpr int kTargetBarCount = 3;
+/** The tooltips of a bar's arrows, which scroll it up and down. */
+static constexpr BarTooltip kBarUpTooltipK1 {48465, InputEvents::actionMenuUp};
+static constexpr BarTooltip kBarDownTooltipK1 {48466, InputEvents::actionMenuDown};
+static constexpr BarTooltip kBarUpTooltipTSL {48784, InputEvents::actionMenuUp};
+static constexpr BarTooltip kBarDownTooltipTSL {48802, InputEvents::actionMenuDown};
+
+/** What the line that tooltips show at once says. */
+static constexpr int kTooltipMessageStrRefK1 = 48458;
+static constexpr int kTooltipMessageStrRefTSL = 48972;
+static constexpr char kTooltipMessageTag[] = "LBL_TOOLTIPMSG";
+
+/** The names of a party portrait's tooltip lines. */
+static constexpr int kVitalityStrRef = 1061;
+static constexpr int kForceStrRef = 1060;
+static constexpr int kLevelStrRef = 32154;
+static constexpr int kNextLevelStrRefK1 = 48459;
+static constexpr int kNextLevelStrRefTSL = 109865;
+
+// The page buttons have the in-game menu's tooltips, the other buttons the
+// HUD's. The bars of the action row, KotOR's four and TSL's six, have the
+// tooltips of their places from the first, the target row's three those of
+// the last three places; every bar's arrows have theirs.
+void HUD::loadTooltips() {
+    const bool tsl = _game.isTSL();
+    auto setTooltip = [this](const std::string &tag, int strRef, int inputEvent) {
+        setControlTooltip(tag, _game.tooltipText(strRef, inputEvent));
+    };
+    auto setControlTooltips = [&setTooltip](const auto &tooltips) {
+        for (const ControlTooltip &tooltip : tooltips) {
+            setTooltip(tooltip.tag, tooltip.strRef, tooltip.inputEvent);
+        }
+    };
+    auto setBarTooltips = [&setTooltip](const auto &bars, const BarTooltip &up, const BarTooltip &down) {
+        auto setRow = [&](const char *row, int count, int first) {
+            for (int i = 0; i < count; ++i) {
+                const BarTooltip &bar = bars[first + i];
+                setTooltip(str(boost::format("LBL_%s%d") % row % i), bar.strRef, bar.inputEvent);
+                setTooltip(str(boost::format("BTN_%sUP%d") % row % i), up.strRef, up.inputEvent);
+                setTooltip(str(boost::format("BTN_%sDOWN%d") % row % i), down.strRef, down.inputEvent);
+            }
+        };
+        setRow("ACTION", static_cast<int>(bars.size()) - kTargetBarCount, 0);
+        setRow("TARGET", kTargetBarCount, static_cast<int>(bars.size()) - kTargetBarCount);
+    };
+    if (tsl) {
+        setControlTooltips(kPageButtonTooltipsTSL);
+        setControlTooltips(kHUDTooltipsTSL);
+        setBarTooltips(kBarTooltipsTSL, kBarUpTooltipTSL, kBarDownTooltipTSL);
+    } else {
+        setControlTooltips(kPageButtonTooltipsK1);
+        setControlTooltips(kHUDTooltipsK1);
+        setBarTooltips(kBarTooltipsK1, kBarUpTooltipK1, kBarDownTooltipK1);
+    }
+}
+
+// The line has the combat line's place and look; the HUD places it again
+// whenever it lays its controls out.
+void HUD::loadTooltipMessage() {
+    auto &combatLine = *_controls.LBL_CMBTMODEMSG;
+    _tooltipMessage = std::shared_ptr<Control>(_gui->newControl(ControlType::Label, kTooltipMessageTag));
+    _tooltipMessage->setText(combatLine.text());
+    _tooltipMessage->setTextMessage(_services.resource.strings.getText(
+        _game.isTSL() ? kTooltipMessageStrRefTSL : kTooltipMessageStrRefK1));
+    _tooltipMessage->setVisible(false);
+    auto place = [this]() {
+        auto &combatLine = *_controls.LBL_CMBTMODEMSG;
+        _tooltipMessage->setExtent(combatLine.extent());
+        // The frame is copied as drawn, so its scale is set before it.
+        _tooltipMessage->setPresentationScale(combatLine.frameScale() / _gui->borderScale());
+        if (combatLine.hasBorder()) {
+            _tooltipMessage->setBorder(combatLine.border());
+        }
+        _tooltipMessage->setScale(combatLine.scale());
+    };
+    place();
+    _tooltipMessage->setOnLayoutRefreshed(place);
+    _gui->addControlToBack(_tooltipMessage, IGUI::ControlCoordinates::Screen);
+}
+
+void HUD::showTooltipMessage(bool shown) {
+    _tooltipMessageShown = shown;
+    _tooltipMessage->setVisible(shown);
+}
+
+bool HUD::PortraitTooltipSource::operator==(const PortraitTooltipSource &other) const {
+    return std::tie(member, firstName, lastName, currentHitPoints, maxHitPoints, currentForce, maxForce, level, xp) ==
+           std::tie(other.member, other.firstName, other.lastName, other.currentHitPoints, other.maxHitPoints,
+                    other.currentForce, other.maxForce, other.level, other.xp);
+}
+
+void HUD::updatePortraitTooltip(int index, const Creature &member) {
+    PortraitTooltipSource source {&member, member.firstName(), member.lastName(), member.currentHitPoints(),
+                                  member.maxHitPoints(), member.currentForce(), member.maxForcePoints(),
+                                  member.attributes().getAggregateLevel(), member.xp()};
+    if (_portraitTooltipSources[index] == source) {
+        return;
+    }
+    _portraitTooltipSources[index] = std::move(source);
+    _portraits[index].button->setTooltip(portraitTooltip(member));
+}
+
+void HUD::fitPortraits() {
+    for (const auto &portrait : _portraits) {
+        // The box is told of the controls alone, which outlive the HUD in the
+        // GUI cache as it does.
+        auto fit = [box = portrait.back, fitted = std::array<Control *, 5> {
+                                             portrait.button, portrait.portrait, portrait.levelUp,
+                                             portrait.levelUpBackground, portrait.debilitated}]() {
+            for (auto *control : fitted) {
+                if (control) {
+                    fitInBox(*control, *box);
+                }
+            }
+        };
+        fit();
+        portrait.back->setOnLayoutRefreshed(std::move(fit));
+    }
+}
+
+void HUD::bindPortraits() {
+    const auto &c = _controls;
+    _portraits = {{
+        {c.BTN_CHAR1.get(), c.LBL_CHAR1.get(), c.LBL_BACK1.get(), c.LBL_LEVELUP1.get(), c.LBL_LVLUPBG1.get(),
+         c.LBL_DEBILATATED1.get(), c.PB_VIT1.get(), c.PB_FORCE1.get()},
+        {c.BTN_CHAR2.get(), c.LBL_CHAR2.get(), c.LBL_BACK2.get(), c.LBL_LEVELUP2.get(), c.LBL_LVLUPBG2.get(),
+         c.LBL_DEBILATATED2.get(), c.PB_VIT2.get(), c.PB_FORCE2.get()},
+        {c.BTN_CHAR3.get(), c.LBL_CHAR3.get(), c.LBL_BACK3.get(), c.LBL_LEVELUP3.get(), c.LBL_LVLUPBG3.get(),
+         c.LBL_DEBILATATED3.get(), c.PB_VIT3.get(), c.PB_FORCE3.get()},
+    }};
+}
+
+std::string HUD::portraitTooltip(const Creature &member) const {
+    auto &strings = _services.resource.strings;
+    const bool tsl = _game.isTSL();
+    const auto needed = member.getNeededXP();
+    // The experience still needed; none at the level cap, whose amount no
+    // experience reaches.
+    const bool reachable = needed && *needed != Creature::kUnreachableExperience;
+    const int64_t nextLevel = reachable ? std::max<int64_t>(0, static_cast<int64_t>(*needed) - member.xp()) : 0;
+    std::string text = str(boost::format("%s %s\n%s: %d/%d") % member.firstName() % member.lastName() %
+                           strings.getText(kVitalityStrRef) % member.currentHitPoints() % member.maxHitPoints());
+    // A member without Force has no Force line.
+    if (member.maxForcePoints() != 0) {
+        text += str(boost::format("\n%s: %d/%d") % strings.getText(kForceStrRef) % member.currentForce() % member.maxForcePoints());
+    }
+    text += str(boost::format("\n%s: %d\n%s: %d") % strings.getText(kLevelStrRef) % member.attributes().getAggregateLevel() %
+                strings.getText(tsl ? kNextLevelStrRefTSL : kNextLevelStrRefK1) % nextLevel);
+    return text;
+}
+
+// END Tooltips
+
 // Combat-mode lines
 
 /** The seconds a timed combat-mode line is shown. */
 static constexpr float kCombatMessageDuration = 2.5f;
-static const glm::vec3 kCombatMessageColor {0.7f, 0.7f, 0.6f};
 
-/** The leader moves where the player sent it. */
-static constexpr int kMovingCombatMessage = 42476;
 /** Another line KotOR draws in the moving line's green. */
 static constexpr int kGreenCombatMessage = 42478;
 /** The leader cannot get around a creature in its way. */
@@ -1215,21 +1668,21 @@ static constexpr int kCannotGetAroundCombatMessage = 47859;
 /** TSL draws every combat-mode line in one colour; KotOR colours it by line. */
 static glm::vec3 combatMessageColor(bool tsl, int strref, int idle) {
     if (tsl) {
-        return kCombatMessageColor;
+        return kTSLColorNewHighlight;
     }
     if (strref == idle) {
-        return {0.74f, 0.11f, 0.0f}; // red
+        return kColorRed;
     }
     switch (strref) {
     case kLeaderDebilitatedCombatMessage:
-        return {0.98f, 0.45f, 0.0f}; // orange
-    case kMovingCombatMessage:
+        return kColorOrange;
+    case Party::kMovingCombatMessage:
     case kGreenCombatMessage:
-        return {0.28f, 0.92f, 0.11f}; // green
+        return kColorGreen;
     case kCannotGetAroundCombatMessage:
-        return {0.95f, 0.0f, 0.85f}; // purple
+        return kColorPurple;
     default:
-        return {0.0f, 0.66f, 0.98f}; // blue
+        return kK1ColorBlue;
     }
 }
 
@@ -1239,7 +1692,7 @@ void HUD::setCombatMessage(int strref) {
     }
     const int idle = _game.party().idleCombatMessage();
     // Lines about the leader's movement give way to an autopause.
-    const bool movement = strref == kMovingCombatMessage ||
+    const bool movement = strref == Party::kMovingCombatMessage ||
                           strref == Party::kMovingToAttackCombatMessage ||
                           strref == kCannotGetAroundCombatMessage;
     if (movement && _game.isAutoPaused()) {
@@ -1247,7 +1700,7 @@ void HUD::setCombatMessage(int strref) {
     }
     const bool persistent = strref == idle ||
                             strref == kLeaderDebilitatedCombatMessage ||
-                            strref == kMovingCombatMessage ||
+                            strref == Party::kMovingCombatMessage ||
                             strref == Party::kMovingToAttackCombatMessage;
     auto &label = *_controls.LBL_CMBTMODEMSG;
     label.setTextColor(combatMessageColor(_game.isTSL(), strref, idle));
@@ -1270,31 +1723,63 @@ void HUD::updateCombatMessage(float dt) {
             std::min(1.0f, 2.0f * _combatMessageRemaining / _combatMessageDuration));
         return;
     }
+    endTimedCombatMessage();
+}
+
+void HUD::endTimedCombatMessage() {
+    if (_combatMessageDuration <= 0.0f) {
+        return;
+    }
     _combatMessageRemaining = 0.0f;
     setCombatMessage(_game.party().idleCombatMessage());
 }
 
 // END Combat-mode lines
 
+void HUD::clearAllActions() {
+    const auto leader = _game.party().getLeader();
+    if (!leader) {
+        return;
+    }
+    leader->setPartyCombatMode(false);
+    _game.combat().clearAllOrders(*leader);
+    _actionBar.clearRejection();
+    _select.restartCombatSwell();
+}
+
+void HUD::pressTargetActionKey(int column) {
+    if (_game.alternateActionsHeld()) {
+        _select.stepColumn(column);
+    } else {
+        _select.useColumn(column);
+    }
+}
+
+void HUD::pressPersonalActionKey(int bar) {
+    if (_game.alternateActionsHeld()) {
+        _actionBar.stepSlot(bar);
+    } else {
+        _actionBar.useSlot(bar);
+    }
+}
+
 void HUD::toggleCombat(bool enabled) {
     _controls.BTN_CLEARALL->setVisible(enabled);
     _controls.BTN_CLEARONE->setVisible(enabled);
     _controls.BTN_CLEARONE2->setVisible(enabled);
-    _controls.LBL_CMBTMODEMSG->setVisible(enabled);
-    _controls.LBL_CMBTMSGBG->setVisible(enabled);
+    // The line that tooltips show at once takes the combat line's place.
+    _controls.LBL_CMBTMODEMSG->setVisible(enabled && !_tooltipMessageShown);
+    _controls.LBL_CMBTMSGBG->setVisible(enabled || _tooltipMessageShown);
     _controls.LBL_QUEUE0->setVisible(enabled);
     _controls.LBL_QUEUE1->setVisible(enabled);
     _controls.LBL_QUEUE2->setVisible(enabled);
     _controls.LBL_QUEUE3->setVisible(enabled);
 
-    if (_game.isTSL()) {
-        // The first two TSL backings are persistent HUD art. The third is the
-        // combat-sequence extension and follows combat visibility.
-        _controls.LBL_COMBATBG3->setVisible(enabled);
-    } else {
+    // TSL's layout has the third backing alone.
+    _controls.LBL_COMBATBG3->setVisible(enabled);
+    if (!_game.isTSL()) {
         _controls.LBL_COMBATBG1->setVisible(enabled);
         _controls.LBL_COMBATBG2->setVisible(enabled);
-        _controls.LBL_COMBATBG3->setVisible(enabled);
     }
 }
 
@@ -1364,7 +1849,8 @@ void HUD::refreshActionQueueItems() const {
     // under way, shows the entry last handed on: an attack as that entry, a cast
     // or item use as itself. Without one an attack shows nothing. The
     // dispatcher then shows each entry still pending, or with none pending
-    // and nothing shown yet, the attack its round serves.
+    // and nothing shown yet, the entry last handed on, if it is still held, or
+    // the attack its round serves.
     SmallVector<Combat::PendingEntry, kActionQueueSize> pending;
     _game.combat().pendingScheduled(*leader, pending);
     bool currentShown = false;
@@ -1391,7 +1877,7 @@ void HUD::refreshActionQueueItems() const {
         }
         if (pending.empty()) {
             if (!currentShown) {
-                show(namedIcon(g_attackIcon));
+                show(current ? roundActionIcon(*current, dispatcher) : namedIcon(g_attackIcon));
             }
             continue;
         }
@@ -1409,10 +1895,6 @@ void HUD::refreshActionQueueItems() const {
 
 void HUD::renderEffectStacks() {
     Party &party = _game.party();
-    const std::array<Label *, 3> portraits {
-        _controls.LBL_BACK1.get(),
-        _controls.LBL_BACK2.get(),
-        _controls.LBL_BACK3.get()};
     const std::array<Label *, 3> beneficialIcons {
         _controls.LBL_CMBTEFCTINC1.get(),
         _controls.LBL_CMBTEFCTINC2.get(),
@@ -1425,7 +1907,7 @@ void HUD::renderEffectStacks() {
     auto &options = _game.options().graphics;
     glm::ivec2 screenSize {options.width, options.height};
     const glm::ivec2 &controlOffset = _gui->controlOffset();
-    const float scalar = interfaceScalar(_game.isTSL(), screenSize.x);
+    const float scale = _gui->scale();
     auto &context = _services.graphics.context;
 
     _gui->withRenderPass([&](scene::IRenderPass &pass) {
@@ -1439,12 +1921,12 @@ void HUD::renderEffectStacks() {
                 continue;
             }
             const bool leader = *memberIndex == 0;
-            const auto &portrait = portraits[portraitIndex]->extent();
+            const auto &portrait = _portraits[portraitIndex].portrait->extent();
             auto counts = member->effectStackCounts();
             renderEffectStack(*beneficialIcons[portraitIndex], portrait, counts.positive, leader, true,
-                              scalar, screenSize, controlOffset, pass, context);
+                              scale, screenSize, controlOffset, pass, context);
             renderEffectStack(*harmfulIcons[portraitIndex], portrait, counts.negative, leader, false,
-                              scalar, screenSize, controlOffset, pass, context);
+                              scale, screenSize, controlOffset, pass, context);
         }
     });
 }

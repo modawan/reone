@@ -24,6 +24,15 @@ namespace resource {
 class Gff;
 
 struct GVT {
+    /** A number is stored in a signed byte. */
+    static constexpr int kMinNumber = -128;
+    static constexpr int kMaxNumber = 127;
+
+    /** The number a stored byte holds, read as two's complement whatever the compiler's char. */
+    static constexpr int numberFromByte(uint8_t byte) {
+        return byte <= kMaxNumber ? byte : byte - (kMaxNumber - kMinNumber + 1);
+    }
+
     using Boolean = std::pair<std::string, bool>;
     using Number = std::pair<std::string, int>;
     using String = std::pair<std::string, std::string>;

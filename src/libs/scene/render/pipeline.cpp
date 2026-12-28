@@ -34,6 +34,15 @@ namespace reone {
 
 namespace scene {
 
+void RenderPipelineBase::fitShadowMap(Texture &depth, int unit) {
+    const int size = _options.shadowResolution;
+    if (depth.width() == size) {
+        return;
+    }
+    _context.bindTexture(depth, unit);
+    depth.clear(size, size, depth.pixelFormat(), static_cast<int>(depth.layers().size()), true);
+}
+
 void RenderPipelineBase::applyBoxBlur(Texture &srcTexture, Framebuffer &dst, const glm::ivec2 &size) {
     _context.useProgram(_shaderRegistry.get(ShaderProgramId::postBoxBlur4));
     _context.bindDrawFramebuffer(dst, {0});

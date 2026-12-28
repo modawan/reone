@@ -118,7 +118,7 @@ TEST_F(SPItemPresentation, sp_backing_applies_the_real_equipment_presenters_sele
     player->addItem(second);
     ScreenResources guis(options, scene, graphics, resources);
     auto backing = newEquipmentMenuBacking(game, engine.services());
-    Equipment screen(GameID::KotOR, options, services(guis), resources.services().strings, backing, []() {});
+    Equipment screen(GameID::KotOR, options, services(guis), backing, []() {});
     screen.init();
     screen.openItems();
     auto list = std::static_pointer_cast<ListBox>(guis.screens.at("equip")->findControl("LB_ITEMS"));

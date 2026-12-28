@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <gmock/gmock.h>
 
 #include "reone/game/animations.h"
@@ -39,6 +40,7 @@
 #include "reone/game/projectiles.h"
 #include "reone/game/reputes.h"
 #include "reone/game/surfaces.h"
+#include "reone/game/turret.h"
 #include "reone/game/types.h"
 #include "reone/game/visualeffects.h"
 #include "reone/system/exception/notimplemented.h"
@@ -50,6 +52,10 @@ namespace resource {
 class Gff;
 struct SaveSlotDescriptor;
 class SaveWorkingState;
+
+namespace generated {
+struct ARE;
+}
 
 }
 
@@ -69,12 +75,14 @@ class Creature;
 struct Pathfinder;
 class Door;
 class Game;
+class LoadScreenHints;
 class Item;
 class Placeable;
 class Module;
 class SaveLoad;
 class Sound;
 class MainMenu;
+class PartySelection;
 class Conversation;
 class DialogGUI;
 class HUD;
@@ -84,6 +92,7 @@ class Trigger;
 struct SerializedIdentityContext;
 struct SaveOrchestrationSeams;
 struct SaveResult;
+struct SavedGame;
 
 class MockCameraStyles : public ICameraStyles, boost::noncopyable {
 public:
@@ -149,8 +158,9 @@ public:
     MOCK_METHOD(int, getLevelUpChoiceCount, (const CreatureAttributes &attributes, const CreatureClass &clazz), (const override));
     MOCK_METHOD(std::vector<FeatType>, getChoosableFeats, (const FeatChoice &choice), (const override));
     MOCK_METHOD(bool, hasPrerequisites, (FeatType type, const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats, const std::set<FeatType> &chosen), (const override));
-    MOCK_METHOD(std::vector<FeatDisplayEntry>, getLevelUpDisplayEntries, (const CreatureAttributes &attributes, const CreatureClass &clazz), (const override));
-    MOCK_METHOD(std::vector<FeatType>, addGrantedFeats, (CreatureAttributes & attributes, RacialType race, int experience, const std::string &tag, bool newCharacter), (const override));
+    MOCK_METHOD(std::vector<FeatChartRow>, getFeatChart, (const CreatureAttributes &attributes, const CreatureClass &clazz, const std::string &tag, bool bonus), (const override));
+    MOCK_METHOD(std::vector<FeatChartRow>, getOwnedFeatChart, (const CreatureAttributes &attributes, const std::set<FeatType> &effectFeats), (const override));
+    MOCK_METHOD(std::vector<FeatType>, addGrantedFeats, (CreatureAttributes & attributes, std::optional<RacialType> race, int experience, const std::string &tag, bool newCharacter), (const override));
 };
 
 class MockFootstepSounds : public IFootstepSounds, boost::noncopyable {
@@ -183,6 +193,7 @@ public:
     MOCK_METHOD(GUISound, getAlignmentShift, (bool light), (const override));
     MOCK_METHOD(GUISound, getPanelAdded, (), (const override));
     MOCK_METHOD(GUISound, getPanelRemoved, (), (const override));
+    MOCK_METHOD(GUISound, getMessageBoxOpened, (bool withCancel), (const override));
     MOCK_METHOD(std::shared_ptr<audio::AudioSource>, play, (GUISound sound), (override));
 };
 
@@ -191,8 +202,6 @@ public:
     MockPortraits();
     ~MockPortraits() override;
 
-    MOCK_METHOD(std::shared_ptr<graphics::Texture>, getTextureByIndex, (int index), (const override));
-    MOCK_METHOD(std::shared_ptr<graphics::Texture>, getTextureByAppearance, (int appearance), (const override));
     MOCK_METHOD(const std::vector<Portrait> &, portraits, (), (const override));
 
 private:
@@ -206,6 +215,7 @@ public:
 
     MOCK_METHOD(State, baseState, (), (const override));
     MOCK_METHOD(State, state, (), (const override));
+    MOCK_METHOD(size_t, factionCount, (), (const override));
     MOCK_METHOD(std::optional<State>, parse, (const resource::Gff &gff), (const override));
     MOCK_METHOD(void, replace, (State state), (override));
     MOCK_METHOD(int, getReputation, (Faction sourceFaction, Faction targetFaction), (const override));
@@ -232,9 +242,10 @@ public:
     MOCK_METHOD(std::shared_ptr<Spell>, get, (SpellType type), (const override));
     MOCK_METHOD(const RangeRow &, range, (int row), (const override));
     MOCK_METHOD((std::optional<std::reference_wrapper<const RangeRow>>), findRange, (int row), (const override));
+    MOCK_METHOD(std::vector<PowerChartRow>, getPowerChart, (const CreatureClass &clazz), (const override));
+    MOCK_METHOD(std::vector<PowerChartRow>, getKnownPowerChart, ((const std::function<bool(const Spell &)> &known), bool secretPowers), (const override));
     MOCK_METHOD(bool, isLevelUpCandidate, (SpellType type, const CreatureAttributes &attributes, const CreatureClass &clazz, const std::set<SpellType> &chosen), (const override));
     MOCK_METHOD(std::vector<SpellType>, getLevelUpCandidates, (const CreatureAttributes &attributes, const CreatureClass &clazz, const std::set<SpellType> &chosen), (const override));
-    MOCK_METHOD(std::vector<SpellDisplayEntry>, getLevelUpDisplayEntries, (const CreatureAttributes &attributes, const CreatureClass &clazz, const std::set<SpellType> &chosen, bool ownedForms), (const override));
     MOCK_METHOD(std::vector<SpellType>, addGrantedPowers, (CreatureAttributes & attributes), (const override));
 
 private:
@@ -311,6 +322,12 @@ public:
 class TestGameModule : boost::noncopyable {
 public:
     static std::pair<std::string, std::string> scheduledTransition(const Game &game);
+    static std::optional<Turret::BulletHit> bulletHits(const Turret &turret, const Turret::Bullet &bullet, const Turret::Actor &target, float dt) {
+        return turret.bulletHits(bullet, target, dt);
+    }
+    static std::shared_ptr<scene::ModelSceneNode> acquireBulletNode(Turret &turret, const std::string &resRef) { return turret.acquireBulletNode(resRef); }
+    static void detachFromTrack(Turret &turret, Turret::Follower &follower) { turret.detachFromTrack(follower); }
+    static void releaseFollowerNodes(Turret &turret, Turret::Follower &follower) { turret.releaseFollowerNodes(follower); }
     static void configurePazaak(
         Game &game,
         bool guiLoadSucceeds,
@@ -319,11 +336,25 @@ public:
         PazaakSession::MainDeckFactory mainDeckFactory,
         std::function<void(const std::string &, uint32_t)> continuation);
     static void setCurrentScreen(Game &game, int screen);
+    static void updateDeferredAutoPause(Game &game, float dt);
+    static void updateMusic(Game &game, float frameTime);
+    static void setPartyCombatMode(Game &game, bool combatMode);
+    static std::shared_ptr<Object> takeSightedTarget(
+        Game &game,
+        const std::vector<std::shared_ptr<Object>> &enemiesInView,
+        const Creature &leader,
+        const Area &area);
     static void setConversation(Game &game, Conversation *conversation);
     /** Let conversations speak at once, as a second after arriving in a module. */
     static void letConversationsSpeak(Game &game);
+    static void holdConversations(Game &game);
+    static void takeConversationCamera(Game &game);
     static void setDialogGUI(Game &game, std::unique_ptr<DialogGUI> dialog);
     static void raiseTimingDiscontinuity(Game &game);
+    static int loadFrames(const Game &game);
+    /** Retires the active module alone, as a load does once its source is left. */
+    static void retireActiveModule(Game &game);
+    static std::chrono::steady_clock::duration longestLoadGap(const Game &game);
     static void initConsole(Game &game);
     static void setActiveModule(Game &game, bool active);
     static void setActiveModuleArea(Game &game, std::shared_ptr<Area> area);
@@ -358,12 +389,22 @@ public:
     static bool hasHUDSelection(const Game &game);
     /** Installs a HUD drawn by \p gui as the game's, unloaded otherwise. */
     static HUD &installHUD(Game &game, std::shared_ptr<gui::IGUI> gui);
-    /** Shows the target menu over \p target, one entry in each column. */
+    /** Loads a HUD from the GUIs \p game was given. */
+    static std::shared_ptr<HUD> loadHUD(Game &game);
+    /** Shows the target menu over \p target, in the middle of the screen, one entry in each column. */
     static void showHUDTargetMenu(HUD &hud, std::shared_ptr<Object> target);
     /** The screen point at the top left of a target menu column. */
     static glm::ivec2 hudTargetMenuColumn(const HUD &hud, int column);
     /** The target menu column under the pointer, or -1. */
     static int hudTargetMenuHover(const HUD &hud);
+    /** Gives target menu column \p column one more entry. */
+    static void addHUDTargetMenuEntry(HUD &hud, int column);
+    /** The entry target menu column \p column shows. */
+    static int hudTargetMenuEntry(const HUD &hud, int column);
+    /** The screen point at the middle of a target menu column's icon. */
+    static glm::ivec2 hudTargetMenuIcon(const HUD &hud, int column);
+    /** Lets the HUD clear all the leader's actions, as its layout's Clear All does. */
+    static void wireHUDClearAll(HUD &hud);
     // Game::stopMovement is private and its public callers need in-game
     // menus that only exist once a module has been loaded.
     static void stopMovement(Game &game);
@@ -375,7 +416,6 @@ public:
     static void useRuntimePazaakGUIs(Game &game);
     static void useAuthoredPazaakDecks(Game &game);
     static void finishPazaak(Game &game, PazaakCompletedResult result);
-    static void serializePazaakPartyTable(const Game &game, resource::Gff &gff);
     static void deserializePartyTable(Game &game, resource::Gff &gff);
     // Drive the two steps of Module::load that module identity depends on,
     // without the area/scene machinery a full load would need.
@@ -455,6 +495,8 @@ public:
         Creature &creature, int slot, std::shared_ptr<Item> item);
     /** Record the hit die each of the creature's levels granted. */
     static void setLevelHitDice(Creature &creature, const std::vector<int> &hitDice);
+    /** Give the creature the size its appearance would name. */
+    static void setSizeCategory(Creature &creature, CreatureSize size);
     // Stand in for a save record that reports the creature as already spawned.
     static void markSpawnScriptFired(Creature &creature);
     /** Stand in for the portrait row the creature's appearance load picks. */
@@ -467,7 +509,9 @@ public:
         const SerializedIdentityContext &identityContext);
     static std::optional<int> savedScriptLoop(const Creature &creature);
     static void setDoorClosedWalkmesh(Door &door, std::shared_ptr<scene::WalkmeshSceneNode> walkmesh);
+    static void loadAreaARE(Area &area, const resource::generated::ARE &are);
     static bool isSafeLocationPoint(const Area &area, const glm::vec3 &point, const Creature &creature);
+    static void updateReleasedPresentation(Area &area, float dt);
     static glm::vec3 placedCreaturePosition(const Area &area, const glm::vec3 &position, const Creature &creature);
     static void configureSnapshotLinkedDoor(
         Door &door, std::string module, std::string entry);
@@ -478,6 +522,7 @@ public:
     static void configureSaveOrchestration(
         Game &game, SaveOrchestrationSeams seams);
     static void processPendingSave(Game &game);
+    static LoadScreenHints &loadScreenHints(Game &game);
     static std::shared_ptr<const resource::SaveWorkingState>
     prepareCurrentModuleWorkingState(Game &game, const std::string &destination = {});
     static void setSnapshotModuleName(Game &game, std::string name);
@@ -485,11 +530,15 @@ public:
     static bool hasPendingSave(const Game &game);
     static void setRuntimeSessionPlayable(Game &game, bool playable);
     static MainMenu &installMainMenu(Game &game);
+    static PartySelection &loadPartySelection(Game &game);
+    static void giveModulePlayer(Game &game, StaticCamera &camera);
     static void clearSnapshotModule(Game &game);
     static void clearSnapshotArea(Game &game);
     static void clearSnapshotPlayers(Game &game);
     static void setTransitionInProgress(Game &game, bool inProgress);
     static void setSaveInProgress(Game &game, bool inProgress);
+    static void addSaveLoadCharacterArrows(SaveLoad &saveLoad, std::shared_ptr<gui::IGUI> gui);
+    static std::vector<uint32_t> listedSaveLoadSlots(SaveLoad &saveLoad, std::vector<SavedGame> saves);
     static void setSaveLoadPendingRequest(SaveLoad &saveLoad, uint64_t requestId);
     static bool consumeSaveLoadResult(
         SaveLoad &saveLoad, const std::optional<SaveResult> &result);
@@ -542,6 +591,7 @@ public:
 
     MockClasses &classes() { return *_classes; }
     MockSpells &spells() { return *_spells; }
+    MockVisualEffects &visualEffects() { return *_visualEffects; }
     MockPortraits &portraits() { return *_portraits; }
     CombatTables &combatTables() { return *_combatTables; }
     Races &races() { return *_races; }

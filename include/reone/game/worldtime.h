@@ -29,6 +29,10 @@ constexpr uint32_t kMillisecondsInSecond = 1000;
 constexpr uint32_t kSecondsInMinute = 60;
 constexpr uint32_t kMillisecondsInMinute = kMillisecondsInSecond * kSecondsInMinute;
 constexpr uint32_t kHoursInDay = 24;
+/** The game's calendar: months of 28 days, years of 12 months. */
+constexpr uint32_t kCalendarDaysInMonth = 28;
+constexpr uint32_t kCalendarMonthsInYear = 12;
+constexpr uint32_t kCalendarDaysInYear = kCalendarDaysInMonth * kCalendarMonthsInYear;
 
 /** Whether a world time stamp, a calendar day and time of day, is set: day 0 at time 0 is none. */
 constexpr bool isWorldTimeStamped(uint32_t day, uint32_t time) {

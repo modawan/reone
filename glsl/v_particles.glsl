@@ -1,29 +1,26 @@
 #include "u_globals.glsl"
-#include "u_particles.glsl"
 
 layout(location = 0) in vec3 aPosition;
 layout(location = 2) in vec2 aUV1;
+layout(location = 10) in vec3 aParticlePosition;
+layout(location = 11) in int aParticleFrame;
+layout(location = 12) in vec3 aParticleRight;
+layout(location = 13) in vec3 aParticleUp;
+layout(location = 14) in vec2 aParticleSize;
+layout(location = 15) in vec4 aParticleColor;
 
-out vec4 fragPos;
-out vec4 fragPosWorld;
-out vec3 fragNormalWorld;
 out vec2 fragUV1;
-flat out int fragInstanceID;
+flat out int fragFrame;
+flat out vec4 fragParticleColor;
 
 void main() {
-    vec3 position = uParticles[gl_InstanceID].positionFrame.xyz;
-    vec3 right = uParticles[gl_InstanceID].right.xyz;
-    vec3 up = uParticles[gl_InstanceID].up.xyz;
+    vec4 positionWorld = vec4(aParticlePosition +
+                                  aParticleRight * aPosition.x * aParticleSize.x +
+                                  aParticleUp * aPosition.y * aParticleSize.y,
+                              1.0);
+    gl_Position = uProjection * uView * positionWorld;
 
-    fragPos = vec4(aPosition, 1.0);
-    fragPosWorld = vec4(position +
-                            right * aPosition.x * uParticles[gl_InstanceID].size.x +
-                            up * aPosition.y * uParticles[gl_InstanceID].size.y,
-                        1.0);
-
-    gl_Position = uProjection * uView * fragPosWorld;
-
-    fragNormalWorld = cross(right, up);
     fragUV1 = aUV1;
-    fragInstanceID = gl_InstanceID;
+    fragFrame = aParticleFrame;
+    fragParticleColor = aParticleColor;
 }

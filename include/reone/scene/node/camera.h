@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/graphics/camera.h"
 
 #include "../node.h"
@@ -25,7 +27,7 @@ namespace reone {
 
 namespace scene {
 
-class CameraSceneNode : public SceneNode {
+class CameraSceneNode : public SceneNode, public std::enable_shared_from_this<CameraSceneNode> {
 public:
     CameraSceneNode(
         ISceneGraph &sceneGraph,
@@ -42,15 +44,18 @@ public:
 
     bool isInFrustum(const SceneNode &other) const;
 
-    std::shared_ptr<graphics::Camera> camera() const { return _camera; }
+    /** The camera, seeing from where the node stands now; none before it has a projection. */
+    std::shared_ptr<graphics::Camera> camera() const;
 
     void setOrthographicProjection(float left, float right, float bottom, float top, float zNear, float zFar);
     void setPerspectiveProjection(float fovy, float aspect, float zNear, float zFar);
 
 private:
     std::shared_ptr<graphics::Camera> _camera;
+    /** Where the camera sees from, as it was last asked for. */
+    mutable std::optional<glm::mat4> _seesFrom;
 
-    void onAbsoluteTransformChanged() override;
+    void setCamera(std::shared_ptr<graphics::Camera> camera);
 };
 
 } // namespace scene

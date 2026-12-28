@@ -17,17 +17,24 @@
 
 #pragma once
 
-#include <map>
+#include <functional>
+#include <optional>
 #include <vector>
 
 #include "reone/game/d20/feats.h"
 #include "reone/game/d20/spells.h"
 #include "reone/gui/control/iconchain.h"
-#include "reone/gui/control/listbox.h"
 #include "reone/gui/control/label.h"
+#include "reone/gui/control/listbox.h"
 #include "reone/gui/gui.h"
 
 namespace reone {
+
+namespace gui {
+
+class Button;
+
+} // namespace gui
 
 namespace game {
 
@@ -36,6 +43,12 @@ struct ServicesView;
 
 /** Columns in the feat and power selection grids. */
 constexpr int kIconSelectionColumnCount = 3;
+
+/** How a chart is drawn: for choosing at level-up, or showing what is owned on the abilities screen. */
+enum class IconChainLook {
+    Selection,
+    Owned
+};
 
 struct IconSelectionCallbacks {
     std::function<void(const std::string &)> onItemFocus;
@@ -54,27 +67,53 @@ std::shared_ptr<gui::IconChain> addIconSelectionChain(
     std::string tag,
     gui::ListBox &sourceList,
     const glm::vec3 &hilightColor,
-    IconSelectionCallbacks callbacks);
+    IconSelectionCallbacks callbacks,
+    IconChainLook look = IconChainLook::Selection);
 
 /**
- * Where each feat sits in a chain grid: a chain's feats fill its rows in
- * chain order, kIconSelectionColumnCount to a row, and every chain starts a
- * new row.
+ * Colours the Select button of the feat and power screens for the focused
+ * entry. For an entry that can be picked or taken back, TSL draws the text
+ * in the new-text colour and the border green, KotOR the text blue and the
+ * border white, and the highlighted text takes \p selectedTextColor. Any
+ * other entry's text is TSL's green or KotOR's disabled text, highlighted
+ * or not, and its border is dimmed. The button's highlight keeps the
+ * layout's colours.
+ *
+ * @param pickable whether the entry can be picked or taken back: offered or chosen
+ * @param selectedTextColor the button's own highlighted text colour
  */
-std::map<FeatType, glm::ivec2> getFeatIconPositions(const std::vector<FeatDisplayEntry> &entries);
+void styleSelectButton(gui::Button &button, bool tsl, bool pickable, std::optional<glm::vec3> selectedTextColor);
 
-/** Where each visible power sits in a chain grid, laid out as the feats are. */
-std::map<SpellType, glm::ivec2> getPowerIconPositions(const std::vector<SpellDisplayEntry> &entries);
+/** A chart node's tag: its feat's or power's number. */
+std::string chartTag(int id);
+
+/** Fills a chart with feat rows; a row's missing follower leaves a gap. */
+void addFeatChartItems(gui::IconChain &chain, const std::vector<FeatChartRow> &chart, const IFeats &feats);
+
+/** Fills a chart with power rows; a secret row's node shows secretIcon. */
+void addPowerChartItems(
+    gui::IconChain &chain,
+    const std::vector<PowerChartRow> &chart,
+    const ISpells &spells,
+    const std::shared_ptr<graphics::Texture> &secretIcon);
 
 /**
- * Applies TSL's shared chargen description treatment: the description box's
- * right edge aligns with the remaining-selections bar's. K1 authors these
- * panels in separate columns and keeps its original description width.
+ * Replaces a chart's links: each feat of a row leads to the one beside it,
+ * when \p linked holds for that one.
  */
-void styleChargenTitles(
-    Game &game,
-    gui::Label &remainingLabel,
-    gui::ListBox &descriptionBox);
+void addFeatChartLinks(
+    gui::IconChain &chain,
+    const std::vector<FeatChartRow> &chart,
+    const std::function<bool(FeatType)> &linked);
+
+/**
+ * Replaces a chart's links: each power of a row leads to the one beside it,
+ * when \p linked holds for that one.
+ */
+void addPowerChartLinks(
+    gui::IconChain &chain,
+    const std::vector<PowerChartRow> &chart,
+    const std::function<bool(SpellType)> &linked);
 
 } // namespace game
 

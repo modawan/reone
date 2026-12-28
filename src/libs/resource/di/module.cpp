@@ -17,6 +17,9 @@
 
 #include "reone/resource/di/module.h"
 
+#include "reone/system/di/module.h"
+#include "reone/system/profilezone.h"
+
 #include "reone/resource/replacementresources.h"
 #include "reone/resource/replacements.h"
 
@@ -28,6 +31,7 @@ namespace reone {
 namespace resource {
 
 void ResourceModule::init() {
+    R_PROFILE_ZONE("ResourceModule::init");
     _replacements = std::make_unique<ResourceReplacements>();
     _resources = std::make_unique<ReplacementResources>(std::make_unique<Resources>(), *_replacements);
     // Auxiliary sources are read through the same replacement store, so a
@@ -39,8 +43,8 @@ void ResourceModule::init() {
     _twoDas = std::make_unique<TwoDAs>(*_resources);
     _gffs = std::make_unique<Gffs>(*_resources);
     _shaders = std::make_unique<Shaders>(_graphicsOpt, _graphics.shaderRegistry(), *_auxResources);
-    _textures = std::make_unique<Textures>(_graphicsOpt, *_resources);
-    _models = std::make_unique<Models>(*_textures, *_resources, _graphics.statistic());
+    _textures = std::make_unique<Textures>(_graphicsOpt, *_resources, _system ? &_system->services().jobs : nullptr);
+    _models = std::make_unique<Models>(*_textures, *_resources, _system ? &_system->services().jobs : nullptr);
     _walkmeshes = std::make_unique<Walkmeshes>(*_resources);
     _lips = std::make_unique<Lips>(*_resources);
     _fonts = std::make_unique<Fonts>(
@@ -57,8 +61,12 @@ void ResourceModule::init() {
         *_textures,
         _graphics.uniforms(),
         _graphics.statistic());
-    _audioClips = std::make_unique<AudioClips>(*_resources, *_auxResources);
-    _movies = std::make_unique<Movies>(_gamePath, _graphics.services(), _audio.mixer());
+    _audioClips = std::make_unique<AudioClips>(
+        *_resources,
+        *_auxResources,
+        _system ? &_system->services().jobs : nullptr,
+        _system ? &_system->clock() : nullptr);
+    _movies = std::make_unique<Movies>(contentFolders(_gameId, _gamePath, _odysseyRoots, "movies"), _graphics.services(), _audio.mixer());
     _scripts = std::make_unique<Scripts>(*_resources);
     _dialogs = std::make_unique<Dialogs>(*_gffs, *_strings, *_twoDas, _gameId);
     _layouts = std::make_unique<Layouts>(*_resources);
@@ -73,9 +81,12 @@ void ResourceModule::init() {
         *_resources,
         *_auxResources,
         *_twoDas,
-        _odysseyRoots);
+        _odysseyRoots,
+        _system ? &_system->services().jobs : nullptr,
+        _system ? &_system->clock() : nullptr,
+        _models.get());
 
-    _strings->init(_gamePath);
+    _strings->init(talkTableRoot(_gameId, _gamePath, _odysseyRoots));
     loadLiveTalkTables(*_strings, _odysseyRoots);
     _director->init();
     _shaders->init();

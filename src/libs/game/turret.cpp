@@ -19,15 +19,13 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <stack>
-
-#include "glm/gtx/intersect.hpp"
 
 #include "reone/audio/di/services.h"
 #include "reone/audio/mixer.h"
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
+#include "reone/game/musictrack.h"
 #include "reone/game/object/camera/firstperson.h"
 #include "reone/game/event.h"
 #include "reone/game/object/area.h"
@@ -37,7 +35,6 @@
 #include "reone/game/savedruntime.h"
 #include "reone/game/script/runner.h"
 #include "reone/graphics/animation.h"
-#include "reone/graphics/mesh.h"
 #include "reone/graphics/modelnode.h"
 #include "reone/graphics/types.h"
 #include "reone/resource/di/services.h"
@@ -47,9 +44,11 @@
 #include "reone/scene/di/services.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/emitter.h"
+#include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
-#include "reone/scene/node/modelnode.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -65,25 +64,6 @@ namespace {
 
 // Models look down +Y.
 const glm::vec3 kModelForward(0.0f, 1.0f, 0.0f);
-
-// The aim's top turn rate and its acceleration, in degrees per second, where
-// the area gives none.
-constexpr float kDefaultMovementPerSecond = 90.0f;
-constexpr float kDefaultLateralAcceleration = 60.0f;
-
-// The player's default speed; its track plays at a hundredth of it.
-constexpr float kDefaultSpeed = 100.0f;
-
-// The objects' heartbeats run on a fixed tick, sixty a second, whatever the
-// frame rate; a long frame catches up at most four of them.
-constexpr float kHeartbeatTick = 1.0f / 60.0f;
-constexpr int kMaxHeartbeatTicks = 4;
-
-// The player's sounds play in the default group, everyone else's in the
-// minigame enemies' group.
-int soundGroup(bool player) {
-    return player ? kDefaultSoundGroup : kMinigameEnemySoundGroup;
-}
 
 // Mouse aim sensitivity, matching FirstPersonCamera's kMouseMultiplier so the
 // turret aims like the first-person camera.
@@ -107,7 +87,7 @@ std::string gunBankHookName(uint32_t bankId) {
 ModelSceneNode *gunBankMount(const std::vector<std::shared_ptr<ModelSceneNode>> &models, uint32_t bankId) {
     const auto hook = gunBankHookName(bankId);
     for (const auto &model : models) {
-        if (model->getNodeByName(hook)) {
+        if (model->findHook(hook)) {
             return model.get();
         }
     }
@@ -135,7 +115,7 @@ glm::quat transformOrientation(const glm::mat4 &transform) {
 }
 
 // The yaw of a direction, in degrees, positive toward -X from +Y, and its
-// pitch, positive upward; and the orientation that turns +Y to them.
+// pitch, positive upward.
 float turretYawDegrees(const glm::vec3 &direction) {
     if (direction.x == 0.0f && direction.y == 0.0f) {
         return 0.0f;
@@ -147,9 +127,9 @@ float turretPitchDegrees(const glm::vec3 &direction) {
     return glm::degrees(glm::atan(direction.z, glm::sqrt(direction.x * direction.x + direction.y * direction.y)));
 }
 
-glm::quat turretAimOrientation(float yawDegrees, float pitchDegrees) {
-    return glm::angleAxis(glm::radians(yawDegrees), glm::vec3(0.0f, 0.0f, 1.0f)) *
-           glm::angleAxis(glm::radians(pitchDegrees), glm::vec3(1.0f, 0.0f, 0.0f));
+// The orientation that turns +Y to a direction.
+glm::quat turretOrientationTo(const glm::vec3 &direction) {
+    return turretOrientation(glm::vec3(turretPitchDegrees(direction), 0.0f, turretYawDegrees(direction)));
 }
 
 // Minigame actors idle on a looping "ready" animation (the fighters bank and
@@ -165,6 +145,17 @@ void playIdleAnimation(ModelSceneNode &node) {
     }
 }
 
+// An animation played once that has played through plays again, as each hit on
+// the hull bursts anew; one still playing goes on from where it is.
+void playOrRestart(ModelSceneNode &model, const std::string &name, int flags) {
+    auto base = model.baseAnimationChannel();
+    if (flags == 0 && base && base->get().finished && boost::iequals(base->get().anim->name(), name)) {
+        model.restartAnimation(name);
+        return;
+    }
+    model.playAnimation(name, nullptr, AnimationProperties::fromFlags(flags));
+}
+
 /**
  * Suppress free-running projectile emitters during flight.
  *
@@ -172,195 +163,30 @@ void playIdleAnimation(ModelSceneNode &node) {
  * rate active throughout flight would create a continuous explosion trail. Keep the visible
  * bolt mesh unchanged.
  */
-void silenceEmitters(SceneNode &node, bool silent = true) {
-    for (auto &child : node.children()) {
-        if (child->type() == SceneNodeType::Emitter) {
-            child->setEnabled(!silent);
-            continue;
+void silenceEmitters(ModelSceneNode &model, bool silent = true) {
+    model.forEachModel([silent](const ModelSceneNode &each) {
+        for (auto *emitter : each.emitters()) {
+            emitter->setEnabled(!silent);
         }
-        silenceEmitters(*child, silent);
-    }
-}
-
-// The nearest point where a segment crosses a mesh of the model at or under
-// \p node, with the face's normal and the mesh's name. Attached models are
-// models of their own and are not searched.
-void intersectMeshes(const SceneNode &node,
-                     const glm::vec3 &from,
-                     const glm::vec3 &to,
-                     std::optional<std::pair<float, Turret::BulletHit>> &nearest) {
-    if (node.type() == SceneNodeType::Mesh) {
-        const auto &meshNode = static_cast<const ModelNodeSceneNode &>(node);
-        auto mesh = meshNode.modelNode().mesh();
-        if (mesh && mesh->mesh && !mesh->skin && !mesh->saber) {
-            const glm::vec3 localFrom {meshNode.absoluteTransformInverse() * glm::vec4(from, 1.0f)};
-            const glm::vec3 localTo {meshNode.absoluteTransformInverse() * glm::vec4(to, 1.0f)};
-            const float length = glm::length(localTo - localFrom);
-            float boxDistance = 0.0f;
-            if (length > 0.0f) {
-                const glm::vec3 dir {(localTo - localFrom) / length};
-                if (mesh->mesh->aabb().raycast(localFrom, 1.0f / dir, length, boxDistance)) {
-                    const auto &vertices = mesh->mesh->vertices();
-                    for (const auto &face : mesh->mesh->faces()) {
-                        const auto &a = vertices[face.vertices[0]].position;
-                        const auto &b = vertices[face.vertices[1]].position;
-                        const auto &c = vertices[face.vertices[2]].position;
-                        glm::vec2 barycentric {0.0f};
-                        float distance = 0.0f;
-                        if (!glm::intersectRayTriangle(localFrom, dir, a, b, c, barycentric, distance) ||
-                            distance < 0.0f || distance > length) {
-                            continue;
-                        }
-                        const float fraction = distance / length;
-                        if (nearest && nearest->first <= fraction) {
-                            continue;
-                        }
-                        Turret::BulletHit hit;
-                        hit.position = from + (to - from) * fraction;
-                        glm::vec3 normal = glm::mat3(meshNode.absoluteTransform()) * glm::cross(b - a, c - a);
-                        hit.normal = glm::length2(normal) > 0.0f ? glm::normalize(normal) : glm::vec3(0.0f, 0.0f, 1.0f);
-                        hit.part = meshNode.modelNode().name();
-                        nearest = std::make_pair(fraction, std::move(hit));
-                    }
-                }
-            }
-        }
-    }
-    for (auto &child : node.children()) {
-        if (child->type() == SceneNodeType::Mesh || child->type() == SceneNodeType::Dummy) {
-            intersectMeshes(*child, from, to, nearest);
-        }
-    }
-}
-
-
-// An infinite axis wraps into [0, 360); any other keeps between its origin
-// plus the negative and positive tunnel deltas.
-float keepAxisInTunnel(float offset, float origin, float positive, float negative, bool infinite) {
-    if (infinite) {
-        const float wrapped = std::fmod(offset, 360.0f);
-        return wrapped < 0.0f ? wrapped + 360.0f : wrapped;
-    }
-    if (offset > origin + positive) {
-        return origin + positive;
-    }
-    if (offset < origin + negative) {
-        return origin + negative;
-    }
-    return offset;
+    });
 }
 
 } // namespace
 
-void TurretAim::configure(const MinigamePlayerSpec &player) {
-    _origin = player.startOffset;
-    _offset = _origin;
-    _tunnelPositive = glm::vec3(player.tunnelXPos, player.tunnelYPos, player.tunnelZPos);
-    _tunnelNegative = glm::vec3(player.tunnelXNeg, player.tunnelYNeg, player.tunnelZNeg);
-    _tunnelInfinite = player.tunnelInfinite;
-}
-
-void TurretAim::setOffset(const glm::vec3 &degrees) {
-    _offset = degrees;
-    keepInTunnel();
-}
-
-void TurretAim::turn(const glm::vec3 &degrees) {
-    setOffset(_offset + degrees);
-}
-
-void TurretAim::setOrigin(const glm::vec3 &degrees, bool trackPlaying) {
-    _origin = degrees;
-    if (!trackPlaying) {
-        _offset = degrees;
-    }
-}
-
-void TurretAim::keepInTunnel() {
-    for (int axis = 0; axis < 3; ++axis) {
-        _offset[axis] = keepAxisInTunnel(_offset[axis],
-                                         _origin[axis],
-                                         _tunnelPositive[axis],
-                                         _tunnelNegative[axis],
-                                         _tunnelInfinite[axis] != 0.0f);
-    }
-}
-
-glm::quat TurretAim::orientation() const {
-    return glm::angleAxis(glm::radians(_offset.z), glm::vec3(0.0f, 0.0f, 1.0f)) *
-           glm::angleAxis(glm::radians(_offset.x), glm::vec3(1.0f, 0.0f, 0.0f)) *
-           glm::angleAxis(glm::radians(_offset.y), glm::vec3(0.0f, 1.0f, 0.0f));
-}
-
-glm::vec3 TurretAim::forward() const {
-    return orientation() * kModelForward;
-}
-
-void TurretAimRate::configure(float lateralAcceleration, float movementPerSecond) {
-    _acceleration = lateralAcceleration;
-    _topRate = movementPerSecond;
-    reset();
-}
-
-void TurretAimRate::setDirection(int direction) {
-    _direction = direction > 0 ? 1 : (direction < 0 ? -1 : 0);
-}
-
-void TurretAimRate::reset() {
-    _direction = 0;
-    _rate = 0.0f;
-}
-
-// The rate follows dv/dt = a * (target - v) / top, the target being the held
-// direction times the top rate, which settles on the target with the time
-// constant top / a. Integrated in closed form over the step.
-float TurretAimRate::advance(float dt) {
-    if (dt <= 0.0f || _topRate <= 0.0f || _acceleration <= 0.0f) {
-        return 0.0f;
-    }
-    const float target = static_cast<float>(_direction) * _topRate;
-    const float k = _acceleration / _topRate;
-    const float decay = glm::exp(-k * dt);
-    const float angle = target * dt + (_rate - target) * (1.0f - decay) / k;
-    _rate = target + (_rate - target) * decay;
-    return angle;
-}
-
-void TurretGunTimer::update(float dt) {
-    if (_cooldown > 0.0f) {
-        _cooldown = glm::max(0.0f, _cooldown - dt);
-    }
-}
-
-bool TurretGunTimer::tryFire() {
-    if (_cooldown > 0.0f) {
-        return false;
-    }
-    _cooldown = _rateOfFire;
-    return true;
-}
-
-void TurretGunTimer::setRateOfFire(float rateOfFire) {
-    if (_cooldown > 0.0f && _cooldown < _rateOfFire) {
-        _cooldown -= _rateOfFire - rateOfFire;
-    }
-    _rateOfFire = rateOfFire;
+glm::quat turretOrientation(const glm::vec3 &degrees) {
+    return glm::angleAxis(glm::radians(degrees.z), glm::vec3(0.0f, 0.0f, 1.0f)) *
+           glm::angleAxis(glm::radians(degrees.x), glm::vec3(1.0f, 0.0f, 0.0f)) *
+           glm::angleAxis(glm::radians(degrees.y), glm::vec3(0.0f, 1.0f, 0.0f));
 }
 
 bool TurretBullet::advance(float dt) {
-    // A bolt is created and integrated within the same tick, so its first step
-    // is spent standing at the muzzle: that is the only frame in which it is
-    // drawn where the authored gun bank actually points.
     previousPosition = position;
-    if (atMuzzle) {
-        atMuzzle = false;
-        return true;
-    }
-    life += dt;
-    if (life >= lifespan) {
+    const float left = lifespan - life;
+    if (left <= 0.0f) {
         return false;
     }
-    position += direction * speed * dt;
+    position += direction * speed * glm::min(dt, left);
+    life += dt;
     return true;
 }
 
@@ -508,10 +334,6 @@ uint32_t Turret::Actor::id() const {
     return object ? object->id() : script::kObjectInvalid;
 }
 
-void Turret::ModelEvents::onEventSignalled(const std::string &name) {
-    _turret.queueAnimationEvent(_actor, _modelName, name);
-}
-
 std::shared_ptr<ModelSceneNode> Turret::loadModel(const std::string &resRef) {
     if (resRef.empty()) {
         return nullptr;
@@ -558,28 +380,11 @@ void Turret::loadGunBanks(const std::vector<MinigameGunBankSpec> &specs,
                           const std::vector<std::shared_ptr<ModelSceneNode>> &models,
                           std::vector<GunBank> &out) {
     for (const auto &spec : specs) {
-        GunBank bank;
-        bank.spec = spec;
-        // A value the routines that set it would refuse is not taken.
-        auto &bullet = bank.spec.bullet;
-        bullet.speed = glm::max(0.0f, bullet.speed);
-        bullet.rateOfFire = glm::max(0.0f, bullet.rateOfFire);
-        bullet.lifespan = glm::max(0.0f, bullet.lifespan);
-        if ((bullet.targetType & ~3u) != 0) {
-            bullet.targetType = 0;
-        }
-        for (float *spread : {&bank.spec.horizSpread, &bank.spec.vertSpread}) {
-            if (*spread < 0.0f && *spread != -1.0f) {
-                *spread = 0.0f;
-            }
-        }
-        bank.spec.sensingRadius = glm::max(0.0f, bank.spec.sensingRadius);
-        bank.spec.inaccuracy = glm::max(0.0f, bank.spec.inaccuracy);
-        bank.timer = TurretGunTimer(bullet.rateOfFire);
+        GunBank bank(spec);
         bank.modelNode = loadModel(spec.gunModelResRef);
         auto mount = gunBankMount(models, spec.bankId);
         if (bank.modelNode && mount) {
-            mount->attach(gunBankHookName(spec.bankId), *bank.modelNode);
+            mount->attach(gunBankHookName(spec.bankId), bank.modelNode);
         }
         out.push_back(std::move(bank));
     }
@@ -590,7 +395,10 @@ void Turret::registerActor(Actor &actor) {
 }
 
 void Turret::listenTo(Actor &actor, ModelSceneNode &model) {
-    actor.modelEvents.push_back(std::make_unique<ModelEvents>(*this, actor, model.model().name()));
+    actor.modelEvents.push_back(std::make_unique<MinigameModelEvents>(
+        [this, &actor, modelName = model.model().name()](const std::string &event) {
+            queueAnimationEvent(actor, modelName, event);
+        }));
     model.setAnimationEventListener(*actor.modelEvents.back());
 }
 
@@ -620,11 +428,8 @@ void Turret::loadFollower(Follower &follower,
     }
 }
 
-// The player loops a number of times or, at -1, for ever; an enemy loops once
-// or for ever. Any other count is ignored.
 void Turret::setNumLoops(Follower &follower, int loops) {
-    const bool valid = follower.player ? (loops == -1 || loops > 0) : (loops == 1 || loops == -1);
-    if (valid) {
+    if (minigameTakesLoops(follower.player, loops)) {
         follower.numLoops = loops;
     }
 }
@@ -638,7 +443,7 @@ void Turret::go(Follower &follower) {
     const int flags = follower.numLoops == 1 ? 0 : AnimationFlags::loop;
     follower.trackNode->playAnimation(follower.trackAnimation, nullptr, AnimationProperties::fromFlags(flags));
     if (follower.player) {
-        follower.trackNode->setAnimationSpeed(follower.trackAnimation, _speed / kDefaultSpeed);
+        updateTrackRate();
     }
     startEngineSound(follower);
 }
@@ -658,10 +463,10 @@ void Turret::startEngineSound(Follower &follower) {
     if (!follower.models.empty()) {
         position = transformOrigin(follower.models.front()->absoluteTransform());
     }
-    follower.engineSource = _services.audio.mixer.play(std::move(clip), AudioType::Sound, soundGroup(follower.player), 1.0f, true, position);
+    follower.engineSource = _services.audio.mixer.play(std::move(clip), AudioType::Sound, minigameSoundGroup(follower.player), 1.0f, true, position);
     // A clip the mixer cannot play gives no source.
     if (follower.engineSource) {
-        follower.engineSource->setGainScale(glm::clamp(follower.sounds[0].volume / 127.0f, 0.0f, 1.0f));
+        follower.engineSource->setGainScale(minigameEngineGainScale(follower.soundSettings[0].volume));
     }
 }
 
@@ -669,18 +474,6 @@ void Turret::stopEngineSound(Follower &follower) {
     if (follower.engineSource) {
         follower.engineSource->stop();
         follower.engineSource.reset();
-    }
-}
-
-void Turret::setSoundVolume(Follower &follower, int sound, int volume) {
-    if (sound < 0 || sound >= static_cast<int>(follower.sounds.size())) {
-        return;
-    }
-    follower.sounds[sound].volume = volume;
-    if (sound == 0) {
-        if (follower.engineSource) {
-            follower.engineSource->setGainScale(glm::clamp(volume / 127.0f, 0.0f, 1.0f));
-        }
     }
 }
 
@@ -710,21 +503,21 @@ bool Turret::loadPlayer() {
     for (const auto &model : spec.models) {
         auto node = loadModel(model.resRef);
         if (!node) {
-            debug("turret: player model '" + model.resRef + "' missing");
+            debug(LogChannel::Resources, "turret: player model '%s' missing", model.resRef);
             continue;
         }
         if (model.rotating) {
             if (!_turretRoot) {
                 _turretRoot = node;
             } else {
-                _turretRoot->addChild(*node);
+                _turretRoot->hang(node);
             }
             player->models.push_back(std::move(node));
         } else {
             if (!_bodyRoot) {
                 _bodyRoot = node;
             } else {
-                _bodyRoot->addChild(*node);
+                _bodyRoot->hang(node);
             }
             bodyModels.push_back(std::move(node));
         }
@@ -740,9 +533,9 @@ bool Turret::loadPlayer() {
     // Both groups ride the player track's hook so the hull and the gun stay
     // together; only the rotating group takes the aim rotation on top.
     if (player->trackNode) {
-        player->trackNode->attach(kModelHookName, *_turretRoot);
+        player->trackNode->hang(kModelHookName, _turretRoot);
         if (_bodyRoot) {
-            player->trackNode->attach(kModelHookName, *_bodyRoot);
+            player->trackNode->hang(kModelHookName, _bodyRoot);
         }
     } else {
         // No usable track: the actors become roots of their own. They are still
@@ -788,19 +581,19 @@ void Turret::loadEnemies() {
             if (!root) {
                 root = node;
             } else {
-                root->addChild(*node);
+                root->hang(node);
             }
             enemy->models.push_back(std::move(node));
         }
         // An enemy with no model or no track is not made.
         if (!root || !enemy->trackNode) {
-            debug("turret: enemy on track '" + spec.trackResRef + "' has no model or no track");
+            debug(LogChannel::Game, "turret: enemy on track '%s' has no model or no track", spec.trackResRef);
             if (enemy->trackNode) {
                 _services.scene.graphs.get(kSceneMain).removeRoot(*enemy->trackNode);
             }
             continue;
         }
-        enemy->trackNode->attach(kModelHookName, *root);
+        enemy->trackNode->hang(kModelHookName, root);
         loadGunBanks(spec.gunBanks, enemy->models, enemy->gunBanks);
         enemy->scripts = spec.scripts;
         registerActor(*enemy);
@@ -837,14 +630,13 @@ void Turret::loadObstacles() {
 }
 
 void Turret::loadObstacleScripts() {
-    // The area names the scripts of the first obstacle with each name, whose
-    // creation script then runs.
+    // The area names the scripts of the first obstacle with each name. An
+    // obstacle's creation script does not run.
     for (const auto &spec : _spec.obstacles) {
         auto named = actorByName(spec.name);
         auto obstacle = named ? this->obstacle(named->id()) : nullptr;
         if (obstacle) {
             obstacle->scripts = spec.scripts;
-            runScript(obstacle->scripts.onCreate, *obstacle);
         }
     }
 }
@@ -857,30 +649,26 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     _areaName = areaName;
     _camera = camera;
     _elapsed = 0.0f;
-    _heartbeatTime = 0.0f;
-    _trackPlaying = false;
-    _speed = kDefaultSpeed;
+    _heartbeat.reset();
     _trackResRef = _spec.player.trackResRef;
-    _lateralAcceleration = _spec.lateralAccel > 0.0f ? _spec.lateralAccel : kDefaultLateralAcceleration;
-    _nearClip = _spec.nearClip > 0.0f ? _spec.nearClip : kDefaultClipPlaneNear;
-    _farClip = _spec.farClip > 0.0f ? _spec.farClip : kDefaultClipPlaneFar;
-    _aim = TurretAim();
+    _motion = MinigamePlayerMotion(_spec, _game.isTSL());
+    _keys.clear();
+    _nearClip = _spec.nearClip;
+    _farClip = _spec.farClip;
 
     // The layout's obstacles are made first, then the player and the enemies.
-    // The player's creation script runs before its aim is read from the area.
+    // The player's creation script runs before its speeds and its aim are read
+    // from the area.
     loadObstacles();
     if (!loadPlayer()) {
-        debug("turret: no visible player models loaded");
+        debug("turret: no visible player models loaded", LogChannel::Game);
         detachAll();
         _camera = nullptr;
         return false;
     }
     _active = true;
     runScript(_player->scripts.onCreate, *_player);
-    _aim.configure(_spec.player);
-    const float movementPerSecond = _spec.movementPerSec > 0.0f ? _spec.movementPerSec : kDefaultMovementPerSecond;
-    _pitchRate.configure(_lateralAcceleration, movementPerSecond);
-    _yawRate.configure(_lateralAcceleration, movementPerSecond);
+    _motion.loadPlayer(_spec.player);
     loadEnemies();
     loadObstacleScripts();
 
@@ -901,15 +689,13 @@ bool Turret::start(const MinigameSpec &spec, FirstPersonCamera *camera, const st
     applyCameraProjection();
     // The minigame's own music loops from the start, over the area's.
     if (!_spec.music.empty()) {
-        if (auto clip = _services.resource.audioClips.get(_spec.music)) {
-            _music = _services.audio.mixer.play(std::move(clip), AudioType::Music, kMusicSoundGroup, 1.0f, true);
-        }
+        _music = playMusicTrack(_services, _spec.music, AudioType::Music, kMusicSoundGroup, true);
     }
+    _motion.setTrackPlaying(true);
     go(*_player);
     for (auto it = _enemies.rbegin(); it != _enemies.rend(); ++it) {
         go(**it);
     }
-    _trackPlaying = true;
     updateAnchor();
     updatePlayerTransforms();
     updateCamera();
@@ -933,28 +719,9 @@ void Turret::stop() {
         _music.reset();
     }
     _active = false;
-    _trackPlaying = false;
     _camera = nullptr;
-    _pitchRate.reset();
-    _yawRate.reset();
     detachAll();
 }
-
-namespace {
-
-// Detach whatever was attached to a hook node of \p model. ModelSceneNode
-// attachments are parented to a nested node, so clearing the model's own
-// children is not enough.
-void clearHook(const std::shared_ptr<ModelSceneNode> &model, const std::string &hookName) {
-    if (!model) {
-        return;
-    }
-    if (auto hook = model->getNodeByName(hookName)) {
-        hook->removeAllChildren();
-    }
-}
-
-} // namespace
 
 void Turret::detachFromTrack(Follower &follower) {
     if (follower.models.empty() || follower.detachedFromTrack) {
@@ -970,7 +737,7 @@ void Turret::detachFromTrack(Follower &follower) {
     // animation does to the model still applies on top of this transform.
     auto &root = follower.models.front();
     glm::mat4 world = root->absoluteTransform();
-    clearHook(follower.trackNode, kModelHookName);
+    follower.trackNode->clearHook(kModelHookName);
     root->setLocalTransform(world);
     // A wreck sits where it was killed while the rail carries on, so the
     // culling that assumes actors stay near their track root no longer holds.
@@ -979,10 +746,6 @@ void Turret::detachFromTrack(Follower &follower) {
 }
 
 void Turret::releaseFollowerNodes(Follower &follower) {
-    // Everything a follower owns hangs off its model roots: the authored gun
-    // bank models on their hooks, and - built by the model loader itself - the
-    // reference models it names (mgf_sithfighter attaches an fx_ref engine
-    // flare at each of its OmenRef nodes), plus its lights and emitters.
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
     stopEngineSound(follower);
     for (auto &model : follower.models) {
@@ -991,15 +754,8 @@ void Turret::releaseFollowerNodes(Follower &follower) {
     if (follower.trackNode) {
         follower.trackNode->clearAnimationEventListener();
     }
-    for (auto &bank : follower.gunBanks) {
-        for (auto &model : follower.models) {
-            clearHook(model, gunBankHookName(bank.spec.bankId));
-        }
-    }
     follower.gunBanks.clear();
-    clearHook(follower.trackNode, kModelHookName);
     for (auto &model : follower.models) {
-        model->removeAllChildren();
         sceneGraph.removeRoot(*model);
     }
     if (follower.trackNode) {
@@ -1014,7 +770,7 @@ void Turret::detachAll() {
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
 
     _pendingAnimationEvents.clear();
-    _readyReturns.clear();
+    _animationQueues.clear();
     for (auto &explosion : _explosions) {
         sceneGraph.removeRoot(*explosion.modelNode);
     }
@@ -1137,7 +893,7 @@ void Turret::update(float dt) {
     _elapsed += dt;
 
     runAnimationEvents();
-    updateReadyReturns();
+    updateAnimationQueues();
     updateExplosions();
     if (_player) {
         checkTrackLoop(*_player);
@@ -1148,7 +904,7 @@ void Turret::update(float dt) {
         }
     }
 
-    _aim.turn(glm::vec3(_pitchRate.advance(dt), 0.0f, _yawRate.advance(dt)));
+    updateAim(dt);
 
     updateAnchor();
     updatePlayerTransforms();
@@ -1178,8 +934,8 @@ void Turret::update(float dt) {
         }
     }
     updateBullets(dt);
-    if (_player && _trackPlaying) {
-        checkBulletHits();
+    if (_player && _motion.isTrackPlaying()) {
+        checkBulletHits(dt);
     }
 
     if (_player) {
@@ -1203,26 +959,51 @@ void Turret::update(float dt) {
             ++it;
         }
     }
+    // After the scripts, which may have set the speed.
+    updateTrackRate();
+}
+
+void Turret::updateAim(float dt) {
+    // Without a lateral acceleration nothing would slow the aim: it stops.
+    if (_motion.lateralAcceleration() == 0.0f) {
+        _motion.setLateralVelocity(glm::vec3(0.0f));
+    }
+    _motion.steer(0, static_cast<float>(pitchSign() * _keys.vertical()), 0.0f, dt);
+    _motion.steer(2, static_cast<float>(-_keys.horizontal()), 0.0f, dt);
+}
+
+void Turret::updateTrackRate() {
+    if (_motion.isTrackPlaying() && _player && _player->trackNode && !_player->trackAnimation.empty()) {
+        _player->trackNode->setAnimationSpeed(_player->trackAnimation, _motion.trackRate());
+    }
 }
 
 void Turret::updateFollower(Follower &follower, float dt) {
     if (!follower.models.empty()) {
         const glm::mat4 &transform = follower.models.front()->absoluteTransform();
-        follower.position = transformOrigin(transform);
+        const glm::vec3 position = transformOrigin(transform);
+        follower.velocity = follower.positionAge > 0.0f && !follower.returned
+                                ? (position - follower.position) / follower.positionAge
+                                : glm::vec3(0.0f);
+        follower.position = position;
+        // The scene moves it on from here by this update's time, or takes it
+        // back to its start.
+        follower.positionAge = follower.returned ? 0.0f : dt;
+        follower.returned = false;
         follower.orientation = transformOrientation(transform);
         follower.forward = turretFireDirection(follower.orientation);
     }
     if (follower.engineSource) {
+        follower.engineSource->setGainScale(minigameEngineGainScale(follower.soundSettings[0].volume));
         follower.engineSource->setPosition(follower.position);
     }
     follower.invincibilityTimer = glm::max(0.0f, follower.invincibilityTimer - dt);
 }
 
-// A heartbeat that ends the minigame stops the ticks still due.
+// A heartbeat that ends the minigame stops those still due.
 void Turret::runHeartbeats(float dt) {
-    _heartbeatTime = glm::min(_heartbeatTime + dt, kMaxHeartbeatTicks * kHeartbeatTick);
-    while (_active && _heartbeatTime >= kHeartbeatTick) {
-        _heartbeatTime -= kHeartbeatTick;
+    dt = _heartbeat.limit(dt);
+    while (_active && _heartbeat.pass(dt)) {
         if (_player) {
             runScript(_player->scripts.onHeartbeat, *_player);
         }
@@ -1258,14 +1039,16 @@ void Turret::checkTrackLoop(Follower &follower) {
                             (speed < 0.0f && track.time > *follower.lastTrackTime));
     follower.lastTrackTime = track.time;
     if (wentRound) {
+        // It did not fly from the end of the track to its start.
+        follower.positionAge = 0.0f;
         onAnimationEvent(follower, follower.trackNode->model().name(), "loop" + follower.trackAnimation);
     }
 }
 
 void Turret::updateAnchor() {
     if (_player && _player->trackNode) {
-        if (auto hook = _player->trackNode->getNodeByName(kModelHookName)) {
-            _anchorTransform = hook->absoluteTransform();
+        if (auto hook = _player->trackNode->findHook(kModelHookName)) {
+            _anchorTransform = hook.transform();
         } else {
             _anchorTransform = _player->trackNode->absoluteTransform();
         }
@@ -1281,7 +1064,7 @@ void Turret::updatePlayerTransforms() {
         _bodyRoot->setLocalTransform(glm::mat4(1.0f));
     }
     if (_turretRoot) {
-        _turretRoot->setLocalTransform(glm::mat4_cast(_aim.orientation()));
+        _turretRoot->setLocalTransform(glm::mat4_cast(turretOrientation(_motion.offset())));
     }
 }
 
@@ -1300,9 +1083,8 @@ void Turret::applyCameraProjection() {
     if (!_camera) {
         return;
     }
-    const float fov = _spec.cameraViewAngle > 0.0f ? _spec.cameraViewAngle : kDefaultCameraFovDegrees;
     _camera->cameraSceneNode()->setPerspectiveProjection(
-        glm::radians(fov),
+        glm::radians(_spec.cameraViewAngle),
         cameraAspect(),
         _nearClip,
         _farClip);
@@ -1314,17 +1096,15 @@ void Turret::setCameraClip(float nearClip, float farClip) {
     applyCameraProjection();
 }
 
-void Turret::setSpeed(float speed) {
-    _speed = speed;
-    if (_trackPlaying && _player && _player->trackNode && !_player->trackAnimation.empty()) {
-        _player->trackNode->setAnimationSpeed(_player->trackAnimation, speed / kDefaultSpeed);
+void Turret::returnToStart() {
+    _motion.stopAtStart();
+    if (_player && _player->trackNode) {
+        _player->returned = true;
+        _player->trackNode->restartAnimation(_player->trackAnimation);
+        // Going back to the start is not going round.
+        _player->lastTrackTime.reset();
     }
-}
-
-void Turret::setLateralAcceleration(float acceleration) {
-    _lateralAcceleration = acceleration;
-    _pitchRate.setLateralAcceleration(acceleration);
-    _yawRate.setLateralAcceleration(acceleration);
+    updateTrackRate();
 }
 
 float Turret::cameraAspect() const {
@@ -1346,8 +1126,8 @@ void Turret::fire() {
         }
         glm::mat4 muzzle = _turretRoot->absoluteTransform();
         if (bank.modelNode) {
-            if (auto hook = bank.modelNode->getNodeByName(kBulletHookName)) {
-                muzzle = hook->absoluteTransform();
+            if (auto hook = bank.modelNode->findHook(kBulletHookName)) {
+                muzzle = hook.transform();
             } else {
                 muzzle = bank.modelNode->absoluteTransform();
             }
@@ -1398,7 +1178,7 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
         bank.timer.update(dt);
         glm::mat4 mount = root.absoluteTransform();
         if (auto mountModel = gunBankMount(enemy.models, bank.spec.bankId)) {
-            mount = mountModel->getNodeByName(gunBankHookName(bank.spec.bankId))->absoluteTransform();
+            mount = mountModel->findHook(gunBankHookName(bank.spec.bankId)).transform();
         }
         if (!targetable) {
             continue;
@@ -1421,37 +1201,45 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
             inCone = false;
         }
         if (bank.modelNode) {
-            bank.modelNode->setLocalTransform(glm::mat4_cast(turretAimOrientation(yaw, pitch)));
+            bank.modelNode->setLocalTransform(glm::mat4_cast(turretOrientation(glm::vec3(pitch, 0.0f, yaw))));
         }
         if (!inCone || !bank.timer.tryFire()) {
             continue;
         }
         glm::vec3 muzzle = mountOrigin;
         if (bank.modelNode) {
-            if (auto hook = bank.modelNode->getNodeByName(kBulletHookName)) {
-                muzzle = transformOrigin(hook->absoluteTransform());
+            if (auto hook = bank.modelNode->findHook(kBulletHookName)) {
+                muzzle = hook.origin();
             }
             playThenReady(bank.modelNode, "fire", "ready");
         }
-        glm::vec3 shotPoint = aimPoint;
         const float scatter = bank.spec.inaccuracy * _player->sphereRadius;
-        if (scatter > 0.0f) {
-            glm::vec3 spread(randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f));
-            if (glm::length2(spread) > 0.0f) {
-                spread = glm::normalize(spread) * scatter;
-                const glm::vec3 line = aimPoint - muzzle;
-                if (glm::length2(line) > 0.0f) {
-                    const glm::vec3 direction = glm::normalize(line);
-                    spread -= direction * glm::dot(direction, spread);
+        // More than one shot may have been due since the last update. The scene
+        // moves the enemy and the player on only after this, so each shot goes
+        // from where the gun was when it was due to where the player was.
+        do {
+            const float overdue = bank.timer.overdue();
+            const glm::vec3 origin = muzzle + enemy.velocity * (dt - overdue);
+            const glm::vec3 target = aimPoint + _player->velocity * (dt - overdue);
+            glm::vec3 shotPoint = target;
+            if (scatter > 0.0f) {
+                glm::vec3 spread(randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f), randomFloat(-1.0f, 1.0f));
+                if (glm::length2(spread) > 0.0f) {
+                    spread = glm::normalize(spread) * scatter;
+                    const glm::vec3 line = target - origin;
+                    if (glm::length2(line) > 0.0f) {
+                        const glm::vec3 direction = glm::normalize(line);
+                        spread -= direction * glm::dot(direction, spread);
+                    }
+                    shotPoint += spread;
                 }
-                shotPoint += spread;
             }
-        }
-        const glm::vec3 toShot = shotPoint - muzzle;
-        const glm::quat heading = glm::length2(toShot) > 0.0f
-                                      ? turretAimOrientation(turretYawDegrees(toShot), turretPitchDegrees(toShot))
-                                      : mountOrientation;
-        spawnBullet(bank, muzzle, heading, enemy);
+            const glm::vec3 toShot = shotPoint - origin;
+            const glm::quat heading = glm::length2(toShot) > 0.0f
+                                          ? turretOrientationTo(toShot)
+                                          : mountOrientation;
+            spawnBullet(bank, origin, heading, enemy, overdue);
+        } while (bank.timer.catchUp());
     }
 }
 
@@ -1461,7 +1249,8 @@ void Turret::updateEnemyFire(Follower &enemy, float dt) {
 void Turret::spawnBullet(const GunBank &bank,
                          const glm::vec3 &origin,
                          const glm::quat &orientation,
-                         Follower &shooter) {
+                         Follower &shooter,
+                         std::optional<float> firstStep) {
     const auto &spec = bank.spec;
     Bullet bullet;
     bullet.sim.position = origin;
@@ -1469,7 +1258,7 @@ void Turret::spawnBullet(const GunBank &bank,
     bullet.sim.direction = turretFireDirection(orientation);
     bullet.sim.speed = spec.bullet.speed;
     if (shooter.player && _game.isTSL()) {
-        bullet.sim.speed += _speed;
+        bullet.sim.speed += _motion.speed();
     }
     bullet.sim.lifespan = spec.bullet.lifespan;
     bullet.sim.damage = spec.bullet.damage;
@@ -1477,6 +1266,7 @@ void Turret::spawnBullet(const GunBank &bank,
     bullet.modelResRef = spec.bullet.modelResRef;
     bullet.info = {static_cast<int>(spec.bullet.damage), spec.bullet.targetType, spec.bullet.collisionSound};
     bullet.shooter = shooter.id();
+    bullet.firstStep = firstStep;
 
     bullet.modelNode = acquireBulletNode(bullet.modelResRef);
     if (bullet.modelNode) {
@@ -1523,14 +1313,18 @@ void Turret::releaseBulletNode(Bullet &bullet) {
 void Turret::updateBullets(float dt) {
     for (auto it = _bullets.begin(); it != _bullets.end();) {
         auto &bullet = *it;
-        if (!bullet.sim.advance(dt)) {
+        bullet.step = bullet.firstStep.value_or(dt);
+        bullet.firstStep.reset();
+        if (!bullet.sim.advance(bullet.step)) {
             releaseBulletNode(bullet);
             it = _bullets.erase(it);
             continue;
         }
-        if (bullet.modelNode) {
+        // A bolt is drawn once where the gun points before it is drawn in flight.
+        if (bullet.modelNode && !bullet.atMuzzle) {
             bullet.modelNode->setLocalTransform(turretBulletTransform(bullet.sim));
         }
+        bullet.atMuzzle = false;
         ++it;
     }
 }
@@ -1539,29 +1333,40 @@ void Turret::updateBullets(float dt) {
 // "hitbullet" part, which a model without one does not have, and in TSL the
 // whole model. A follower is hit on any of its models, the nearest hit taken.
 // No follower is hit by its own bullets.
-std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const Actor &target) const {
+//
+// The scene moves the target only after this, so its models are where they were
+// when the step began. The bullet's path is taken as the target sees it, less
+// what the target moves in the step, and the hit is where the target ends up. A
+// bullet fired during the step left its gun when the target had moved already.
+std::optional<Turret::BulletHit> Turret::bulletHits(const Bullet &bullet, const Actor &target, float dt) const {
     if (target.id() == bullet.shooter) {
         return std::nullopt;
     }
-    std::optional<std::pair<float, BulletHit>> nearest;
+    const glm::vec3 movement = target.velocity * dt;
+    const glm::vec3 from = bullet.sim.previousPosition - target.velocity * (dt - bullet.step);
+    const glm::vec3 to = bullet.sim.position - movement;
+    const std::string part = _game.isTSL() ? "" : "hitbullet";
+    std::optional<ModelSceneNode::SegmentHit> nearest;
     for (const auto &model : target.models) {
-        if (_game.isTSL()) {
-            intersectMeshes(*model, bullet.sim.previousPosition, bullet.sim.position, nearest);
-        } else if (auto part = model->getNodeByName("hitbullet")) {
-            intersectMeshes(*part, bullet.sim.previousPosition, bullet.sim.position, nearest);
+        const auto hit = model->findSegmentHit(from, to, part);
+        if (hit && (!nearest || hit->share < nearest->share)) {
+            nearest = hit;
         }
     }
     if (!nearest) {
         return std::nullopt;
     }
-    return nearest->second;
+    return BulletHit {
+        .position = from + (to - from) * nearest->share + movement,
+        .normal = nearest->normal,
+        .part = nearest->mesh->modelNode().name()};
 }
 
 // Each bullet, last to first, is checked against the player, then the listed
 // enemies and obstacles, each last to first; the first it hits takes it. The
 // target keeps the hit, then its bullet hit hook runs, and the bullet explodes
 // where it hit. A bullet that hits an obstacle in TSL takes the obstacle away.
-void Turret::checkBulletHits() {
+void Turret::checkBulletHits(float dt) {
     for (size_t i = _bullets.size(); i-- > 0;) {
         if (i >= _bullets.size()) {
             continue;
@@ -1571,7 +1376,7 @@ void Turret::checkBulletHits() {
         Obstacle *hitObstacle = nullptr;
         std::optional<BulletHit> hit;
         if (_player) {
-            hit = bulletHits(bullet, *_player);
+            hit = bulletHits(bullet, *_player, dt);
             if (hit) {
                 target = _player.get();
             }
@@ -1579,7 +1384,7 @@ void Turret::checkBulletHits() {
         if (!target) {
             auto enemies = listedEnemies();
             for (auto it = enemies.rbegin(); it != enemies.rend(); ++it) {
-                if ((hit = bulletHits(bullet, **it))) {
+                if ((hit = bulletHits(bullet, **it, dt))) {
                     target = *it;
                     break;
                 }
@@ -1588,7 +1393,7 @@ void Turret::checkBulletHits() {
         if (!target) {
             auto obstacles = listedObstacles();
             for (auto it = obstacles.rbegin(); it != obstacles.rend(); ++it) {
-                if ((hit = bulletHits(bullet, **it))) {
+                if ((hit = bulletHits(bullet, **it, dt))) {
                     target = hitObstacle = *it;
                     break;
                 }
@@ -1682,7 +1487,7 @@ void Turret::explodeBullet(Bullet &bullet, const BulletHit &hit) {
         return;
     }
     auto node = std::move(bullet.modelNode);
-    const glm::quat facing = turretAimOrientation(turretYawDegrees(hit.normal), turretPitchDegrees(hit.normal));
+    const glm::quat facing = turretOrientationTo(hit.normal);
     node->setLocalTransform(glm::translate(hit.position) * glm::mat4_cast(facing));
     silenceEmitters(*node, false);
     node->playAnimation("explode", nullptr, AnimationProperties::fromFlags(0));
@@ -1718,7 +1523,7 @@ void Turret::onBulletHit(Actor &actor, bool apply) {
         adjustHitPoints(*follower, -hit.damage);
     }
     if (!hit.collisionSound.empty()) {
-        playSound(hit.collisionSound, soundGroup(follower && follower->player), position);
+        playSound(hit.collisionSound, minigameSoundGroup(follower && follower->player), position);
     }
 }
 
@@ -1771,12 +1576,12 @@ void Turret::onDeath(Follower &follower, bool apply) {
     follower.dying = true;
     stopEngineSound(follower);
     if (follower.player) {
-        _trackPlaying = false;
+        _motion.setTrackPlaying(false);
         if (follower.trackNode && !follower.trackAnimation.empty()) {
             follower.trackNode->setAnimationSpeed(follower.trackAnimation, 0.0f);
         }
     } else {
-        // Particles are children of the emitter that made them, so a wreck
+        // Particles go where the emitter that keeps them goes, so a wreck
         // still riding its rail carries its whole explosion along with it. Take
         // the fighter off the rail first, keeping it where it died, and the
         // blast stays at the kill instead of sailing across the sky.
@@ -1784,7 +1589,7 @@ void Turret::onDeath(Follower &follower, bool apply) {
         follower.listed = false;
     }
     if (!follower.deathSound.empty()) {
-        playSound(follower.deathSound, soundGroup(follower.player));
+        playSound(follower.deathSound, minigameSoundGroup(follower.player), std::nullopt, minigameDeathSoundGain(follower.deathSound));
     }
     auto &root = *follower.models.front();
     if (auto dying = root.model().getAnimation("die")) {
@@ -1846,11 +1651,16 @@ void Turret::destroyObstacle(Obstacle &obstacle) {
 }
 
 // A follower plays an animation on each of its models, an obstacle on its
-// model. No name would stop every animation, which is not supported. An
-// overlay goes over whatever plays and stays over the animations played after
-// it, as the radar's lost contacts stay over the health gauge.
-void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, bool overlay) {
+// model. No name stops everything they play. An overlay goes over whatever
+// plays and stays over the animations played after it, as the radar's lost
+// contacts stay over the health gauge. A queued one waits for the animation the
+// model plays once.
+void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, bool queue, bool overlay) {
     if (name.empty()) {
+        for (auto &model : actor.models) {
+            dropAnimationQueue(*model);
+            stopMinigameAnimations(*model);
+        }
         return;
     }
     int flags = 0;
@@ -1861,39 +1671,30 @@ void Turret::playAnimation(Actor &actor, const std::string &name, bool looping, 
         flags |= AnimationFlags::layer;
     }
     for (auto &model : actor.models) {
-        // An animation played once that has played through plays again, as
-        // each hit on the hull bursts anew; one still playing goes on from
-        // where it is.
-        auto base = model->baseAnimationChannel();
-        if (!looping && !overlay && base && base->get().finished && boost::iequals(base->get().anim->name(), name)) {
-            model->restartAnimation(name);
+        if (!model->model().getAnimation(name) || (queue && queueAnimation(model, name, flags))) {
             continue;
         }
-        model->playAnimation(name, nullptr, AnimationProperties::fromFlags(flags));
+        // Played now, it does not wait as well.
+        if (auto waiting = animationQueue(*model)) {
+            waiting->remove(name);
+        }
+        playOrRestart(*model, name, flags);
     }
 }
 
 void Turret::removeAnimation(Actor &actor, const std::string &name) {
     for (auto &model : actor.models) {
+        auto queue = animationQueue(*model);
         model->removeAnimation(name);
-    }
-}
-
-Turret::GunBank *Turret::Follower::gunBank(int bankId) {
-    for (auto it = gunBanks.rbegin(); it != gunBanks.rend(); ++it) {
-        if (static_cast<int>(it->spec.bankId) == bankId) {
-            return &*it;
+        if (!queue) {
+            continue;
+        }
+        queue->remove(name);
+        // What waits for it need not wait on, up to the next that is no overlay.
+        while (boost::iequals(queue->playing, name) && !queue->next.empty()) {
+            playNext(*queue, *model);
         }
     }
-    return nullptr;
-}
-
-int Turret::Follower::gunBankCount() const {
-    int count = 0;
-    for (const auto &bank : gunBanks) {
-        count = glm::max(count, static_cast<int>(bank.spec.bankId) + 1);
-    }
-    return count;
 }
 
 void Turret::setGunModel(Follower &follower, GunBank &gunBank, const std::string &resRef) {
@@ -1907,17 +1708,14 @@ void Turret::setGunModel(Follower &follower, GunBank &gunBank, const std::string
         return;
     }
     const auto hook = gunBankHookName(gunBank.spec.bankId);
-    if (auto hookNode = mount->getNodeByName(hook)) {
-        hookNode->removeAllChildren();
-    }
-    mount->attach(hook, *model);
+    mount->clearHook(hook);
+    mount->attach(hook, model);
     gunBank.modelNode = std::move(model);
 }
 
-// The scene raises animation events while it steps the animations, where a
-// script playing an animation on the same model would change the animations
-// being stepped. They wait for the turret's next update and run in the order
-// they came, each on the actor it came from if that is still there.
+// The scripts that answer animation events run at a set point of the turret's
+// update. The events wait for the next one and run in the order they came,
+// each on the actor it came from if that is still there.
 void Turret::queueAnimationEvent(const Actor &actor, const std::string &modelName, const std::string &event) {
     _pendingAnimationEvents.push_back({actor.id(), modelName, event});
 }
@@ -1935,9 +1733,8 @@ void Turret::runAnimationEvents() {
 // A custom event keeps its tag and the model that raised it, then runs the
 // animation event script; a loop event on a track runs the track loop script.
 void Turret::onAnimationEvent(Actor &actor, const std::string &modelName, const std::string &event) {
-    static const std::string kCustomPrefix("custom_");
-    if (boost::istarts_with(event, kCustomPrefix)) {
-        actor.lastEvent = event.substr(kCustomPrefix.size());
+    if (auto tag = minigameCustomEvent(event)) {
+        actor.lastEvent = *tag;
         actor.lastEventModel = modelName;
         if (auto follower = dynamic_cast<Follower *>(&actor)) {
             runScript(follower->scripts.onAnimEvent, actor);
@@ -1973,13 +1770,13 @@ void Turret::suppressCanopyGlass() {
     for (const auto *name : kGlassNodes) {
         bool found = false;
         for (const auto &model : _player->models) {
-            if (auto node = model->getNodeByName(name)) {
-                node->setEnabled(false);
+            if (auto node = model->model().getNodeByName(name)) {
+                model->showNode(node->index(), false);
                 found = true;
             }
         }
         if (!found) {
-            debug(str(boost::format("turret: canopy glass node '%s' not present") % name));
+            debug(LogChannel::Scene, "turret: canopy glass node '%s' not present", name);
         }
     }
 }
@@ -2000,36 +1797,91 @@ void Turret::playThenReady(const std::shared_ptr<ModelSceneNode> &model,
     } else {
         model->playAnimation(animation);
     }
-    _readyReturns.erase(std::remove_if(_readyReturns.begin(), _readyReturns.end(), [&model](const auto &pending) {
-                            return pending.model.lock() == model;
-                        }),
-                        _readyReturns.end());
-    _readyReturns.push_back({model, animation, ready});
+    dropAnimationQueue(*model);
+    queueAnimation(model, ready, AnimationFlags::loop);
 }
 
-void Turret::updateReadyReturns() {
-    for (auto it = _readyReturns.begin(); it != _readyReturns.end();) {
-        auto model = it->model.lock();
-        auto base = model ? model->baseAnimationChannel() : std::nullopt;
-        if (!base || !boost::iequals(base->get().anim->name(), it->animation)) {
-            it = _readyReturns.erase(it);
-            continue;
+void Turret::AnimationQueue::remove(const std::string &name) {
+    next.erase(std::remove_if(next.begin(), next.end(), [&name](const auto &entry) {
+                   return boost::iequals(entry.name, name);
+               }),
+               next.end());
+}
+
+Turret::AnimationQueue *Turret::animationQueue(const ModelSceneNode &model) {
+    auto base = model.baseAnimationChannel();
+    for (auto &queue : _animationQueues) {
+        if (base && queue.model.lock().get() == &model && boost::iequals(queue.playing, base->get().anim->name())) {
+            return &queue;
         }
-        if (!base->get().finished) {
-            ++it;
-            continue;
-        }
-        model->playAnimation(it->ready, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-        it = _readyReturns.erase(it);
+    }
+    return nullptr;
+}
+
+void Turret::dropAnimationQueue(const ModelSceneNode &model) {
+    _animationQueues.erase(std::remove_if(_animationQueues.begin(), _animationQueues.end(), [&model](const auto &queue) {
+                               return queue.model.lock().get() == &model;
+                           }),
+                           _animationQueues.end());
+}
+
+bool Turret::queueAnimation(const std::shared_ptr<ModelSceneNode> &model, const std::string &name, int flags) {
+    auto base = model->baseAnimationChannel();
+    if (!base) {
+        return false;
+    }
+    const auto &playing = base->get();
+    const bool playsOnce = !playing.finished && !(playing.properties.flags & AnimationFlags::loop);
+    auto queue = animationQueue(*model);
+    if (!playsOnce && (!queue || queue->next.empty())) {
+        return false;
+    }
+    if (playsOnce && flags == 0 && boost::iequals(playing.anim->name(), name)) {
+        return true;
+    }
+    if (!queue) {
+        _animationQueues.push_back({model, playing.anim->name(), {}});
+        queue = &_animationQueues.back();
+    }
+    queue->remove(name);
+    queue->next.push_back({name, flags});
+    return true;
+}
+
+void Turret::playNext(AnimationQueue &queue, ModelSceneNode &model) {
+    const auto next = queue.next.front();
+    queue.next.erase(queue.next.begin());
+    playOrRestart(model, next.name, next.flags);
+    if (!(next.flags & AnimationFlags::layer)) {
+        queue.playing = next.name;
+    }
+    // A loop does not end, and nothing comes after it.
+    if (next.flags & AnimationFlags::loop) {
+        queue.next.clear();
     }
 }
 
-void Turret::playSound(const std::string &resRef, int group, std::optional<glm::vec3> position) {
+void Turret::updateAnimationQueues() {
+    for (auto it = _animationQueues.begin(); it != _animationQueues.end();) {
+        auto model = it->model.lock();
+        auto base = model ? model->baseAnimationChannel() : std::nullopt;
+        if (!base || it->next.empty() || !boost::iequals(base->get().anim->name(), it->playing)) {
+            it = _animationQueues.erase(it);
+            continue;
+        }
+        if (base->get().finished) {
+            playNext(*it, *model);
+        }
+        ++it;
+    }
+}
+
+void Turret::playSound(const std::string &resRef, int group, std::optional<glm::vec3> position, float gain) {
     auto clip = _services.resource.audioClips.get(resRef);
     if (!clip) {
         return;
     }
-    _services.audio.mixer.play(std::move(clip), AudioType::Sound, group, 1.0f, false, position);
+    _services.audio.mixer.play(std::move(clip), AudioType::Sound, group, gain, false, position);
 }
 
 bool Turret::handle(const input::Event &event) {
@@ -2060,23 +1912,23 @@ bool Turret::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event)
     return false;
 }
 
+// The minigame reverse option swaps up and down for aiming, from the keys
+// and the mouse alike.
+int Turret::pitchSign() const {
+    return _game.options().game.gameplay.reverseMinigameYAxis ? -1 : 1;
+}
+
 bool Turret::handleKeyDown(const input::KeyEvent &event) {
+    _keys.press(event.code);
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        _pitchRate.setDirection(1);
-        return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        _pitchRate.setDirection(-1);
-        return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        _yawRate.setDirection(1);
-        return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        _yawRate.setDirection(-1);
         return true;
     case input::KeyCode::Space:
         // A held key does not fire again.
@@ -2097,31 +1949,16 @@ bool Turret::handleKeyDown(const input::KeyEvent &event) {
 }
 
 bool Turret::handleKeyUp(const input::KeyEvent &event) {
+    _keys.release(event.code);
     switch (event.code) {
     case input::KeyCode::Up:
     case input::KeyCode::W:
-        if (_pitchRate.direction() == 1) {
-            _pitchRate.setDirection(0);
-        }
-        return true;
     case input::KeyCode::Down:
     case input::KeyCode::S:
-        if (_pitchRate.direction() == -1) {
-            _pitchRate.setDirection(0);
-        }
-        return true;
     case input::KeyCode::Left:
     case input::KeyCode::A:
-        if (_yawRate.direction() == 1) {
-            _yawRate.setDirection(0);
-        }
-        return true;
     case input::KeyCode::Right:
     case input::KeyCode::D:
-        if (_yawRate.direction() == -1) {
-            _yawRate.setDirection(0);
-        }
-        return true;
     case input::KeyCode::Space:
         return true;
     default:
@@ -2148,8 +1985,8 @@ bool Turret::handleMouseMotion(const input::MouseMotionEvent &event) {
     };
     const float degreesPerPixel = glm::degrees(kMouseAimRadiansPerPixel);
     bind(_spec.mouse.axisX, _spec.mouse.flipAxisX, -event.xrel * degreesPerPixel);
-    bind(_spec.mouse.axisY, _spec.mouse.flipAxisY, -event.yrel * degreesPerPixel);
-    _aim.turn(turn);
+    bind(_spec.mouse.axisY, _spec.mouse.flipAxisY, -event.yrel * degreesPerPixel * pitchSign());
+    _motion.setOffset(_motion.offset() + turn);
     return true;
 }
 

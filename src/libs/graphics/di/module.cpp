@@ -17,11 +17,14 @@
 
 #include "reone/graphics/di/module.h"
 
+#include "reone/system/profilezone.h"
+
 namespace reone {
 
 namespace graphics {
 
 void GraphicsModule::init() {
+    R_PROFILE_ZONE("GraphicsModule::init");
     _context = std::make_unique<Context>(_options);
     _statistic = std::make_unique<Statistic>();
     _meshRegistry = std::make_unique<MeshRegistry>(*_statistic);

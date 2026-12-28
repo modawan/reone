@@ -19,7 +19,10 @@
 #include "reone/json/util.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/parser/gff/gvt.h"
+#include "reone/system/crashreport.h"
+#include "reone/system/logger.h"
 #include "reone/system/stream/fileinput.h"
+#include "reone/system/threadutil.h"
 
 using namespace reone;
 using namespace reone::resource;
@@ -90,6 +93,9 @@ static void parseOptions(int argc, char **argv, CmdArgs &vars) {
 
 int main(int argc, char **argv) {
     try {
+        markMainThread();
+        Logger::instance.init(LogSpec {LogSeverity::Warn}, std::nullopt);
+        installCrashReport(Logger::instance);
         CmdArgs args;
         parseOptions(argc, argv, args);
         return run(args);

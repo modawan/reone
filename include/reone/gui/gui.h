@@ -116,6 +116,12 @@ private:
     Pulse _arrows {0.2f};
 };
 
+/** What the text of an active control of a type is drawn in (IGUI::setActiveTextColor). */
+struct ActiveTextColor {
+    /** The colour; none for the control's own text colour. */
+    std::optional<glm::vec3> color;
+};
+
 class IGUI {
 public:
     enum class ScalingMode {
@@ -178,8 +184,7 @@ public:
      * than a list, follow the keyboard: such a control takes the keyboard as
      * the pointer comes onto it, sounding unless it is hilighted; it stays
      * hilighted after the pointer leaves it, until another control takes the
-     * keyboard or the pointer comes onto another such control; and coming
-     * back onto it is silent. A list keeps its hilight on the pointer and
+     * keyboard; and coming back onto it is silent. A list keeps its hilight on the pointer and
      * takes the keyboard by its rows.
      */
     virtual void setHilightFollowsKeyboard(bool follows) = 0;
@@ -213,12 +218,19 @@ public:
      * The control hovered before loses its hilight, unless it holds the
      * keyboard on a GUI whose hilight follows it. The control under the
      * pointer is hovered: it is hilighted, sounding as it is entered unless it
-     * was, but takes no keyboard; one that takes the keyboard on hover on such a GUI takes the
-     * hilight from the control holding the keyboard, which keeps it (a list
-     * draws its selected row without its hilight). The tooltip is left as it
-     * is: the pointer comes onto a control for it only by moving.
+     * was, but takes no keyboard. One other than a list that takes the
+     * keyboard on hover on such a GUI takes the hilight from the control
+     * holding the keyboard, which keeps it (a list draws its selected row
+     * without its hilight), and gives it back if the pointer leaves it before
+     * moving on it. The tooltip is left as it is: the pointer comes onto a
+     * control for it only by moving.
      */
     virtual void hoverOnOpening(glm::ivec2 pointer) = 0;
+    /**
+     * The control the pointer hovers, if any: the one under it, or that
+     * control's selectable parent when it takes no clicks.
+     */
+    virtual std::optional<std::reference_wrapper<const Control>> hoveredControl() const = 0;
 
     virtual Control &rootControl() = 0;
 
@@ -260,6 +272,10 @@ public:
     virtual bool sceneRenderEnabled() const = 0;
 
     virtual void setEventListener(IGUIEventListener &listener) = 0;
+    /**
+     * The size of the screen the layout is made for. Loading a layout in the
+     * Scaled mode with a panel wider than this takes the layout's own size.
+     */
     virtual void setResolution(int x, int y) = 0;
     virtual void setScaling(ScalingMode scaling) = 0;
     virtual void setTextScale(float scale) = 0;
@@ -268,9 +284,40 @@ public:
     /** Sets how the GUI's controls draw their border fills; set before the GUI loads. */
     virtual void setFillRules(FillRules rules) = 0;
     virtual void setControlScaling(const std::string &tag, ScalingMode scaling) = 0;
-    /** Every control loaded afterwards draws its text in \p color while selected. */
+    /**
+     * Every control loaded afterwards draws its text in \p color while
+     * selected, but one of a type with an active text colour
+     * (setActiveTextColor).
+     */
     virtual void setSelectedTextColor(glm::vec3 color) = 0;
+    /**
+     * Sets the colour the text of an active control of \p type is drawn in:
+     * \p color, or with none the control's own text colour. An active control
+     * of a type without one draws its text in its selected colour: the GUI's
+     * (setSelectedTextColor), or else its hilight's. Set before the GUI loads.
+     */
+    virtual void setActiveTextColor(ControlType type, std::optional<glm::vec3> color) = 0;
+    /** The setting for the text of an active control of \p type (setActiveTextColor); none for a type without one. */
+    virtual std::optional<ActiveTextColor> activeTextColor(ControlType type) const = 0;
+    /** Sets the picture drawn behind the controls, over the whole screen in the layout's shape. */
     virtual void setBackground(std::shared_ptr<graphics::Texture> texture) = 0;
+    /**
+     * Sets how many times the layout's width and height the background is.
+     * It is then drawn round the layout at the layout's own scale, so that a
+     * picture that carries the panels' art on past their edges meets it, and
+     * larger only where it would fall short of the screen. With none, as
+     * setBackground leaves it, the background just covers the screen.
+     */
+    virtual void setBackgroundSpan(std::optional<glm::vec2> span) = 0;
+    /** Whether a background is drawn behind the controls, covering the whole screen. */
+    virtual bool hasBackground() const = 0;
+    /**
+     * Sets whether the controls are drawn clipped to the root control's
+     * extent, as a panel is drawn inside its own extent. Off unless set.
+     * The clip holds while a control draws its 3D view off screen too, so
+     * a panel clipped this way must not hold a 3D view.
+     */
+    virtual void setClipToRoot(bool clip) = 0;
 
     /** Whether the texts show the small variants of their fonts rather than the large ones. */
     virtual bool smallFonts() const = 0;
@@ -280,7 +327,8 @@ public:
     /**
      * Reapplies the layout after authored geometry or the resolution changed.
      * Controls added in screen coordinates keep the place their owner gave
-     * them.
+     * them; then every control's owner places it again (see
+     * Control::setOnLayoutRefreshed).
      */
     virtual void refreshLayout() = 0;
 
@@ -290,8 +338,13 @@ public:
 
     virtual std::shared_ptr<Control> findControl(const std::string &tag) const = 0;
 
-    /** Whether a visible, enabled control that takes clicks lies under the screen point. */
+    /**
+     * Whether a visible, enabled control that takes clicks lies under the
+     * screen point, or a control that hands its presses to one.
+     */
     virtual bool hasSelectableControlAt(int x, int y) const = 0;
+    /** Whether the pointer lies on the control, shown, whether it takes clicks or not. */
+    virtual bool isPointerOver(const Control &control) const = 0;
     /** An ID no control of the GUI has, for a control the GUI's layout lacks: one above the highest. */
     virtual int unusedControlId() const = 0;
     /** The control of the layout ID, none for a negative ID or one no control has; of two with one ID, the first loaded. */
@@ -356,6 +409,10 @@ public:
     std::optional<std::reference_wrapper<Control>> moveTarget(const Control &control, Control::MoveDirection direction, bool visibleOnly = false) const override;
 
     void hoverOnOpening(glm::ivec2 pointer) override;
+
+    std::optional<std::reference_wrapper<const Control>> hoveredControl() const override {
+        return _selection;
+    }
 
     Control &rootControl() override {
         return *_rootControl;
@@ -457,7 +514,25 @@ public:
         _selectedTextColor = color;
     }
 
+    void setActiveTextColor(ControlType type, std::optional<glm::vec3> color) override {
+        _activeTextColors[type] = ActiveTextColor {std::move(color)};
+    }
+
+    std::optional<ActiveTextColor> activeTextColor(ControlType type) const override {
+        auto setting = _activeTextColors.find(type);
+        if (setting == _activeTextColors.end()) {
+            return std::nullopt;
+        }
+        return setting->second;
+    }
+
     void setBackground(std::shared_ptr<graphics::Texture> texture) override;
+    void setBackgroundSpan(std::optional<glm::vec2> span) override { _backgroundSpan = std::move(span); }
+    bool hasBackground() const override { return static_cast<bool>(_background); }
+
+    void setClipToRoot(bool clip) override {
+        _clipToRoot = clip;
+    }
 
     bool smallFonts() const override {
         return _smallFonts;
@@ -465,9 +540,7 @@ public:
 
     void setSmallFonts(bool useSmall) override;
 
-    void refreshLayout() override {
-        applyLayout();
-    }
+    void refreshLayout() override;
 
     std::unique_ptr<Control> newControl(ControlType type, std::string tag) override;
 
@@ -479,6 +552,7 @@ public:
     std::optional<std::reference_wrapper<Control>> findControlById(int id) const override;
 
     bool hasSelectableControlAt(int x, int y) const override;
+    bool isPointerOver(const Control &control) const override;
 
 private:
     graphics::GraphicsOptions &_options;
@@ -497,6 +571,10 @@ private:
     glm::ivec2 _rootOffset {0};
     glm::ivec2 _controlOffset {0};
     std::shared_ptr<graphics::Texture> _background;
+    /** The background's size in layouts (setBackgroundSpan). */
+    std::optional<glm::vec2> _backgroundSpan;
+    /** The controls are drawn clipped to the root control's extent. */
+    bool _clipToRoot {false};
     std::unordered_map<std::string, ScalingMode> _scalingByControlTag;
     /** Where the pointer last moved to, in screen coordinates. */
     glm::ivec2 _pointerPosition {0};
@@ -509,6 +587,8 @@ private:
     /** The controls by tag; of two with one tag, the first loaded. */
     std::unordered_map<std::string, std::shared_ptr<Control>> _tagToControl;
     std::unordered_map<std::string, std::vector<std::reference_wrapper<Control>>> _controlTagToChildren;
+    /** The control each control of the layout is placed in (its Obj_Parent), but the root's. */
+    std::unordered_map<const Control *, Control *> _layoutParents;
 
     std::optional<std::reference_wrapper<Control>> _rootControl;
     std::optional<std::reference_wrapper<Control>> _selection;
@@ -526,6 +606,12 @@ private:
     bool _arrowWalkVisibleOnly {false};
     /** The control the left button was pressed on, which keeps the mouse until the release. */
     std::optional<std::reference_wrapper<Control>> _mouseCapture;
+    /** Where the left button was pressed. */
+    glm::ivec2 _pressPosition {0};
+    /** Whether the pressed control is being dragged (Control::isDraggable). */
+    bool _dragging {false};
+    /** The control the right button was pressed on, clicked by a release over it. */
+    std::optional<std::reference_wrapper<Control>> _rightCapture;
 
     // END Controls
 
@@ -542,6 +628,8 @@ private:
     // GUI Colors
 
     std::optional<glm::vec3> _selectedTextColor;
+    /** By control type, what an active control's text is drawn in. */
+    std::unordered_map<ControlType, ActiveTextColor> _activeTextColors;
 
     // END GUI Colors
 
@@ -576,10 +664,14 @@ private:
     void updateSelection(int screenX, int screenY);
     /**
      * The pointer is on \p control, or on none, when the hilight follows the
-     * keyboard: a control that takes it on hover, other than a list, takes
-     * the keyboard, on every move; the control the pointer comes onto is
-     * hilighted; the control it leaves keeps its hilight while that follows
-     * the keyboard, unless the pointer came onto another such control.
+     * keyboard: a control that takes no clicks stands for its selectable
+     * parent; a control that takes the keyboard on hover, other than a list,
+     * takes the keyboard, on every move, and for one that takes no keyboard
+     * so does its selectable parent, sounding as it is entered unless it is
+     * hilighted; the control the pointer comes onto is hilighted; the
+     * control it leaves keeps its hilight only while that follows the
+     * keyboard and the control holds it, and one that had it without the
+     * keyboard, as the GUI opened, gives it back to the control that does.
      */
     void followPointer(const std::optional<std::reference_wrapper<Control>> &control);
     /**
@@ -595,12 +687,17 @@ private:
      * is hilighted and entered, a list only by its rows.
      */
     void enterHovered(Control &control);
-    /** Whether the hilight of \p control follows the keyboard. */
+    /**
+     * Whether the hilight of \p control follows the keyboard: on such a GUI,
+     * a control other than a list that takes clicks and the keyboard on hover.
+     */
     bool hilightFollowsKeyboard(const Control &control) const;
     /** \p control is hilighted, which it is told of. */
     void hilight(Control &control);
     /** \p control loses its hilight, which it is told of, if it has it. */
     void unhilight(Control &control);
+    /** The control holding the keyboard is hilighted, a list by its selected row. */
+    void hilightKeyboardHolder();
     /**
      * No control holds the keyboard; the one holding it loses its hilight
      * on a GUI whose hilight follows the keyboard, unless it is a list, which
@@ -613,7 +710,7 @@ private:
      * selected. Nothing changes where the links lead to no control.
      */
     void moveKeyboard(const Control &control, Control::MoveDirection direction);
-    /** A list the pointer acted on is entered when the pointer moved its selection to another row. */
+    /** A list or chart the pointer acted on is entered when the pointer moved its selection or focus to another row or item. */
     void enterListSelection(Control &control);
     /**
      * A list the pointer moves on at \p coords, control-space, is entered when
@@ -626,9 +723,45 @@ private:
     bool holdsKeyboard(const Control &control) const;
 
     void renderBackground(scene::IRenderPass &pass);
+    /** Draws the dragged control, and what it carries, centred on the pointer. */
+    void renderDragged(const glm::ivec2 &screenSize, scene::IRenderPass &pass);
 
     std::optional<std::reference_wrapper<Control>> findControlAt(int x, int y,
                                                                  const std::function<bool(const Control &)> &test) const;
+
+    /**
+     * The nearest control the layout places \p control in, at any depth,
+     * that takes clicks, while it is visible and enabled; none when that
+     * control is hidden or disabled, or when none takes clicks.
+     */
+    std::optional<std::reference_wrapper<Control>> selectableParent(const Control &control) const;
+    /**
+     * Whether a press stops at \p control: a control that takes clicks, or
+     * one that takes none but hands its presses to its selectable parent.
+     */
+    bool takesPress(const Control &control) const;
+    /**
+     * Whether a release at the screen point is over the pressed control, or
+     * over a control whose selectable parent it is, and so clicks it.
+     */
+    bool releasedOver(const Control &pressed, int x, int y) const;
+    /**
+     * Whether the pointer stops at \p control: a control that takes clicks
+     * and is hovered by the pointer, or one that takes none but hands the
+     * pointer to its selectable parent, as a row's name hands it to the row,
+     * when that parent lights under the pointer.
+     */
+    bool takesPointer(const Control &control) const;
+    /**
+     * The control that takes the keyboard for the pointer on \p hovered: \p hovered
+     * when it follows the keyboard, otherwise its selectable parent when that
+     * does; none when neither does.
+     */
+    std::optional<std::reference_wrapper<Control>> keyboardOwner(Control &hovered) const;
+    /** The control the pointer acts on for \p hit: \p hit when it takes clicks, otherwise its selectable parent. */
+    std::optional<std::reference_wrapper<Control>> pointerTarget(const std::optional<std::reference_wrapper<Control>> &hit) const;
+    /** The control whose tooltip shows for \p hit: the nearest of \p hit and the controls it is placed in that has one. */
+    std::optional<std::reference_wrapper<Control>> tooltipSource(const std::optional<std::reference_wrapper<Control>> &hit) const;
 
     // User input
 
@@ -638,7 +771,7 @@ private:
     /**
      * A key goes to the control holding the keyboard. A list moves its
      * selection a row on Up and Down, sounding as it moves unless Up selects
-     * its first row from none, and acts on its selected row on Return or
+     * its first row in view from none, and acts on its selected row on Return or
      * keypad Enter as the click that activates the row does, with its sound.
      * A button takes Return or keypad Enter as a click, with the click's
      * sound, and a chart as the choice of its focused icon; a slider steps

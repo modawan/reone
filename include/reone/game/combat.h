@@ -23,7 +23,7 @@
 #include "action.h"
 #include "attack.h"
 #include "effect/damage.h"
-#include "object/creature.h"
+#include "object.h"
 #include "types.h"
 
 namespace reone {
@@ -32,6 +32,7 @@ namespace game {
 
 class Area;
 class CastSpellAction;
+class Creature;
 class Game;
 struct ServicesView;
 
@@ -87,9 +88,11 @@ struct CombatRound {
     /** The length of a round, in seconds, until something rescales it. */
     static constexpr float kDuration = 3.0f;
 
-    /** Saves hold these values; earlier saves also hold 2, a round's second action. */
+    /**
+     * Saves hold these values; earlier saves also hold 0, a round not yet
+     * begun, and 2, a round's second action.
+     */
     enum State {
-        Pending = 0,
         Running = 1,
         Finished = 3
     };
@@ -99,10 +102,7 @@ struct CombatRound {
         RoundAction(const std::shared_ptr<Action> &action,
                     const std::shared_ptr<Creature> &attacker,
                     const std::shared_ptr<Object> &target,
-                    bool actorQueueAssociated) :
-            action(action),
-            attacker(attacker), target(target),
-            actorQueueAssociated(actorQueueAssociated) {}
+                    bool actorQueueAssociated);
 
         std::shared_ptr<Action> action;
         RuntimeObjectRef<Creature> attacker;
@@ -114,15 +114,24 @@ struct CombatRound {
          * its creature rather than starting it.
          */
         bool joined {false};
+        /**
+         * The command had taken its round action before the round started, or
+         * started again: its creature may act anew in this one.
+         */
+        bool actedBefore {false};
         int slot {0};
-        /** How far the creature's round has got: not begun, running, or Finished once it has ended. */
-        State state {Pending};
+        /** The creature's round runs from the moment it starts, and is Finished once it has ended. */
+        State state {Running};
         /** The seconds of the creature's round gone by. */
         float time {0.0f};
         /** The length of the creature's round, in seconds. */
         float duration {kDuration};
         /** The creature's round stands still for this many seconds, held by its pause owner. */
         float pauseRemaining {0.0f};
+        /** The seconds of that pause the creature's own swing has left; its hits come due by them. */
+        float swingRemaining {0.0f};
+        /** The seconds of the creature's coming update that passed before its hold was released. */
+        float heldToCome {0.0f};
         /**
          * The pause has no end of its own: the round stands still until the
          * pause of its owner, the creature that masters the pair, ends. The
@@ -149,7 +158,7 @@ struct CombatRound {
 
     SmallVector<RoundAction, 2> actions;
 
-    /** Two creatures take their turns in the round. */
+    /** The round's two creatures are engaged with each other. */
     bool duel {false};
     uint64_t id {0};
     /** The creature that masters an engaged exchange, and the one it engages. */
@@ -176,9 +185,9 @@ struct CombatRound {
 
 /**
  * Combat is used schedule attacks and form rounds. When a creature starts an
- * attack, Combat creates a new round for it. If the target attacks back, and
- * the original attack is not finished yet, the corresponding round becomes a
- * duel (a CombatRound with more than 1 attack).
+ * attack, Combat creates a new round for it. If the target attacks back while
+ * that round runs, its side joins the round with a round of its own; the
+ * round is a duel only when the two are engaged.
  *
  * A physical attack also engages a target that attacks no one else, whether
  * or not it attacks back; engaged melee exchanges enable "cinematic"
@@ -230,29 +239,53 @@ public:
      */
     static bool refusesAttack(const Creature &attacker);
     /**
-     * The nearest living creature, other than attacker, observer and
-     * \p excluded, that is hostile to attacker, that observer perceives and
-     * that is in line of sight, closer than maxDistance beyond both personal
-     * spaces. The search walks the area's objects outward from observer in X
-     * order; line of sight is taken from observer to those below it and from
-     * attacker to those above it. Nothing is found when observer is not in
-     * the area.
+     * The nearest creature that attacker regards as an enemy and sees, with a
+     * clear line from its eyes, closer than maxDistance beyond both personal
+     * spaces. A dead or downed creature, attacker, \p excluded and \p spotter
+     * are passed over. With \p spotter, only a creature it saw as well
+     * counts. Nothing is found when attacker is not in the area.
      */
     static std::shared_ptr<Creature> findNearestEnemy(
         Area &area,
         const Creature &attacker,
-        const Creature &observer,
         float maxDistance,
-        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt);
+        std::optional<std::reference_wrapper<const Object>> excluded = std::nullopt,
+        std::optional<std::reference_wrapper<const Creature>> spotter = std::nullopt);
 
-    void update(float dt);
+    /** A frame of \p dt seconds begins, before anything in the world has gone through it. */
+    void beginFrame(float dt) { _frameTime = dt; }
+    /**
+     * Advances the round of \p actor by \p dt seconds, ahead of its effects
+     * and actions: its scheduled entries, those due handed on to its queue,
+     * the hold it has while owning no round, and its running rounds. A queued
+     * command or an entry that waits for the round's end goes on in the same
+     * update, as the creature's actions run. The pause of a round that runs
+     * out also ends those of the partners it masters, which go on in their own
+     * updates.
+     */
+    void update(Creature &actor, float dt);
+    /**
+     * \p creature is gone from the game: it leaves its rounds, and its
+     * commands, scheduled entries and hold go with it. A partner's round runs
+     * on.
+     */
+    void forget(const Creature &creature);
+    /**
+     * \p creature leaves its area and is no longer updated: its round ends
+     * without its end-of-round script, which frees the partners it masters,
+     * and any hold on it ends.
+     */
+    void leaveArea(Creature &creature);
     void reset() {
         _rounds.clear();
         _scheduled.clear();
-        _equipmentTime.clear();
         _ownerPauses.clear();
         _handedOn.clear();
+        _freed.clear();
         _nextRoundId = 1;
+        _frameTime = 0.0f;
+        _leadActor = 0;
+        _lead = 0.0f;
     }
 
     // Rounds
@@ -270,9 +303,19 @@ public:
      * A cast or item use has begun. A round the command started is held and
      * shortened for \p seconds; so is a round the caster was already in, for a
      * cast only and only while nothing holds that round. A cast also holds its
-     * engaged partner, unless it is fake and started the round.
+     * engaged partner, unless it is fake and started the round; one that
+     * started the round first starts the round its partner has afresh, and the
+     * end of that round may clear the cast. The cast started \p lead seconds
+     * ago.
      */
-    void beginCast(const std::shared_ptr<Action> &action, Creature &caster, float seconds, bool itemUse, bool fake);
+    void beginCast(const std::shared_ptr<Action> &action, Creature &caster, float seconds, float lead, bool itemUse, bool fake);
+    /**
+     * Takes the seconds before now from which \p creature, in the middle of
+     * its update, could have taken up the action it takes up now: those since
+     * its pause, its round or its partner's hold ended. The action counts as
+     * started then, so its length does not depend on the length of the frame.
+     */
+    float takeLead(const Creature &creature);
     /**
      * An instant cast starts its caster's round afresh, as no master,
      * whatever round the caster was in. Aimed at a creature, door or container it makes an
@@ -297,6 +340,12 @@ public:
      */
     bool isEngagedBy(const Creature &attacker, const Creature &target) const;
     /**
+     * The swing or the cast of \p command is about to start the round of a
+     * partner its creature masters again: a swing the partner is in the middle
+     * of lands its hits first. Returns whether the creature can still go on.
+     */
+    bool landPartnerHits(const Creature &attacker, Object &target, const Action &command);
+    /**
      * Start a physical attack's exchange with its target and tell whether it
      * is engaged. An attack that engages no one starts its round as no
      * master. An attacker that masters the exchange starts its round as the
@@ -306,7 +355,8 @@ public:
      * command yet, in the attacker's round; a side of the round the two share
      * whose command is still to act starts again, as does the attacker's own.
      * The partner is then held until the attacker's pause ends, and is free
-     * to act as soon as it does. A partner the attacker does not master has
+     * to act as soon as it does; it is not held when the end of its round has
+     * ended the attacker's. A partner the attacker does not master has
      * its round, or the hold it has while owning none, held for
      * \p pauseMilliseconds more.
      */
@@ -349,6 +399,7 @@ public:
     /**
      * Ends the creature's round: its commands leave their rounds, and, unless
      * \p runEndRound is zero, it runs its end-of-round script and fights on.
+     * Its pending entries stay.
      */
     void endRound(Creature &actor, int runEndRound);
     /**
@@ -447,6 +498,13 @@ public:
     void removeAllScheduled(Creature &actor);
     /** The creature has scheduled round entries. */
     bool hasScheduled(const Object &actor) const;
+    /** The creature's scheduled round entries, as the log shows them. */
+    std::string describeScheduled(const Object &actor) const;
+    /**
+     * An attack, power or item use the player ordered waits among them with
+     * its target, if any, alive, or one they handed on is still under way.
+     */
+    bool hasPlayerOrder(const Object &actor) const;
     /** Fills \p entries with the creature's round entries not yet taken up, in order. */
     void pendingScheduled(const Object &actor, ISmallVector<PendingEntry> &entries) const;
     /**
@@ -459,14 +517,21 @@ public:
     std::optional<PendingEntry> currentRoundAction(const Creature &actor) const;
     /**
      * The creature's round action is under way: it owns a round that has not
-     * ended, and no pause of its round has ended since the action was taken up.
+     * ended, or an equip or unequip of its schedule holds it, and no pause of
+     * its round has ended since the action was taken up.
      */
-    bool isRoundActionUnderWay(const Creature &actor) const { return ownsRound(actor) && actor.roundActionKind() != 0; }
+    bool isRoundActionUnderWay(const Creature &actor) const;
     /**
      * The creature's dispatcher runs: unless the creature's round is held, it
      * lets go of the entry it last handed on.
      */
     void releaseHandedOn(const Creature &actor);
+    /**
+     * While the creature's dispatcher heads its queue and nothing holds its
+     * round, hands on the entries that are due: their commands go ahead of the
+     * dispatcher and may run at once.
+     */
+    void dispatchDue(Creature &actor);
     /** Installs the round dispatcher: in front of the queue, or behind it when toFront is false. */
     void ensureDispatcher(Creature &actor, bool toFront = true);
     /** Hands the creature's pending equipment entries on to its queue. */
@@ -549,6 +614,12 @@ private:
         std::deque<std::shared_ptr<ScheduledEntry>> actions;
     };
 
+    /** A creature's attempted attack and spell targets. */
+    struct AttemptedTargets {
+        std::shared_ptr<Object> attack;
+        std::shared_ptr<Object> spell;
+    };
+
     /** A creature's round pause while it owns no round. */
     struct OwnerPause {
         RuntimeObjectRef<Creature> actor;
@@ -572,21 +643,31 @@ private:
     RoundQueue _rounds;
     uint64_t _nextRoundId {1};
     std::map<uint32_t, std::shared_ptr<ScheduledOwner>> _scheduled;
-    /** The seconds each creature's scheduled entries took this frame. */
-    std::map<uint32_t, float> _equipmentTime;
     std::map<uint32_t, OwnerPause> _ownerPauses;
     /** The entry each creature's dispatcher last handed on, until it lets go of it. */
     std::map<uint32_t, HandedOn> _handedOn;
 
-    /** The rounds a frame walks, kept from frame to frame. */
+    /** The length of the frame, the same for every creature its update comes to. */
+    float _frameTime {0.0f};
+    /** The creature whose update has come last, and the lead it has; see takeLead(). */
+    uint32_t _leadActor {0};
+    float _lead {0.0f};
+    /**
+     * The creatures whose hold another has released since their last update,
+     * with the seconds from then to that frame's end, less the part of the
+     * frame their own update has yet to count.
+     */
+    std::map<uint32_t, float> _freed;
+    /** The rounds updateRounds() walks, kept from update to update. */
     std::vector<std::shared_ptr<CombatRound>> _roundsBuffer;
-    /** The rounds pruneInvalidRounds() walks, kept from frame to frame. */
-    std::vector<std::shared_ptr<CombatRound>> _pruneBuffer;
-    /** The scheduled owners updateEquipment() walks, kept from frame to frame. */
-    std::vector<std::shared_ptr<ScheduledOwner>> _ownersBuffer;
 
-    /** Advances every creature's scheduled entries by \p dt seconds, dispatching those that come due. */
-    void updateEquipment(float dt);
+    /**
+     * Advances the creature's scheduled entries by \p dt seconds, dispatching
+     * those that come due, and returns the seconds their pauses took.
+     */
+    float updateScheduled(Creature &actor, float dt);
+    /** Advances the hold the creature has while owning no round by \p dt seconds. */
+    void updateOwnerPause(Creature &actor, float dt);
     /** Takes up the creature's due entry at the head of its schedule. */
     EntryTake takeEntry(Creature &actor, ScheduledOwner &owner, const std::shared_ptr<ScheduledEntry> &entry);
     /** Takes up a due attack entry, or uses it up when its target can no longer be attacked. */
@@ -612,6 +693,10 @@ private:
     void readyAfterScheduledPause(Creature &actor);
     /** The scheduled entries of \p actor, started on the time of its running round when there are none yet. */
     std::shared_ptr<ScheduledOwner> scheduledOwner(Creature &actor);
+    /** The scheduled entries of \p actor, if it has a schedule of its own. */
+    const ScheduledOwner *findScheduled(const Object &actor) const;
+    /** The owner's scheduled entries but \p except, as the log shows them; "none" when there are none. */
+    std::string describeScheduled(const ScheduledOwner &owner, const ScheduledEntry *except) const;
     /**
      * Adds \p entry to the creature's round and queues the round dispatcher,
      * at the front with \p dispatcherToFront; false when the round is full.
@@ -624,6 +709,8 @@ private:
                                                     const std::optional<CutsceneAttack> &cutscene) const;
     /** The dispatcher has handed \p entry on to \p actor, and keeps it until it lets go of it. */
     void handOn(Creature &actor, const ScheduledEntry &entry);
+    /** The entry at the head of the creature's schedule is taken up, and its pause runs. */
+    bool isEntryUnderWay(const Creature &actor) const;
     /**
      * The creature's round is held: by a pause on a round it owns, by the
      * hold it has while owning none, or by the pause of a scheduled entry
@@ -650,38 +737,62 @@ private:
      * to that point. The round of its partner is left alone.
      */
     void rescaleRound(CombatRound::RoundAction &round, int milliseconds, bool force);
+    /** The seconds the creature's update will count this frame; none once it has come. */
+    float timeToCome(const Creature &creature) const;
+    /** The lead takeLead() would take. */
+    float leadOf(const Creature &creature) const;
     /**
      * Holds \p round for \p milliseconds more, on top of a pause it has, by
      * \p owner; a hold with no end gives way to it. With \p rescale the round
-     * is first rescaled to what is left after the hold.
+     * is first rescaled to what is left after the hold. The hold began
+     * \p lead seconds ago, and has that much less to run.
      */
-    void holdRound(CombatRound::RoundAction &round, int milliseconds, const std::shared_ptr<Object> &owner, bool rescale);
+    void holdRound(CombatRound::RoundAction &round, int milliseconds, const std::shared_ptr<Object> &owner, bool rescale, float lead = 0.0f);
     /**
      * Holds each running round of \p creature for \p milliseconds by
      * \p owner: on top of any pause it has, or, when \p openEnded, until the
-     * pause of \p owner ends. Returns whether the creature has a running round.
+     * pause of \p owner ends. A hold with an end of its own began \p lead
+     * seconds ago. Returns whether the creature has a running round.
      */
-    bool holdRounds(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded);
+    bool holdRounds(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded, float lead = 0.0f);
     /**
      * Holds \p creature as holdRounds does, or, owning no running round, puts
      * the hold on it that it has while owning none, likewise on top of any it
-     * has or until the pause of \p owner ends.
+     * has or until the pause of \p owner ends, and begun \p lead seconds ago.
      */
-    void holdCreature(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded);
+    void holdCreature(const Creature &creature, int milliseconds, const std::shared_ptr<Object> &owner, bool openEnded, float lead = 0.0f);
     /**
      * Ends whatever holds \p creature: the pause of each running round of its,
-     * whoever set it, and the hold it has while owning no round. Each of those
-     * rounds is credited with \p credit seconds. Returns whether one of them
-     * is a cutscene round.
+     * whoever set it, and the hold it has while owning no round.
      */
-    bool clearPauses(const Creature &creature, float credit);
+    void clearPauses(const Creature &creature);
+    /**
+     * Frees \p creature as of \p leftover seconds before the end of the frame
+     * from whatever holds it. Each round of its that was held goes on from
+     * then, whether or not the frame's update has come to the creature. Returns
+     * whether one of its rounds is a cutscene round.
+     */
+    bool releaseHold(const Creature &creature, float leftover);
+    /** Starts the round of the creature of \p entry again from the beginning, with nothing holding it. */
+    void startAfresh(CombatRound::RoundAction &entry);
+    /**
+     * Starts the round of \p partner again as its side of \p round, under
+     * \p master; without \p round it only ends the one the partner has.
+     * Returns whether the round of \p master still runs.
+     */
+    bool restartPartner(const std::shared_ptr<CombatRound> &round, Creature &partner, const std::shared_ptr<Object> &master);
+    /** The creature is in the middle of a swing, which holds its own round until it is over. */
+    bool isSwinging(const Creature &creature) const;
+    /** The swing \p creature is in the middle of is cut short: its hits still to land do so now. */
+    void landSwingHits(Creature &creature);
     /** The partners of the pairs \p actor masters. */
     std::vector<std::shared_ptr<Creature>> partnersOf(const Creature &actor) const;
     /**
      * The pause of \p actor's round has ended: each partner of a pair it
      * masters loses its pause, whoever set it, and its round is credited with
      * \p overshoot, the time left over; so does the hold of a partner owning
-     * no round. Each partner not yet in \p released is added to it, with
+     * no round. A partner in the middle of a swing keeps its pause and is left
+     * out. Each other partner not yet in \p released is added to it, with
      * whether its round is a cutscene round.
      */
     void endPartnerPauses(const Creature &actor, float overshoot,
@@ -689,30 +800,32 @@ private:
     /**
      * The end of \p actor's round undoes the pairs it masters: each partner's
      * round loses its pause, whoever set it, and so does the hold of a partner
-     * owning no round.
+     * owning no round, as of \p leftover seconds ago. A partner in the middle
+     * of a swing keeps its pause.
      */
-    void releasePartner(Creature &actor);
+    void releasePartner(Creature &actor, float leftover);
     /**
      * Ends \p actor's round: its round target, spell target and movement are
-     * reset, and with \p runEndRound its end-of-round script runs unless
-     * \p suppressScript, and the leader's round end may pause play.
+     * reset and the round is recorded as the last one. Then, with
+     * \p runEndRound, its end-of-round script runs unless \p suppressScript,
+     * and the leader's round end may pause play.
      */
     void finishOwner(Creature &actor, int runEndRound, bool suppressScript);
     /**
      * Closes \p actor's round: the round finishes as finishOwner says; then,
      * with \p runEndRound, the controlled creature fights on as continueOwner
      * says with each of the \p ended entries, paired with whether it was a
-     * cutscene round. Only then is the round recorded as the last one, so the
-     * end-of-round script still reads the round before it.
+     * cutscene round.
      */
     void closeRound(Creature &actor, const std::vector<std::pair<CombatRound::RoundAction, bool>> &ended,
-                    int runEndRound, bool suppressScript, bool ranOut);
+                    int runEndRound, bool suppressScript);
     /**
      * The controlled creature fights on into the next round with the command
-     * of \p entry. A round that \p ranOut does so even when that command was
-     * cleared.
+     * of \p entry, even when that command was cleared. After a kill it looks
+     * for a new enemy around \p attempted: its attempted attack and spell
+     * targets as the round's end found them, before fallen ones are forgotten.
      */
-    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, bool ranOut);
+    void continueOwner(const CombatRound::RoundAction &entry, bool cutsceneRound, const AttemptedTargets &attempted);
     /** Schedules the leader's next attack on \p target as an entry on its round, for its dispatcher to hand on. */
     void scheduleContinuation(Creature &actor, const std::shared_ptr<Object> &target);
 
@@ -742,12 +855,8 @@ private:
      * no master.
      */
     void configureSpellPair(CombatRound &round, const std::shared_ptr<Action> &action, Creature &caster);
-    /**
-     * Advances the round of each creature of \p round by \p dt seconds, less
-     * the time its scheduled entries took this frame; the round of a creature
-     * held by a time stop stands still.
-     */
-    void updateRound(CombatRound &round, float dt);
+    /** Advances each running round of the creature by \p dt seconds. */
+    void updateRounds(const Creature &actor, float dt);
     /**
      * Advances the round of the creature of entry \p index by \p dt seconds
      * and ends it when it has run out. A knocked-down creature's round stands
@@ -758,8 +867,10 @@ private:
     void updateEntry(CombatRound &round, size_t index, float dt);
     /** Ends the round of the creature of entry \p index: its end-of-round script runs and it fights on. */
     void finishEntry(CombatRound &round, size_t index);
-    /** Retires the round entries whose command or participants are gone, and drops empty rounds. */
-    void pruneInvalidRounds();
+    /** Gives up the creature's round commands that were cleared or whose objects are gone. */
+    void giveUpLostCommands(Creature &actor);
+    /** Drops the rounds every creature is done with. */
+    void removeEndedRounds();
 
     /** The round \p attacker takes \p action in, if any. */
     std::shared_ptr<CombatRound> findRoundForAction(
@@ -767,7 +878,8 @@ private:
         const Creature &attacker) const;
     /**
      * Appends the action to a round whose roles it reverses: one its target
-     * started against the attacker, which becomes a duel.
+     * started against the attacker. The new side starts its own round; the
+     * round is a duel when the attacker engages its target.
      */
     std::shared_ptr<CombatRound> tryAppendAction(
         const std::shared_ptr<Action> &action,

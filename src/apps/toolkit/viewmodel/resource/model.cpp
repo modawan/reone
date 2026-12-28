@@ -46,7 +46,7 @@ void ModelResourceViewModel::initScene() {
     graphs.reserve(kSceneMain);
     auto &scene = graphs.get(kSceneMain);
     _cameraNode = scene.newCamera();
-    scene.setActiveCamera(_cameraNode.get());
+    scene.setActiveCamera(_cameraNode);
     scene.setAmbientLightColor(glm::vec3(1.0f));
 }
 
@@ -56,7 +56,7 @@ void ModelResourceViewModel::openModel(const ResourceId &id, IInputStream &mdl) 
         throw ResourceNotFoundException("Companion MDX resource not found: " + id.resRef.value());
     }
     auto mdx = MemoryInputStream(mdxRes->data);
-    auto reader = MdlMdxReader(mdl, mdx, _graphicsModule.statistic());
+    auto reader = MdlMdxReader(mdl, mdx);
     reader.load();
 
     auto &scene = _sceneSvc.graphs().get(kSceneMain);

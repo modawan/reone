@@ -26,7 +26,6 @@
 #include <boost/format.hpp>
 
 #include "reone/audio/di/services.h"
-#include "reone/audio/mixer.h"
 #include "reone/game/d20/skills.h"
 #include "reone/game/di/services.h"
 #include "reone/game/equipmentrules.h"
@@ -51,10 +50,10 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 
-using namespace reone::audio;
 using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
@@ -74,7 +73,6 @@ static constexpr int kConfirmBreakdownCap = 250;
 static constexpr int kRequirementHeaderStrRef = 115429;
 static constexpr int kInstalledUpgradeStrRef = 124119;
 static constexpr int kCancelStrRef = 219;
-static constexpr int kCloseStrRef = 1582;
 // The breakdown factor is the skill's share of this many ranks, at most all.
 static constexpr float kFullBreakdownRanks = 20.0f;
 static constexpr int kExcludedChemicalGroup = 5;
@@ -129,6 +127,7 @@ void CraftingPanel::onGUILoaded() {
     _controls.LBL_STOCK_VALUE = findControl<Label>("LBL_STOCK_VALUE");
     _controls.LBL_TITLE = findControl<Label>("LBL_TITLE");
     _controls.LB_DESCRIPTION = findControl<ListBox>("LB_DESCRIPTION");
+    _controls.LB_DESCRIPTION->setOwnSound(true);
     _controls.LB_DESCRIPTIONINV = findControl<ListBox>("LB_DESCRIPTIONINV");
     _controls.LB_INVITEMS = findControl<ListBox>("LB_INVITEMS");
     _controls.LB_SHOPITEMS = findControl<ListBox>("LB_SHOPITEMS");
@@ -387,18 +386,12 @@ void CraftingPanel::colourFilters() {
 
 // Lists
 
-// An item's row: TSL resolves the tokens in its name, KotOR shows the name as
-// it stands.
-static ListBox::Item listEntry(Game &game, const Item &item, int index, std::shared_ptr<graphics::Texture> frame) {
-    ListBox::Item entry;
-    entry.tag = std::to_string(index);
-    entry.text = game.isTSL() ? game.substituteLogTokens(item.localizedName()) : item.localizedName();
-    entry.iconTexture = item.icon();
-    entry.iconFrame = std::move(frame);
-    if (item.stackSize() > 1) {
-        entry.iconText = std::to_string(item.stackSize());
-    }
-    return entry;
+// An item's row, made from the screen's item row for its icon and stack: TSL
+// resolves the tokens in its name, KotOR shows the name as it stands.
+static ListBox::Item listEntry(Game &game, const Item &item, int index, ListBox::Item row) {
+    row.tag = std::to_string(index);
+    row.text = listedItemName(item, game);
+    return row;
 }
 
 void CraftingPanel::restockCreatable() {
@@ -453,10 +446,11 @@ void CraftingPanel::showCreateList() {
         const auto skill = static_cast<SkillType>(table->getInt(stocked.row, "base_skill"));
         creatable.available = table->getInt(stocked.row, skillColumn()) <= leader->getUnopposedSkillRank(skill);
         const size_t i = _creatable.size();
-        auto entry = listEntry(_game, *creatable.item, static_cast<int>(i), itemFrameTexture(creatable.item->stackSize()));
-        // An entry the leader can make lights in the upgrade text colour and
-        // one the leader can't make is greyed. The count is in the entry's
-        // text colour.
+        auto entry = listEntry(_game, *creatable.item, static_cast<int>(i), itemRow(creatable.item->icon(), creatable.item->stackSize()));
+        // An entry the leader can make is drawn in the upgrade text colour,
+        // its hilight too, and its text takes the highlight colour while
+        // selected; one the leader can't make is greyed. The count is in the
+        // entry's text colour.
         if (creatable.available) {
             entry.textColor = kTSLColorUpgradeText;
             entry.hilightColor = kTSLColorUpgradeText;
@@ -514,7 +508,7 @@ void CraftingPanel::fillBreakdownList(int keepRow) {
     useItemEntryLayout(*_controls.LB_INVITEMS);
     for (const auto &item : listBreakable(_character.resolve())) {
         const int index = static_cast<int>(_breakable.size());
-        auto entry = listEntry(_game, *item, index, itemFrameTexture(item->stackSize()));
+        auto entry = listEntry(_game, *item, index, itemRow(item->icon(), item->stackSize()));
         entry.iconTextColor = kTSLColorUpgradeText;
         _controls.LB_INVITEMS->addItem(std::move(entry));
         _breakable.emplace_back(item);
@@ -581,7 +575,7 @@ void CraftingPanel::describeCreatable(const Creatable &creatable) {
     const auto skillName = skill ? skill->name : std::string();
     const int rank = _game.party().getLeader()->getUnopposedSkillRank(baseSkill);
     _controls.LBL_RELATEDSKILL->setTextMessage(skillName + " (" + std::to_string(rank) + ")");
-    _controls.LBL_RELATEDSKILL->setTextColor(creatable.available ? kTSLColorUpgradeText : kTSLColorRed);
+    _controls.LBL_RELATEDSKILL->setTextColor(creatable.available ? kTSLColorUpgradeText : kColorRed);
     // An infinite match shows the infinite string, as the breakdown view does.
     const int stock = stockOf(*creatable.item);
     _controls.LBL_STOCK_VALUE->setTextMessage(stock == kInfiniteStock
@@ -779,13 +773,14 @@ void ItemCreationPanel::open(const std::shared_ptr<Creature> &character,
                              bool disableUpgrade,
                              std::function<void(bool)> onClose) {
     // A table a script names is read for this opening, and with it the
-    // tutorial's list of what the lab station makes.
-    if (itemCreateTable.empty()) {
-        _createTable = _itemCreate;
-        _excludedTable = _game.chemicalCreate();
-    } else {
+    // tutorial's list of what the lab station makes, where there is one.
+    _createTable = _itemCreate;
+    _excludedTable = _game.chemicalCreate();
+    if (!itemCreateTable.empty()) {
         _createTable = _services.resource.twoDas.get(itemCreateTable);
-        _excludedTable = _services.resource.twoDas.get("tutchemcreate");
+        if (auto tutorialTable = _services.resource.twoDas.get("tutchemcreate")) {
+            _excludedTable = std::move(tutorialTable);
+        }
     }
     _onClose = std::move(onClose);
     _controls.BTN_Cancel->setTextMessage(_services.resource.strings.getText(disableUpgrade ? kCloseStrRef : kCancelStrRef));
@@ -803,24 +798,21 @@ std::shared_ptr<TwoDA> ItemCreationPanel::createTable() const {
 }
 
 int ItemCreationPanel::itemValue(const Item &item) const {
-    return item.componentValue(_game.baseItemCostMultiplier(item.baseItemType()));
+    return item.componentValue();
 }
 
 std::vector<std::shared_ptr<Item>> ItemCreationPanel::listBreakable(const std::shared_ptr<Creature> &character) const {
-    // What the lab station makes is not broken down here; a missing table
-    // leaves out nothing.
+    // What the lab station makes is not broken down here.
     std::vector<std::string> excluded;
-    if (_excludedTable) {
-        for (int row = 0; row < _excludedTable->getRowCount(); ++row) {
-            excluded.push_back(_excludedTable->getString(row, "label"));
-        }
+    for (int row = 0; row < _excludedTable->getRowCount(); ++row) {
+        excluded.push_back(_excludedTable->getString(row, "label"));
     }
     std::vector<std::shared_ptr<Item>> breakable;
     for (const auto &item : inventoryOf(character)) {
         if (std::find(excluded.begin(), excluded.end(), item->tag()) != excluded.end() ||
             item->plotFlag() ||
             !passesBreakdownFilter(*character, *item) ||
-            item->cost(_game.baseItemCostMultiplier(item->baseItemType())) == 0) {
+            item->cost() == 0) {
             continue;
         }
         breakable.push_back(item);
@@ -838,13 +830,7 @@ bool ItemCreationPanel::passesBreakdownFilter(const Creature &character, const I
     case BreakdownFilter::Weapons:
         return item.isEquippable(InventorySlots::rightWeapon) || item.isEquippable(InventorySlots::leftWeapon);
     case BreakdownFilter::Armor:
-        for (int slot : {InventorySlots::head, InventorySlots::body, InventorySlots::hands, InventorySlots::leftArm,
-                         InventorySlots::rightArm, InventorySlots::implant, InventorySlots::belt}) {
-            if (item.isEquippable(slot)) {
-                return true;
-            }
-        }
-        return false;
+        return item.isWornOnBody();
     case BreakdownFilter::Usable:
         return usable();
     case BreakdownFilter::Misc:
@@ -894,7 +880,7 @@ std::shared_ptr<TwoDA> LabStationPanel::createTable() const {
 }
 
 int LabStationPanel::itemValue(const Item &item) const {
-    return item.chemicalValue(_game.baseItemCostMultiplier(item.baseItemType()));
+    return item.chemicalValue();
 }
 
 std::vector<std::shared_ptr<Item>> LabStationPanel::listBreakable(const std::shared_ptr<Creature> &character) const {
@@ -909,7 +895,7 @@ std::vector<std::shared_ptr<Item>> LabStationPanel::listBreakable(const std::sha
         const int row = chemicalCreate.indexByCellValue("label", item->tag());
         if (row == -1 ||
             chemicalCreate.getInt(row, "group") == kExcludedChemicalGroup ||
-            item->cost(_game.baseItemCostMultiplier(item->baseItemType())) == 0) {
+            item->cost() == 0) {
             continue;
         }
         breakable.push_back(item);
@@ -929,12 +915,12 @@ void LabStationPanel::close(bool) {
 
 // Upgradable items
 
-static constexpr int kEquippedStrRef = 32346;
-static constexpr int kNoneStrRef = 363;
 static constexpr int kUpgradeCountStrRef = 42026;
 static constexpr int kCannotWearStrRef = 42489;
 static constexpr int kUpgradeTooHighStrRef = 116713;
 static constexpr int kNoCrystalDescriptionStrRef = 32172;
+/** TSL's icon for the row that empties an upgrade slot. */
+static constexpr char kTSLNoUpgradeIconResRef[] = "inone_blue";
 static constexpr float kUnavailableSlotAlpha = 0.25f;
 
 // TSL: the item types of melee and ranged weapons.
@@ -998,12 +984,11 @@ static glm::vec3 upgradeEntryCountColor(const Game &game) {
 }
 
 // A list row for an upgradable item; one worn is marked so.
-static ListBox::Item upgradableEntry(Game &game, ServicesView &services, const UpgradableItem &entry, int index,
-                                     std::shared_ptr<graphics::Texture> frame) {
-    auto row = listEntry(game, *entry.item.resolve(), index, std::move(frame));
+static ListBox::Item upgradableEntry(Game &game, const UpgradableItem &entry, int index, ListBox::Item iconRow) {
+    auto row = listEntry(game, *entry.item.resolve(), index, std::move(iconRow));
     row.iconTextColor = upgradeEntryCountColor(game);
     if (entry.slot) {
-        row.text += " (" + services.resource.strings.getText(kEquippedStrRef) + ")";
+        row.text = markEquipped(row.text, game.getInterfaceText(kEquippedItemStrRef));
     }
     return row;
 }
@@ -1022,6 +1007,7 @@ void UpgradeItemsPanel::onGUILoaded() {
     _controls.BTN_BACK = findControl<Button>("BTN_BACK");
     _controls.BTN_UPGRADEITEM = findControl<Button>("BTN_UPGRADEITEM");
     _controls.LB_DESCRIPTION = findControl<ListBox>("LB_DESCRIPTION");
+    _controls.LB_DESCRIPTION->setOwnSound(true);
     _controls.LB_ITEMS = findControl<ListBox>("LB_ITEMS");
     // A click selects an entry and a double click picks it, with the entry's
     // click; pointing at an entry does neither.
@@ -1030,7 +1016,7 @@ void UpgradeItemsPanel::onGUILoaded() {
     // taking the same colours.
     auto &protoItem = _controls.LB_ITEMS->protoItem();
     protoItem.setBorderColor(kK1ColorBlue);
-    protoItem.setHilightColor(kK1ColorYellow);
+    protoItem.setHilightColor(kGUIColorHilight);
     _controls.LB_ITEMS->setOnItemDoubleClick([this](const std::string &tag) {
         _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
         pick(std::stoi(tag));
@@ -1085,7 +1071,7 @@ bool UpgradeItemsPanel::keepAfterUpgrade(const std::shared_ptr<Item> &held) {
         const int offset = list.getItemOffset();
         list.clearItems();
         addRows();
-        list.setItemOffset(offset);
+        list.restoreItemOffset(offset);
     } else if (entry.item.resolve() != held) {
         return false;
     }
@@ -1096,7 +1082,7 @@ bool UpgradeItemsPanel::keepAfterUpgrade(const std::shared_ptr<Item> &held) {
 void UpgradeItemsPanel::addRows() {
     for (size_t i = 0; i < _items.size(); ++i) {
         const auto item = _items[i].item.resolve();
-        _controls.LB_ITEMS->addItem(upgradableEntry(_game, _services, _items[i], static_cast<int>(i), itemFrameTexture(item->stackSize())));
+        _controls.LB_ITEMS->addItem(upgradableEntry(_game, _items[i], static_cast<int>(i), itemRow(item->icon(), item->stackSize())));
     }
 }
 
@@ -1179,14 +1165,9 @@ static constexpr int kLightsaberSecondCrystalSlot = 2;
 // The button of a KotOR ranged weapon's first slot.
 static constexpr char kK1RangedFirstSlotButton[] = "BTN_UPGRADE41";
 
-// The 3D view: the light model whose hooks hold the camera and the item, the
-// room it stands in, its view angle and clip planes, and the turn of an item
-// standing on no hook.
+// The 3D view: the light model whose hooks hold the camera and the item, and
+// the turn of an item standing on no hook.
 static constexpr char kUpgradeLightModel[] = "upgitem_light";
-static constexpr char kGUIRoomModel[] = "gui3d_room";
-static constexpr float kItemViewAngle = 22.726f;
-static constexpr float kItemViewClipPlaneNear = 0.1f;
-static constexpr float kItemViewClipPlaneFar = 10000.0f;
 static constexpr float kItemSpinDegreesPerSecond = -70.0f;
 // Two base items, the stun baton and the blaster carbine, have hooks of their
 // own beside their item type's.
@@ -1308,6 +1289,7 @@ void ItemUpgradePanel::onGUILoaded() {
     _controls.LBL_SLOTNAME = findControl<Label>("LBL_SLOTNAME");
     _controls.LBL_TITLE = findControl<Label>("LBL_TITLE");
     _controls.LB_DESC = findControl<ListBox>("LB_DESC");
+    _controls.LB_DESC->setOwnSound(true);
     _controls.LB_ITEMS = findControl<ListBox>("LB_ITEMS");
     _controls.THREE_D_MODEL = findControl<Label>("3D_MODEL");
     _controls.THREE_D_MODEL_LS = findControl<Label>("3D_MODEL_LS");
@@ -1345,7 +1327,7 @@ void ItemUpgradePanel::onGUILoaded() {
     }
     auto &protoItem = _controls.LB_ITEMS->protoItem();
     protoItem.setBorderColor(tsl ? kTSLColorUpgradeBorder : kK1ColorBlue);
-    protoItem.setHilightColor(tsl ? kTSLColorUpgradeText : kK1ColorYellow);
+    protoItem.setHilightColor(tsl ? kTSLColorUpgradeText : kGUIColorHilight);
     protoItem.setHilightPulsing(true, false);
 
     const std::vector<std::string> suffixes = tsl
@@ -1551,17 +1533,15 @@ std::string ItemUpgradePanel::viewedModelName() const {
 void ItemUpgradePanel::build3DViews() {
     auto &models = _services.resource.models;
     const auto lightModel = requiredModel(models, kUpgradeLightModel);
-    const auto roomModel = models.get(kGUIRoomModel);
     auto build = [&](ItemView &view, const gui::Label &control) {
-        _services.scene.graphs.reset(view.sceneName);
-        auto &graph = _services.scene.graphs.get(view.sceneName);
+        auto &graph = emptyViewGraph(view.sceneName);
         auto light = graph.newModel(lightModel, ModelUsage::GUI);
         const auto &extent = control.extent();
         SceneInitializer {graph}
             .aspect(extent.width / static_cast<float>(extent.height))
-            .depth(kItemViewClipPlaneNear, kItemViewClipPlaneFar)
-            .perspective(glm::radians(kItemViewAngle))
-            .room(roomModel ? graph.newModel(roomModel, ModelUsage::Room) : nullptr)
+            .depth(kGUIViewClipNear, kGUIViewClipFar)
+            .perspective(glm::radians(kGUIViewAngle))
+            .room(newGUIRoom(graph, models))
             .modelSupplier([light](ISceneGraph &) { return light; })
             .invoke();
         view.light = std::move(light);
@@ -1600,10 +1580,9 @@ void ItemUpgradePanel::refresh3D() {
     auto &graph = _services.scene.graphs.get(view.sceneName);
     auto &light = *view.light;
     const auto suffix = hookSuffix(*_item, tsl);
-    const std::string cameraHook = light.getNodeByName("camerahook" + suffix) ? "camerahook" + suffix : "camerahook";
+    const std::string cameraHook = light.findHook("camerahook" + suffix) ? "camerahook" + suffix : "camerahook";
     auto &camera = graph.camera()->get();
-    light.detach(camera);
-    light.attach(cameraHook, camera);
+    light.hang(cameraHook, camera.shared_from_this());
     shown.setSceneName(view.sceneName);
 
     // An item whose model does not load is not shown: the view holds the
@@ -1632,8 +1611,8 @@ void ItemUpgradePanel::refresh3D() {
         }
     }
     const std::string rotateHook = "rotatehook" + suffix;
-    if (light.getNodeByName(rotateHook)) {
-        light.attach(rotateHook, *_itemModel);
+    if (light.findHook(rotateHook)) {
+        light.attach(rotateHook, _itemModel);
         light.playAnimation("rotate", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     } else {
         graph.addRoot(_itemModel);
@@ -1690,16 +1669,17 @@ void ItemUpgradePanel::placeInstalledUpgrades() {
             if (tsl) {
                 const auto &upgradeSlots = _item->upgradeSlots();
                 installed = upgradeSlots[slot] == row;
-                // The second crystal slot holds a crystal the first doesn't;
-                // its record is left as it is.
-                auto &second = _slots[kLightsaberSecondCrystalSlot];
-                if (!installed &&
-                    _type == UpgradableType::Lightsaber &&
+                // A crystal in the second crystal slot is found here while
+                // the first is still to be filled.
+                if (_type == UpgradableType::Lightsaber &&
                     slot == kLightsaberFirstCrystalSlot &&
                     upgradeSlots[kLightsaberSecondCrystalSlot] == row &&
-                    !second.held) {
-                    second.held = _game.newItemFromBlueprint(tag);
-                    break;
+                    !_slots[kLightsaberSecondCrystalSlot].held) {
+                    _slots[kLightsaberSecondCrystalSlot].held = _game.newItemFromBlueprint(tag);
+                    slotRecord(kLightsaberSecondCrystalSlot) = {row, tag};
+                    if (!installed) {
+                        break;
+                    }
                 }
             } else {
                 installed = _item->isUpgradeInstalled(row);
@@ -1959,14 +1939,14 @@ void ItemUpgradePanel::showList(int slot) {
         const auto &candidate = _candidates[i];
         ListBox::Item entry;
         if (candidate.item) {
-            entry = listEntry(_game, *candidate.item, static_cast<int>(i), itemFrameTexture(candidate.item->stackSize()));
+            entry = listEntry(_game, *candidate.item, static_cast<int>(i), itemRow(candidate.item->icon(), candidate.item->stackSize()));
             entry.iconTextColor = upgradeEntryCountColor(_game);
         } else {
             // The entry that empties the slot shows the empty icon on a
             // single item's plate.
             entry.tag = std::to_string(i);
-            entry.text = _services.resource.strings.getText(kNoneStrRef);
-            entry.iconTexture = _services.resource.textures.get(tsl ? "inone_blue" : "inone", TextureUsage::GUI);
+            entry.text = _services.resource.strings.getText(kNoItemStrRef);
+            entry.iconTexture = _services.resource.textures.get(tsl ? kTSLNoUpgradeIconResRef : kNoItemIconResRef, TextureUsage::GUI);
             entry.iconFrame = itemFrameTexture(1);
         }
         // A greyed entry lights in the highlight colour; its count keeps its
@@ -2016,7 +1996,7 @@ int ItemUpgradePanel::firstRowWithTemplateOf(int row) const {
 void ItemUpgradePanel::update(float dt) {
     GameGUI::update(dt);
     // A shown item standing on no hook of the light model turns by itself.
-    if (_itemModel && !_itemModel->parent()) {
+    if (_itemModel && !_itemModel->isHanging()) {
         // The turn is kept as an angle, so that no rounding builds up in the
         // model's transform however long it turns.
         _itemSpinDegrees = std::fmod(_itemSpinDegrees + kItemSpinDegreesPerSecond * dt, 360.0f);
@@ -2062,16 +2042,12 @@ void ItemUpgradePanel::pick(int entry) {
         _game.showMessagePopup(_services.resource.strings.getText(kUpgradeTooHighStrRef), "", {}, kCraftingPopupColors);
         return;
     }
-    const bool tsl = _game.isTSL();
-    const bool colour = !slotInfos()[slot].upgradeType;
-    // The slot's current upgrade closes the list unchanged in TSL, as the
-    // current colour crystal does in both games. In KotOR any other slot's
-    // current upgrade is given back and taken again like any other.
-    if ((tsl || colour) && candidate.current) {
+    // The slot's current upgrade closes the list unchanged.
+    if (candidate.current) {
         closeList();
         return;
     }
-    if (colour) {
+    if (!slotInfos()[slot].upgradeType) {
         swapLightsaber(*candidate.row);
         giveBack(place.held);
         place.held = take(candidate.item);
@@ -2079,54 +2055,66 @@ void ItemUpgradePanel::pick(int entry) {
         refresh3D();
         return;
     }
-    auto &record = slotRecord(slot);
-    auto chosen = candidate.item;
+    const auto held = place.held;
+    const auto heldRow = slotRecord(slot).row;
+    if (held) {
+        detach(slot, *heldRow);
+    }
+    if (!candidate.item) {
+        fillSlot(candidate);
+        return;
+    }
+    // An item its wearer could no longer wear is asked about first. No puts
+    // the item back as it was and leaves the list open; nothing has moved to
+    // or from the party.
+    attach(slot, *candidate.item, *candidate.row);
+    if (wearerRefusesItem()) {
+        _game.showConfirmPopup(
+            _services.resource.strings.getText(kCannotWearStrRef),
+            [this, candidate]() {
+                fillSlot(candidate);
+            },
+            [this, slot, held, heldRow, row = *candidate.row]() {
+                detach(slot, row);
+                if (held) {
+                    attach(slot, *held, *heldRow);
+                }
+            });
+        return;
+    }
+    fillSlot(candidate);
+}
+
+// TSL's item records the first row with the upgrade's template and takes the
+// upgrade's properties; KotOR's already has them, keyed to the row.
+void ItemUpgradePanel::attach(int slot, const Item &upgrade, int row) {
+    if (_game.isTSL()) {
+        _item->setUpgradeSlot(slot, firstRowWithTemplateOf(row));
+        _item->addUpgrade(upgrade, slot);
+    } else {
+        _item->setUpgradeInstalled(row, true);
+    }
+}
+
+void ItemUpgradePanel::detach(int slot, int row) {
+    if (_game.isTSL()) {
+        _item->removeUpgrade(slot);
+        _item->setUpgradeSlot(slot, std::nullopt);
+    } else {
+        _item->setUpgradeInstalled(row, false);
+    }
+}
+
+void ItemUpgradePanel::fillSlot(const Candidate &candidate) {
+    auto &place = _slots[*_listSlot];
     if (place.held) {
-        // The upgrade is counted before it rejoins a stack.
-        if (tsl) {
-            _item->removeUpgrade(slot);
-            _item->setUpgradeSlot(slot, std::nullopt);
-        } else {
-            _item->setUpgradeInstalled(*record.row, false);
-        }
-        // The slot's own crystal, given back, is gone once it joins a stack,
-        // and the slot stays empty.
-        const auto stack = giveBack(place.held);
-        if (chosen == place.held && stack != chosen) {
-            chosen.reset();
-        }
+        giveBack(place.held);
         place.held.reset();
     }
-    if (chosen) {
+    if (candidate.item) {
         // The slot answers to the entry's row.
-        record.row = candidate.row;
-        if (tsl) {
-            // The item records the first row with its template and takes the
-            // upgrade's properties. An item its wearer could no longer wear
-            // is asked about first: Yes takes the upgrade into the slot; No
-            // takes the upgrade's properties and row off the item again and
-            // leaves the list open, the slot empty and the upgrade with the
-            // party.
-            _item->setUpgradeSlot(slot, firstRowWithTemplateOf(*candidate.row));
-            _item->addUpgrade(*chosen, slot);
-            if (wearerRefusesItem()) {
-                _game.showConfirmPopup(
-                    _services.resource.strings.getText(kCannotWearStrRef),
-                    [this, slot, chosen]() {
-                        _slots[slot].held = take(chosen);
-                        closeList();
-                    },
-                    [this, slot]() {
-                        _item->removeUpgrade(slot);
-                        _item->setUpgradeSlot(slot, std::nullopt);
-                    });
-                return;
-            }
-            place.held = take(chosen);
-        } else {
-            place.held = take(chosen);
-            _item->setUpgradeInstalled(*candidate.row, true);
-        }
+        slotRecord(*_listSlot).row = candidate.row;
+        place.held = take(candidate.item);
     }
     closeList();
 }
@@ -2183,7 +2171,7 @@ std::shared_ptr<Item> ItemUpgradePanel::take(const std::shared_ptr<Item> &stack)
     return taken;
 }
 
-std::shared_ptr<Item> ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &upgrade) {
+void ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &upgrade) {
     auto taken = std::find(_taken.begin(), _taken.end(), upgrade);
     const bool takenNow = taken != _taken.end();
     if (takenNow) {
@@ -2191,9 +2179,8 @@ std::shared_ptr<Item> ItemUpgradePanel::giveBack(const std::shared_ptr<Item> &up
     }
     auto stack = partyInventory()->addItem(upgrade);
     if (!takenNow) {
-        _returned.push_back(stack);
+        _returned.push_back(std::move(stack));
     }
-    return stack;
 }
 
 // Clicking the lists is silent: a click selecting another entry sounds as the
@@ -2407,7 +2394,7 @@ void UpgradeSelectionGUI::onGUILoaded() {
         // The kind buttons are framed blue, their hilight yellow and pulsing,
         // their fill taking the same colours.
         kindButton.button->setBorderColor(kK1ColorBlue);
-        kindButton.button->setHilightColor(kK1ColorYellow);
+        kindButton.button->setHilightColor(kGUIColorHilight);
         kindButton.button->setHilightPulsing(true, false);
     }
     // The kind buttons alone take the keyboard.
@@ -2569,7 +2556,7 @@ void UpgradeSelectionGUI::describeKind(UpgradableType kind) {
     const bool held = _kindsHeld.count(kind) > 0;
     _activeKind = held ? std::optional<UpgradableType> {kind} : std::nullopt;
     _controls.BTN_UPGRADEITEMS->setTextColor(held ? kK1ColorBlue : kK1ColorDisabledText);
-    _controls.BTN_UPGRADEITEMS->setBorderColor(held ? kK1ColorEnabledIcon : kK1ColorDisabledIcon);
+    _controls.BTN_UPGRADEITEMS->setBorderColor(held ? kColorWhite : kColorDisabledIcon);
 }
 
 void UpgradeSelectionGUI::onSelectionChanged(const std::string &control, bool selected) {
@@ -2632,7 +2619,7 @@ void UpgradeSelectionGUI::populate() {
     useUpgradeListLayout(list);
     for (size_t i = 0; i < _rows.size(); ++i) {
         const auto item = _rows[i].item.resolve();
-        list.addItem(upgradableEntry(_game, _services, _rows[i], static_cast<int>(i), itemFrameTexture(item->stackSize())));
+        list.addItem(upgradableEntry(_game, _rows[i], static_cast<int>(i), itemRow(item->icon(), item->stackSize())));
     }
     _controls.LB_DESCRIPTION->clearItems();
     const bool empty = _rows.empty();
@@ -2742,6 +2729,7 @@ std::shared_ptr<Item> UpgradeSelectionGUI::putBack(const std::shared_ptr<Item> &
         if (!wearer->equip(slot, worn)) {
             return inventory->addItem(worn);
         }
+        wearer->lightItemPutInHand(slot, true);
         _game.finishEquip(*wearer, slot, worn, false);
         return worn;
     };

@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <type_traits>
+
 #include "reone/resource/strings.h"
 #include "reone/system/types.h"
 
@@ -37,6 +39,16 @@ public:
         bool operator==(const LocSubstring &rhs) const {
             return id == rhs.id && text == rhs.text;
         }
+    };
+
+    /**
+     * A localized string as a file has it: its talk-table number and the
+     * texts it brings, so that the one for the talk table's language is picked
+     * when it is shown (see toLocString).
+     */
+    struct LocText {
+        int32_t strRef {-1};
+        std::vector<LocSubstring> substrings;
     };
 
     enum class FieldType : uint16_t {
@@ -212,7 +224,18 @@ public:
     /** Reads a short field into an int, as the signed 16-bit value it holds. */
     bool readShort(int &val, std::string_view label) const;
     bool readDword(uint32_t &val, std::string_view label) const;
-    bool readInt(int32_t &val, std::string_view label) const;
+
+    // devkitARM has two distinct signed 32-bit types: int and int32_t (long).
+    template <class T>
+    bool readInt(T &val, std::string_view label) const {
+        static_assert(std::is_same_v<T, int32_t> || (std::is_same_v<T, int> && sizeof(int) == sizeof(int32_t)));
+        if (const Field *field = get(label)) {
+            val = field->intValue;
+            return true;
+        }
+        return false;
+    }
+
     bool readDword64(uint64_t &val, std::string_view label) const;
     bool readInt64(int64_t &val, std::string_view label) const;
     bool readFloat(float &val, std::string_view label) const;
@@ -222,6 +245,8 @@ public:
     bool readString(std::string &val, std::string_view label) const;
     bool readResRef(std::string &val, std::string_view label) const;
     bool readLocString(LocString &val, std::string_view label, IStrings &strings) const;
+    /** The text of \p text, picked as readLocString picks it. */
+    static LocString toLocString(const LocText &text, IStrings &strings);
     bool readStrRef(StrRef &val, std::string_view label, IStrings &strings) const;
 
     template <class T>
@@ -258,6 +283,8 @@ public:
     float getFloat(const std::string &name, float defValue = 0.0f) const;
     double getDouble(const std::string &name, double defValue = 0.0) const;
     std::string getString(const std::string &name, std::string defValue = "") const;
+    /** A localized string field; one that is missing has no talk-table number and no texts. */
+    LocText getLocText(const std::string &name) const;
     glm::vec3 getVector(const std::string &name, glm::vec3 defValue = glm::vec3(0.0f)) const;
     glm::quat getOrientation(const std::string &name, glm::quat defValue = glm::quat(1.0f, 0.0f, 0.0f, 0.0f)) const;
     std::vector<std::shared_ptr<Gff>> getList(const std::string &name) const;

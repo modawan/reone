@@ -17,6 +17,7 @@
 
 #include "reone/resource/container/keybif.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/format/bifreader.h"
 #include "reone/resource/format/keyreader.h"
 #include "reone/system/fileutil.h"
@@ -42,8 +43,9 @@ void KeyBifResourceContainer::init() {
     for (auto i = 0; i < keyReader.files().size(); ++i) {
         auto &file = keyReader.files()[i];
         auto bifPath = getFileIgnoreCase(gamePath, file.filename);
-        auto bif = std::make_unique<FileInputStream>(bifPath);
-        auto bifReader = BifReader(*bif);
+        auto bif = std::make_shared<const FileReader>(bifPath);
+        auto bifStream = FileReaderStream(*bif);
+        auto bifReader = BifReader(bifStream);
         bifReader.load();
 
         auto &keys = bifIdxToKey.at(i);
@@ -65,7 +67,16 @@ void KeyBifResourceContainer::init() {
     }
 }
 
-std::optional<ByteBuffer> KeyBifResourceContainer::findResourceData(const ResourceId &id) {
+std::shared_ptr<const IResourceBytes> KeyBifResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    auto &resource = it->second;
+    return std::make_shared<ResourceRange<FileReader>>(_bifs.at(resource.bifIdx), resource.bifOffset, resource.fileSize, id.string());
+}
+
+std::optional<ByteBuffer> KeyBifResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
@@ -77,9 +88,7 @@ std::optional<ByteBuffer> KeyBifResourceContainer::findResourceData(const Resour
     ByteBuffer buf;
     buf.resize(resource.fileSize);
 
-    auto &bif = _bifs.at(resource.bifIdx);
-    bif->seek(resource.bifOffset, SeekOrigin::Begin);
-    bif->read(&buf[0], buf.size());
+    _bifs.at(resource.bifIdx)->readAt(resource.bifOffset, buf.data(), buf.size());
 
     return buf;
 }

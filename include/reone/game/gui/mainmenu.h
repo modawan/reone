@@ -17,13 +17,14 @@
 
 #pragma once
 
+#include <optional>
+
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
 #include "reone/gui/control/listbox.h"
 #include "reone/gui/control/slider.h"
 #include "reone/resource/types.h"
 #include "reone/scene/graph.h"
-#include "reone/scene/node/model.h"
 
 #include "../gui.h"
 #include "../types.h"
@@ -51,13 +52,27 @@ public:
     bool handle(const input::Event &event) override;
     void update(float dt) override;
     void render() override;
+    /** The button holding the keyboard is hilighted; the hover waits for the pointer. */
+    void hoverOnOpening(glm::ivec2 pointer) override;
 
     void onModuleSelected(const std::string &name);
-    // Rebuild K2 from the durable options snapshot on every menu entry.
-    // Also callable after a host updates the persisted presentation state.
+    /**
+     * Entering the menu: its buttons wait for it to be drawn again, the 3D
+     * view is rebuilt and the room left for saved games is checked.
+     */
+    void open();
+    /**
+     * Rebuild the 3D view from the durable options snapshot on every menu
+     * entry. Also callable after a host updates the persisted presentation
+     * state.
+     */
     void refreshScene();
 
     const std::string &musicResRef() const { return _musicResRef; }
+
+protected:
+    /** A control clicks as it is clicked, but for the music page's Play, Loop, Stop and Next. */
+    void onClick(const std::string &control) override;
 
 private:
     friend class MainMenuTestAccess;
@@ -82,8 +97,6 @@ private:
 
     struct MovieControls {
         std::shared_ptr<gui::Button> BTN_BACK;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_UNLOCKED_VALUE;
         std::shared_ptr<gui::ListBox> LB_MOVIES;
     };
@@ -94,8 +107,6 @@ private:
         std::shared_ptr<gui::Button> BTN_NEXT;
         std::shared_ptr<gui::Button> BTN_PLAY;
         std::shared_ptr<gui::Button> BTN_STOP;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TRACKNAME;
         std::shared_ptr<gui::Label> LBL_TRACKNUM;
         std::shared_ptr<gui::ListBox> LB_MUSIC;
@@ -110,11 +121,11 @@ private:
 
     Controls _controls;
 
+    /** The degrees the 3D view sees from top to bottom (see placeView). */
+    float _viewAngle {gui::kGUIViewAngle};
+
     std::string _musicResRef;
     std::shared_ptr<Creature> _leader;
-
-    /** The movie list or the music player while it is open over the menu. */
-    gui::IGUI *_page {nullptr};
 
     std::shared_ptr<gui::IGUI> _moviesGUI;
     MovieControls _movieControls;
@@ -124,6 +135,8 @@ private:
     std::vector<Song> _songs;
     /** The row of the song chosen in the list, or none. */
     int _chosenSong {-1};
+    /** The row of the song playing, or of the last one that played. */
+    int _playingSong {-1};
     std::shared_ptr<audio::AudioSource> _song;
     bool _playing {false};
     bool _looping {false};
@@ -135,10 +148,15 @@ private:
     /** The music volume of the options, which the player's own volume gives way to on closing. */
     int _optionsMusicVolume {0};
 
-protected:
-    void preload(gui::IGUI &gui) override;
+    /** Whether the menu has been drawn since it was entered. */
+    bool _drawn {false};
+    /** Seconds counted since the menu was first drawn, up to the click delay; none before. */
+    std::optional<float> _sinceDrawn;
+    /** Where the pointer rested as the menu came up, until it moves from there. */
+    std::optional<glm::ivec2> _restingPointer;
+    /** The room for saved games is still to be checked, or a lack of it to be answered, since the menu was entered. */
+    bool _saveSpaceCheckDue {false};
 
-private:
     void onGUILoaded() override;
 
     void bindControls() {
@@ -161,8 +179,8 @@ private:
     }
 
     std::shared_ptr<gui::IGUI> loadPage(const std::string &name);
-    void openPage(gui::IGUI &page);
-    void closePage();
+    /** Opens \p page modally over the menu; \p leave runs as it closes, before the menu's music starts again. */
+    void openPage(std::shared_ptr<gui::IGUI> page, std::function<void()> leave = {});
 
     void loadMoviesPage();
     void openMovies();
@@ -176,12 +194,31 @@ private:
     void setLooping(bool looping);
 
     void configureButtons();
-    void setup3DView();
+    /**
+     * Lays the 3D view over the whole screen, whatever its shape: over the
+     * layout it shows what the GUI view angle does, and past the layout's
+     * edges more of the same scene.
+     */
+    void placeView();
+    /**
+     * The settings of the 3D view's scene: the view's angle between the
+     * GUI clip planes, in the GUI room when the room loads, its particles
+     * already running as it opens.
+     */
+    gui::SceneInitializer newViewInitializer(scene::ISceneGraph &sceneGraph) const;
     void setButtonColors(gui::Control &control);
+    /** The developer's module list takes the menu's place, holding the keyboard on its first row. */
     void startModuleSelection();
+    /** The module list gives way to the menu again, with New Game holding the keyboard. */
+    void closeModuleSelection();
+    /** Shows the menu's buttons, logo and view, or the developer's module list in their place. */
+    void showMenu(bool shown);
     void loadModuleNames();
 
-    std::shared_ptr<scene::ModelSceneNode> getKotorModel(scene::ISceneGraph &sceneGraph);
+    /** The buttons answer only once the menu has been drawn and the click delay has passed since. */
+    bool acceptsClicks() const;
+    /** Short of room for saved games, the menu says so and quits the game. */
+    void checkSaveSpace();
 };
 
 } // namespace game

@@ -89,7 +89,7 @@ struct BlockLevelCompare {
 };
 
 void NssWriter::writeBlocks(const Function &func, TextWriter &writer) {
-    debug(str(boost::format("Writing blocks of function at %08x") % func.block->offset));
+    trace(LogChannel::Tools, "Writing blocks of function at %08x", func.block->offset);
     std::set<std::pair<BlockExpression *, int>, BlockLevelCompare> blocksToWrite;
 
     std::queue<std::pair<Expression *, int>> exprToVisit;
@@ -99,7 +99,7 @@ void NssWriter::writeBlocks(const Function &func, TextWriter &writer) {
         exprToVisit.pop();
         if (expr->type == ExpressionType::Block) {
             auto blockExpr = static_cast<BlockExpression *>(expr);
-            debug(str(boost::format("Visiting block (%p, %d) at %08x") % blockExpr % level % blockExpr->offset));
+            trace(LogChannel::Tools, "Visiting block (%p, %d) at %08x", blockExpr, level, blockExpr->offset);
             auto blockKey = std::make_pair(blockExpr, level);
             if (blocksToWrite.count(blockKey) == 0) {
                 blocksToWrite.insert(blockKey);
@@ -107,7 +107,7 @@ void NssWriter::writeBlocks(const Function &func, TextWriter &writer) {
                     exprToVisit.push(std::make_pair(nestedExpr, level + 1));
                 }
             } else {
-                debug("Ignoring already written block");
+                trace("Ignoring already written block", LogChannel::Tools);
             }
         } else if (expr->type == ExpressionType::Return) {
             auto returnExpr = static_cast<ReturnExpression *>(expr);
@@ -145,7 +145,7 @@ void NssWriter::writeBlocks(const Function &func, TextWriter &writer) {
     auto blockWriter = TextWriter(blockStream);
     auto ctx = WriteContext();
     for (auto [block, level] : blocksToWrite) {
-        debug(str(boost::format("Writing block (%p, %d)") % block % level));
+        trace(LogChannel::Tools, "Writing block (%p, %d)", block, level);
         blockBytes.clear();
         writeBlock(level, *block, ctx, blockWriter);
         auto blockKey = std::make_pair(block, level);
@@ -250,7 +250,7 @@ void NssWriter::writeExpression(int blockLevel, bool declare, const Expression &
                 if (ctx.writtenBlocks.count(blockKey) > 0) {
                     writer.write(ctx.writtenBlocks.at(blockKey));
                 } else {
-                    warn(str(boost::format("Block (%p, %d) not written") % blockArg % blockLevel));
+                    warn(LogChannel::Tools, "Block (%p, %d) not written", blockArg, blockLevel);
                 }
             } else {
                 writeExpression(blockLevel, false, *argExpr, ctx, writer);
@@ -382,7 +382,7 @@ void NssWriter::writeExpression(int blockLevel, bool declare, const Expression &
             if (ctx.writtenBlocks.count(blockKey) > 0) {
                 writer.write(ctx.writtenBlocks.at(blockKey));
             } else {
-                warn(str(boost::format("Block (%p, %d) not written") % condExpr.ifTrue % blockLevel));
+                warn(LogChannel::Tools, "Block (%p, %d) not written", condExpr.ifTrue, blockLevel);
             }
         }
         writer.writeLine("");

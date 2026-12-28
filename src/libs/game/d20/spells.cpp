@@ -67,10 +67,10 @@ static const std::unordered_map<ClassType, std::array<SpellType, 4>> kJediLevelF
 
 // The powers each prestige class is granted, by class level.
 static const std::unordered_map<ClassType, std::vector<std::pair<int, SpellType>>> kPrestigeClassPowers = {
-    {ClassType::JediMaster, {{1, SpellType::InspireFollowersI}, {5, SpellType::InspireFollowersII}, {9, SpellType::InspireFollowersIII}, {13, SpellType::InspireFollowersIV}, {17, SpellType::InspireFollowersV}}},
+    {ClassType::JediMaster, {{1, SpellType::InspireFollowersI}, {5, SpellType::InspireFollowersII}, {9, SpellType::InspireFollowersIII}, {13, SpellType::InspireFollowersIV}, {17, SpellType::InspireFollowersV}, {21, SpellType::InspireFollowersVI}}},
     {ClassType::JediWatchman, {{1, SpellType::ForceCamouflage}, {7, SpellType::ImprovedForceCamouflage}, {13, SpellType::MasterForceCamouflage}}},
     {ClassType::SithMarauder, {{1, SpellType::Fury}, {5, SpellType::ImprovedFury}, {9, SpellType::MasterFury}}},
-    {ClassType::SithLord, {{1, SpellType::CrushOppositionI}, {5, SpellType::CrushOppositionII}, {9, SpellType::CrushOppositionIII}, {13, SpellType::CrushOppositionIV}, {17, SpellType::CrushOppositionV}}},
+    {ClassType::SithLord, {{1, SpellType::CrushOppositionI}, {5, SpellType::CrushOppositionII}, {9, SpellType::CrushOppositionIII}, {13, SpellType::CrushOppositionIV}, {17, SpellType::CrushOppositionV}, {21, SpellType::CrushOppositionVI}}},
     {ClassType::SithAssassin, {{1, SpellType::ForceCamouflage}, {7, SpellType::ImprovedForceCamouflage}, {13, SpellType::MasterForceCamouflage}}}};
 
 // A power list cell holds up to five numbers, each ended by '_' or ':'.
@@ -134,11 +134,6 @@ static bool isPickerVisible(const Spell &spell, const CreatureClass &clazz) {
     return forcePower && spell.nameStrRef != 0 && !spell.unofferedOnLevelUp && maybeRequirement && *maybeRequirement >= 0;
 }
 
-// A TSL form the character owns shows in the abilities screen's powers view as known.
-static bool isShownOwnedForm(SpellType type, const Spell &spell, const CreatureAttributes &attributes, bool tsl) {
-    return tsl && spell.userType == kSpellUserTypeForm && spell.nameStrRef != 0 && attributes.hasSpell(type);
-}
-
 // A power's level is measured against the character's total level after the
 // level-up, all classes together.
 static int levelUpTotalLevel(const CreatureAttributes &attributes) {
@@ -157,64 +152,6 @@ static bool prerequisitesSatisfied(
            std::all_of(spell.prerequisites.begin(), spell.prerequisites.end(), knownOrChosen);
 }
 
-static int getVisualDepth(
-    SpellType type,
-    const std::unordered_map<SpellType, std::shared_ptr<Spell>> &spells,
-    const std::set<SpellType> &visible,
-    std::unordered_map<SpellType, int> &depths,
-    std::set<SpellType> &visited) {
-    auto maybeDepth = depths.find(type);
-    if (maybeDepth != depths.end()) {
-        return maybeDepth->second;
-    }
-    if (!visited.insert(type).second) {
-        return 0;
-    }
-
-    int result = 0;
-    auto spell = spells.at(type);
-    for (auto prerequisite : spell->prerequisites) {
-        if (visible.count(prerequisite) > 0) {
-            result = std::max(result, getVisualDepth(prerequisite, spells, visible, depths, visited) + 1);
-        }
-    }
-
-    visited.erase(type);
-    depths.emplace(type, result);
-    return result;
-}
-
-static std::optional<SpellType> getDisplayParent(
-    const Spell &spell,
-    const std::set<SpellType> &visible,
-    const std::unordered_map<SpellType, int> &depths) {
-    std::optional<SpellType> result;
-    int deepest = -1;
-    for (auto prerequisite : spell.prerequisites) {
-        auto maybeDepth = depths.find(prerequisite);
-        if (visible.count(prerequisite) > 0 && maybeDepth != depths.end() && maybeDepth->second > deepest) {
-            result = prerequisite;
-            deepest = maybeDepth->second;
-        }
-    }
-    return result;
-}
-
-static SpellType getChainRoot(
-    SpellType type,
-    const std::unordered_map<SpellType, std::optional<SpellType>> &parents) {
-    std::set<SpellType> visited;
-    SpellType result = type;
-    while (visited.insert(result).second) {
-        auto maybeParent = parents.find(result);
-        if (maybeParent == parents.end() || !maybeParent->second) {
-            break;
-        }
-        result = *maybeParent->second;
-    }
-    return result;
-}
-
 // The menu slot columns in the order a power's menu places are read, with
 // the group of each one's menu: friendly 3, hostile 1, passive 2.
 static const std::array<std::pair<const char *, int>, 3> kMenuSlotColumns {{{"forcefriendly", 3},
@@ -224,6 +161,14 @@ static const std::array<std::pair<const char *, int>, 3> kMenuSlotColumns {{{"fo
 // The menu groups of the hostile and friendly power menus.
 static constexpr int kHostileMenuGroup = 1;
 static constexpr int kFriendlyMenuGroup = 3;
+
+// A power's place on the power charts: its first menu place.
+static std::optional<SpellMenuPlace> getPowerChartPlace(const Spell &spell) {
+    if (spell.menuPlaces.empty()) {
+        return std::nullopt;
+    }
+    return spell.menuPlaces.front();
+}
 
 // With merged tiers, a power of the higher slot of a pair takes the place of
 // an entry in the lower one.
@@ -465,6 +410,116 @@ std::shared_ptr<Spell> Spells::get(SpellType type) const {
     return it != _spells.end() ? it->second : nullptr;
 }
 
+std::vector<PowerChartRow> Spells::getPowerChart(const CreatureClass &clazz) const {
+    return chartRows(
+        [this, &clazz](const Spell &root) {
+            return !_tsl || static_cast<bool>(root.getLevelForClass(clazz.type()));
+        },
+        [](const Spell &) {
+            return true;
+        },
+        [](const Spell &) {
+            return false;
+        });
+}
+
+bool ISpells::isSecretPower(SpellType type) {
+    switch (type) {
+    case SpellType::ForceSight:
+    case SpellType::ForceCrush:
+    case SpellType::Precognition:
+    case SpellType::BattlePrecognition:
+    case SpellType::ForceEnlightenment:
+    case SpellType::BeastTrick:
+    case SpellType::BreathControl:
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::vector<PowerChartRow> Spells::getKnownPowerChart(
+    const std::function<bool(const Spell &power)> &known,
+    bool secretPowers) const {
+    return chartRows(
+        known,
+        known,
+        [secretPowers](const Spell &root) {
+            return secretPowers && isSecretPower(root.type);
+        });
+}
+
+// The charts take the powers in row order.
+std::vector<PowerChartRow> Spells::chartRows(
+    const std::function<bool(const Spell &root)> &rootShown,
+    const std::function<bool(const Spell &follower)> &followerShown,
+    const std::function<bool(const Spell &root)> &secretRoot) const {
+    struct Entry {
+        SpellType type;
+        SpellMenuPlace place;
+    };
+    std::vector<std::shared_ptr<Spell>> rows;
+    rows.reserve(_spells.size());
+    for (const auto &[type, spell] : _spells) {
+        rows.push_back(spell);
+    }
+    std::sort(rows.begin(), rows.end(), [](const std::shared_ptr<Spell> &left, const std::shared_ptr<Spell> &right) {
+        return static_cast<int>(left->type) < static_cast<int>(right->type);
+    });
+    std::vector<Entry> entries;
+    for (const auto &spell : rows) {
+        const bool charted = spell->userType == kSpellUserTypeForcePower ||
+                             spell->userType == kSpellUserTypeLearnedForcePower ||
+                             (_tsl && spell->userType == kSpellUserTypeForm);
+        if (!charted || spell->nameStrRef == 0) {
+            continue;
+        }
+        auto place = getPowerChartPlace(*spell);
+        if (place) {
+            entries.push_back(Entry {spell->type, *place});
+        }
+    }
+    std::stable_sort(entries.begin(), entries.end(), [](const Entry &left, const Entry &right) {
+        if (left.place.priority != right.place.priority) {
+            return left.place.priority < right.place.priority;
+        }
+        if (left.place.group != right.place.group) {
+            return left.place.group > right.place.group;
+        }
+        return left.place.slot < right.place.slot;
+    });
+
+    std::vector<PowerChartRow> result;
+    for (size_t i = 0; i < entries.size() && entries[i].place.priority == 0; ++i) {
+        const Entry &root = entries[i];
+        const Spell &rootSpell = *_spells.at(root.type);
+        if (!rootShown(rootSpell)) {
+            if (secretRoot(rootSpell)) {
+                PowerChartRow secret;
+                secret.slots[0] = root.type;
+                secret.secret = true;
+                result.push_back(secret);
+            }
+            continue;
+        }
+        PowerChartRow row;
+        row.slots[0] = root.type;
+        // A later match takes the slot over, until both slots are filled.
+        for (size_t j = i + 1; j < entries.size() && (!row.slots[1] || !row.slots[2]); ++j) {
+            const SpellMenuPlace &place = entries[j].place;
+            if (place.group != root.place.group || place.slot != root.place.slot) {
+                continue;
+            }
+            if ((place.priority == 1 || place.priority == 2) &&
+                followerShown(*_spells.at(entries[j].type))) {
+                row.slots[place.priority] = entries[j].type;
+            }
+        }
+        result.push_back(row);
+    }
+    return result;
+}
+
 bool Spells::isLevelUpCandidate(
     SpellType type,
     const CreatureAttributes &attributes,
@@ -495,84 +550,6 @@ std::vector<SpellType> Spells::getLevelUpCandidates(
     }
     std::sort(result.begin(), result.end(), [](SpellType left, SpellType right) {
         return static_cast<int>(left) < static_cast<int>(right);
-    });
-    return result;
-}
-
-std::vector<SpellDisplayEntry> Spells::getLevelUpDisplayEntries(
-    const CreatureAttributes &attributes,
-    const CreatureClass &clazz,
-    const std::set<SpellType> &chosen,
-    bool ownedForms) const {
-    std::set<SpellType> visible;
-    for (const auto &[type, spell] : _spells) {
-        if (isPickerVisible(*spell, clazz) || (ownedForms && isShownOwnedForm(type, *spell, attributes, _tsl))) {
-            visible.insert(type);
-        }
-    }
-
-    std::unordered_map<SpellType, int> depths;
-    for (auto type : visible) {
-        std::set<SpellType> visited;
-        getVisualDepth(type, _spells, visible, depths, visited);
-    }
-
-    std::unordered_map<SpellType, std::optional<SpellType>> parents;
-    for (auto type : visible) {
-        parents.emplace(type, getDisplayParent(*_spells.at(type), visible, depths));
-    }
-
-    const int newTotalLevel = levelUpTotalLevel(attributes);
-    std::vector<SpellDisplayEntry> result;
-    for (const auto &[type, spell] : _spells) {
-        SpellDisplayEntry entry;
-        entry.type = type;
-        entry.name = spell->name;
-        entry.description = spell->description;
-        entry.icon = spell->icon;
-        entry.prerequisites = spell->prerequisites;
-        entry.sourceOrder = static_cast<int>(type);
-        entry.known = attributes.hasSpell(type);
-        entry.chosen = chosen.count(type) > 0;
-        entry.visible = visible.count(type) > 0;
-        if (!entry.visible) {
-            result.push_back(std::move(entry));
-            continue;
-        }
-
-        entry.displayParent = parents.at(type);
-        entry.chainRoot = getChainRoot(type, parents);
-        entry.visualDepth = depths.at(type);
-        auto maybeRequirement = spell->getClassLevelRequirement(clazz.type());
-        if (entry.known) {
-            entry.availability = SpellAvailability::Known;
-        } else if (entry.chosen) {
-            entry.availability = SpellAvailability::Chosen;
-        } else if (maybeRequirement && newTotalLevel < *maybeRequirement) {
-            entry.availability = SpellAvailability::LockedClassLevel;
-        } else if (!prerequisitesSatisfied(*spell, attributes, chosen)) {
-            entry.availability = SpellAvailability::LockedMissingPrerequisite;
-        } else {
-            entry.availability = SpellAvailability::Selectable;
-            entry.selectable = true;
-        }
-        result.push_back(std::move(entry));
-    }
-
-    std::sort(result.begin(), result.end(), [](const SpellDisplayEntry &left, const SpellDisplayEntry &right) {
-        if (left.visible != right.visible) {
-            return left.visible;
-        }
-        if (!left.visible) {
-            return left.sourceOrder < right.sourceOrder;
-        }
-        if (left.chainRoot != right.chainRoot) {
-            return static_cast<int>(left.chainRoot) < static_cast<int>(right.chainRoot);
-        }
-        if (left.visualDepth != right.visualDepth) {
-            return left.visualDepth < right.visualDepth;
-        }
-        return left.sourceOrder < right.sourceOrder;
     });
     return result;
 }

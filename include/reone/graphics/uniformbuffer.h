@@ -50,6 +50,8 @@ private:
     bool _inited {false};
     const void *_data {nullptr};
     ptrdiff_t _size {0};
+    /** The size the buffer was made with, which every update keeps. */
+    ptrdiff_t _capacity {0};
 
     // OpenGL
 

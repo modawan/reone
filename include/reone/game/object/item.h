@@ -103,6 +103,9 @@ public:
 
     /** The template of a stack of credits. */
     static constexpr char kCreditsResRef[] = "g_i_credits001";
+    /** TSL: the templates of a stack of components and one of chemicals. */
+    static constexpr char kComponentsResRef[] = "compont_00001";
+    static constexpr char kChemicalsResRef[] = "chem_00001";
 
     /** TSL: the upgrade slots of an item. */
     static constexpr int kUpgradeSlotCount = 6;
@@ -248,13 +251,16 @@ public:
     /**
      * The item's model, named by its class and model variation. A base item
      * whose models differ by gender also names the given gender letter
-     * between the two; without a letter, no gender is named. The name is
-     * cut to the length of a resource name.
+     * between the two; without a letter, no gender is named. Falls back to
+     * the base item's default model when that model does not exist. The name
+     * is cut to the length of a resource name.
      */
     std::string modelResRef(std::optional<char> genderLetter = std::nullopt) const;
 
     bool isEquippable() const;
     bool isEquippable(int slot) const;
+    /** Whether the item is worn on the head, body, hands or arms, as an implant or as a belt. */
+    bool isWornOnBody() const;
     /** Whether another item of a stack joins this one: a stackable item identical to it. */
     bool isStackCompatibleWith(const Item &other) const;
     /**
@@ -296,7 +302,6 @@ public:
      * and anything else, a blank cell included, names the first.
      */
     int baseBodyVariation() const { return _baseBodyVariation; }
-    const std::string &itemClass() const { return _itemClass; }
     const std::string &localizedName() const { return _localizedName.str(); }
     float attackRange() const { return _attackRange; }
     /**
@@ -326,6 +331,8 @@ public:
     /** Whether the base item holds other items. */
     bool isContainer() const { return _container; }
     int textureVariation() const { return _textureVariation; }
+    /** Shows the item in the texture variation \p variation. */
+    void setTextureVariation(int variation) { _textureVariation = static_cast<uint8_t>(variation); }
     std::shared_ptr<AmmunitionType> ammunitionType() const { return _ammunitionType; }
     std::shared_ptr<graphics::Texture> icon() const { return _icon; }
     WeaponType weaponType() const { return _weaponType; }
@@ -335,22 +342,22 @@ public:
     const std::string &descIdentified() const { return _descIdentified.str(); }
     int baseItemType() const { return _baseItem; }
     /**
-     * The item's value: none when it is plot, else its added
-     * cost, a signed number, scaled by its base item and held within an int,
-     * and 1 when that is 0 or 1. KotOR raises a negative cost to 0; TSL keeps
-     * it negative.
+     * The item's value: none when it is plot, else its added cost, a signed
+     * number, scaled as scripts changed it (Party::itemCostMultiplier) and
+     * held within an int, and 1 when that is 0 or 1. KotOR raises a negative
+     * cost to 0; TSL keeps it negative.
      */
-    int cost(float baseCostMultiplier) const;
+    int cost() const;
     /**
      * TSL: what the item is worth in components at a workbench: a twentieth
      * of its cost, and 1 below a cost of 20.
      */
-    int componentValue(float baseCostMultiplier) const;
+    int componentValue() const;
     /**
      * TSL: what the item is worth in chemicals at a lab station: half its
      * cost, and 1 below a cost of 2.
      */
-    int chemicalValue(float baseCostMultiplier) const;
+    int chemicalValue() const;
     int itemType() const { return _itemType; }
     /** Where the base item is sorted among the store's and inventory's lists (baseitems.2da StorePanelSort). */
     int storePanelSort() const { return _storePanelSort; }
@@ -431,6 +438,12 @@ public:
     }
     /** Whether the item has a property of the type that its upgrades leave in force. */
     bool hasActiveProperty(ItemProperty type) const;
+    /**
+     * The damage costs (iprp_damagecost rows) of the Massive Criticals that
+     * count on a critical hit, of those in force: the one of the highest rank
+     * in KotOR, all of them in TSL.
+     */
+    std::vector<int> massiveCriticalCosts() const;
     /** Whether an item is used through a property of this type: a cast spell, security spike, trap or computer spike. */
     static bool isUseProperty(uint16_t propertyName);
     /**
@@ -467,17 +480,14 @@ public:
     /** TSL: whether any of the item's slots holds an upgrade. */
     bool hasInstalledUpgrade() const;
 
-    /** Latches set by applying an item property, which removing it does not clear. */
-    void enableSniperBonus() { _sniperBonus = true; }
-    void enableRapidShotBonus() { _rapidShotBonus = true; }
-    void enableDoorCutting() { _doorCutting = true; }
-    void enableDoorSabering() { _doorSabering = true; }
-    bool sniperBonus() const { return _sniperBonus; }
-    bool rapidShotBonus() const { return _rapidShotBonus; }
-    /** Whether the item's hits cut doors, as set when it was worn with a Door Cutting property. */
-    bool cutsDoors() const { return _doorCutting; }
-    /** Whether the item burns through locked doors, as set when it was worn with a Door Sabering property. */
-    bool sabersDoors() const { return _doorSabering; }
+    /** TSL: whether the item strengthens Sniper Shot, by a Sniper Bonus property. */
+    bool sniperBonus() const { return hasActivePropertyTSL(ItemProperty::SniperBonus); }
+    /** TSL: whether the item strengthens Rapid Shot, by a Rapid Shot Bonus property. */
+    bool rapidShotBonus() const { return hasActivePropertyTSL(ItemProperty::RapidShotBonus); }
+    /** TSL: whether the item's hits cut doors, by a Door Cutting property. */
+    bool cutsDoors() const { return hasActivePropertyTSL(ItemProperty::Doorcutting); }
+    /** TSL: whether the item burns through locked doors, by a Door Sabering property. */
+    bool sabersDoors() const { return hasActivePropertyTSL(ItemProperty::Doorsabering); }
 
     bool hasDisguise() const { return _disguiseAppearance >= 0; }
     int disguiseAppearance() const { return _disguiseAppearance; }
@@ -648,6 +658,10 @@ private:
     /** The base item's body variation, read when the base item loads; 0 for the first. */
     int _baseBodyVariation {0};
     std::string _itemClass;
+    /** The base item's model where the item's own doesn't exist; empty for none. */
+    std::string _defaultModel;
+    /** The base item's icon where the item's own doesn't exist; empty for none. */
+    std::string _defaultIcon;
 
     std::shared_ptr<graphics::Texture> _icon;
     uint32_t _equipableSlots {0};
@@ -664,11 +678,6 @@ private:
     CreatureSize _weaponSize {CreatureSize::Invalid};
 
     bool _equipped {false};
-    /** Item-property application sets these latches; removal does not clear them. */
-    bool _sniperBonus {false};
-    bool _rapidShotBonus {false};
-    bool _doorCutting {false};
-    bool _doorSabering {false};
     std::shared_ptr<AmmunitionType> _ammunitionType;
     bool _poweredItem {false};
     /** The base item's models differ by gender. */
@@ -698,6 +707,8 @@ private:
 
     /** Whether a property used once in so many minutes may be used again. */
     bool isUseIntervalOver(const PropertyEntry &property) const;
+    /** Whether the item has a property in force that only TSL has. */
+    bool hasActivePropertyTSL(ItemProperty type) const;
     /**
      * Marks the item dropable and pickpocketable when the creature at its top,
      * the one possessing it or \p holder, the item holding it, is a player

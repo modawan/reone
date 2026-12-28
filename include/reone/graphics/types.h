@@ -36,9 +36,7 @@ constexpr int kNumLipShapes = 16;
 constexpr int kMaxBones = 24;
 constexpr int kMaxDanglyVertices = 768;
 constexpr int kMaxLights = 32;
-constexpr int kMaxParticles = 64;
 constexpr int kMaxTextChars = 128;
-constexpr int kMaxGrassClusters = 256;
 constexpr int kMaxWalkmeshMaterials = 32;
 
 /** A mode the display can show: its size in pixels and its refresh rate in whole hertz. */
@@ -65,7 +63,12 @@ enum class TextureUsage {
     Font,
     Noise,
     /** The image an area's map is drawn from, at whatever size the map takes. */
-    AreaMap
+    AreaMap,
+    /**
+     * An image drawn as one on a particle, a billboard, grass or the screen,
+     * with a model's main texture's filtering.
+     */
+    Sprite
 };
 
 enum class TextureQuality {
@@ -75,8 +78,10 @@ enum class TextureQuality {
 };
 
 enum class TGADataType {
+    ColorMapped = 1,
     RGBA = 2,
     Grayscale = 3,
+    ColorMapped_RLE = 9,
     RGBA_RLE = 10
 };
 
@@ -126,7 +131,9 @@ enum class BlendMode {
     Normal,
     Additive,
     Lighten,
-    OIT_Transparent
+    OIT_Transparent,
+    /** Colours already multiplied by their alpha: added on over what is behind, which the alpha covers. */
+    Premultiplied
 };
 
 enum class PolygonMode {
@@ -158,35 +165,50 @@ enum class CameraType {
 };
 
 struct TextureUnits {
-    // 2D
+    /**
+     * The texture unit each shader sampler reads, which is also a material's
+     * slot for that texture. Unscoped, so a unit passes as the int GL takes.
+     */
+    enum Unit : int {
+        // 2D
 
-    static constexpr int mainTex = 0;
-    static constexpr int lightmap = 1;
-    static constexpr int envMap = 2;
-    static constexpr int normalMap = 3;
-    static constexpr int gBufSelfIllum = 4;
-    static constexpr int gBufDepth = 5;
-    static constexpr int gBufEyeNormal = 6;
-    static constexpr int ssao = 7;
-    static constexpr int ssr = 8;
-    static constexpr int hilights = 9;
-    static constexpr int oitAccum = 10;
-    static constexpr int oitRevealage = 11;
-    static constexpr int noise = 12;
-    static constexpr int brdfLUT = 13;
+        mainTex,
+        lightmap,
+        envMap,
+        normalMap,
+        gBufSelfIllum,
+        gBufDepth,
+        gBufEyeNormal,
+        ssao,
+        ssr,
+        hilights,
+        oitAccum,
+        oitRevealage,
+        /** The light additive surfaces add over the see-through layer. */
+        oitAdditive,
+        noise,
+        brdfLUT,
 
-    // Arrays
+        // Arrays
 
-    static constexpr int bumpMapArray = 14;
-    static constexpr int shadowMapArray = 15;
-    static constexpr int irradianceMapArray = 16;
-    static constexpr int prefilteredEnvMapArray = 17;
-    static constexpr int mainTexArray = 18;
+        bumpMapArray,
+        shadowMapArray,
+        irradianceMapArray,
+        prefilteredEnvMapArray,
+        mainTexArray,
 
-    // Cubemaps
+        // Cubemaps
 
-    static constexpr int envMapCube = 19;
-    static constexpr int shadowMapCube = 20;
+        envMapCube,
+        shadowMapCube,
+
+        // Holograms, as one image and as a texture of frames
+
+        hologram,
+        hologramArray,
+
+        count
+    };
 };
 
 // MDL
@@ -214,7 +236,8 @@ constexpr uint32_t kMdlMeshFuncPtr2TslXbox = 4216592;
 struct MdlClassification {
     static constexpr int other = 0;
     static constexpr int effect = 1;
-    static constexpr int tile = 2;
+    /** Shows nothing of its own: it bends what is seen through it, as heat or a shock wave does. */
+    static constexpr int distortion = 2;
     static constexpr int character = 4;
     static constexpr int door = 8;
     static constexpr int lightsaber = 0x10;

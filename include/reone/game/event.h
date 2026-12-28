@@ -61,14 +61,26 @@ public:
      */
     std::vector<uint32_t> objects() const;
 
+    /**
+     * Two events are equal with the same number and the same values:
+     * strings by their case too, and objects by the ids they were given. An
+     * event variable that was never set has no number, and equals any event
+     * without values.
+     */
+    bool equalForScript(const script::EngineType &other) const override;
+    bool equalsUnsetForScript() const override;
+
 private:
     int _number;
     std::vector<int32_t> _integers;
     std::vector<float> _floats;
     std::vector<std::string> _strings;
     std::vector<RuntimeObjectRef<Object>> _objects;
-    /** Per slot, the id a slot made without an object names. */
-    std::vector<uint32_t> _absentObjectIds;
+    /**
+     * Per slot, the id of the object it was given, or the id a slot without an
+     * object names. It stays the same once the object is gone.
+     */
+    std::vector<uint32_t> _objectIds;
 };
 
 } // namespace game

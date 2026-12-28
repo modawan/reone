@@ -17,8 +17,9 @@
 
 #include "reone/resource/container/exe.h"
 
+#include "reone/resource/container/utils.h"
 #include "reone/resource/format/pereader.h"
-#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/filereader.h"
 
 namespace reone {
 
@@ -29,9 +30,10 @@ static std::unordered_map<PEResType, ResType> kPEResTypeToResType {
     {PEResType::CursorGroup, ResType::CursorGroup}};
 
 void ExeResourceContainer::init() {
-    _exe = std::make_unique<FileInputStream>(_path);
+    _exe = std::make_shared<const FileReader>(_path);
 
-    auto reader = PeReader(*_exe);
+    auto exeStream = FileReaderStream(*_exe);
+    auto reader = PeReader(exeStream);
     reader.load();
 
     for (auto &peRes : reader.resources()) {
@@ -48,7 +50,15 @@ void ExeResourceContainer::init() {
     }
 }
 
-std::optional<ByteBuffer> ExeResourceContainer::findResourceData(const ResourceId &id) {
+std::shared_ptr<const IResourceBytes> ExeResourceContainer::openResource(const ResourceId &id) const {
+    auto it = _idToResource.find(id);
+    if (it == _idToResource.end()) {
+        return nullptr;
+    }
+    return std::make_shared<ResourceRange<FileReader>>(_exe, it->second.offset, it->second.size, id.string());
+}
+
+std::optional<ByteBuffer> ExeResourceContainer::findResourceData(const ResourceId &id) const {
     auto it = _idToResource.find(id);
     if (it == _idToResource.end()) {
         return std::nullopt;
@@ -60,8 +70,7 @@ std::optional<ByteBuffer> ExeResourceContainer::findResourceData(const ResourceI
     ByteBuffer buf;
     buf.resize(res.size);
 
-    _exe->seek(res.offset, SeekOrigin::Begin);
-    _exe->read(&buf[0], buf.size());
+    _exe->readAt(res.offset, buf.data(), buf.size());
 
     return buf;
 }

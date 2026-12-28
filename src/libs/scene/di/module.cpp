@@ -45,13 +45,9 @@ void SceneModule::init() {
     _services = std::make_unique<SceneServices>(*_graphs, *_renderPipelineFactory);
 
     // Init scenes
+    _graphs->keepOwnRenderPipeline(kSceneMain);
     _graphs->reserve(kSceneMain);
     _graphs->reserve(kSceneMainMenu);
-    _graphs->reserve(kSceneCharGen);
-    for (int i = 0; i < kNumClasses; ++i) {
-        _graphs->reserve(str(boost::format("%s.%d") % kSceneClassSelect % i));
-    }
-    _graphs->reserve(kScenePortraitSelect);
     _graphs->reserve(kSceneCharacter);
 }
 

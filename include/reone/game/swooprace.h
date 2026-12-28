@@ -17,9 +17,12 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "reone/input/event.h"
+#include "reone/scene/hook.h"
 
 #include "minigame.h"
 #include "minigameview.h"
@@ -35,7 +38,6 @@ class AudioSource;
 namespace scene {
 
 class ModelSceneNode;
-class SceneNode;
 
 }
 
@@ -59,15 +61,11 @@ public:
         _services(services) {
     }
 
-    /**
-     * @param obstaclePositions world placement of each session obstacle, in
-     *        session obstacle order
-     */
-    bool start(MinigameSession &session,
-               const MinigameSpec &spec,
-               const std::vector<glm::vec3> &obstaclePositions,
-               FirstPersonCamera *camera);
+    bool start(MinigameSession &session, const MinigameSpec &spec, FirstPersonCamera *camera);
     void stop();
+
+    /** Before each session step: the steering the keys and, in TSL, the mouse ask for. */
+    void publishSteering(float dt);
 
     /** After each session step: place the models, run queued animations, move the camera. */
     void update(float dt);
@@ -84,25 +82,28 @@ public:
                                bool queue,
                                bool overlay) override;
     void removeMinigameAnimation(const MinigameActor &actor, const std::string &name) override;
-    void playMinigameSound(const std::string &resRef, const glm::vec3 &position) override;
-    void onMinigameActorDied(const MinigameActor &actor) override;
+    void playMinigameSound(const MinigameActor &actor, const std::string &resRef, float gain) override;
+    float onMinigameActorDied(const MinigameActor &actor) override;
+    void setMinigameCameraClip(float nearClip, float farClip) override;
 
     // END IMinigameView
 
     // Diagnostics
 
     size_t modelCount() const;
-    bool haveCameraHook() const { return _cameraHook != nullptr; }
-
-    /** The engine loop playing, "" when none. */
-    const std::string &engineSound() const { return _engineSoundResRef; }
+    bool haveCameraHook() const { return static_cast<bool>(_cameraHook); }
 
     // END Diagnostics
 
 private:
     struct ActorModels {
-        std::vector<std::shared_ptr<scene::ModelSceneNode>> nodes; // [0] is the root
-        float removeAfter {-1.0f}; // seconds until a dying actor leaves the scene
+        std::vector<std::shared_ptr<scene::ModelSceneNode>> nodes;
+        // The model that carries those that move with the actor, and the one
+        // that carries the player's that ride the track without its steering.
+        scene::ModelSceneNode *root {nullptr};
+        scene::ModelSceneNode *trackRoot {nullptr};
+        std::vector<std::unique_ptr<MinigameModelEvents>> events;
+        std::shared_ptr<audio::AudioSource> engine; // its engine loop (Sounds.Engine)
         bool removed {false};
     };
 
@@ -112,28 +113,28 @@ private:
     bool _active {false};
     MinigameSession *_session {nullptr};
     FirstPersonCamera *_camera {nullptr};
+    float _cameraViewAngle {0.0f}; // degrees
     std::vector<ActorModels> _actors;
-    scene::SceneNode *_cameraHook {nullptr};
+    scene::Hook _cameraHook;
+    std::shared_ptr<audio::AudioSource> _music;
     MinigameAnimator _animator;
     std::string _bankAnimation; // the lean frame playing on the player's models, "" when level
 
-    // The bike's engine loop (the player's Sounds.Engine), pitched with its speed.
-    std::shared_ptr<audio::AudioSource> _engineSound;
-    std::string _engineSoundResRef;
-
-    bool _steerLeft {false};
-    bool _steerRight {false};
-    bool _fireKey {false};
-    bool _fireButton {false};
-    bool _brakeKey {false};
-    bool _brakeButton {false};
+    MinigameKeys _keys;
+    /** How far the mouse has moved to the right since its speed was last taken, in pixels, and the seconds since. */
+    float _mouseMotion {0.0f};
+    float _mouseTime {0.0f};
+    /** The steering its speed then gave. */
+    float _mouseSteering {0.0f};
 
     std::shared_ptr<scene::ModelSceneNode> loadModel(const std::string &resRef);
     void releaseActor(ActorModels &models);
     void placeActors();
+    void startEngines();
+    void updateEngines();
     void updateCamera();
     void setCameraProjection(float fovDegrees, float nearClip, float farClip);
-    void publishInput();
+    void press(int &presses);
     void updateBank();
 };
 

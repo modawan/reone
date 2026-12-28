@@ -17,11 +17,11 @@
 
 #pragma once
 
+#include "reone/resource/gff.h"
+
 namespace reone {
 
 namespace resource {
-
-class Gff;
 
 namespace generated {
 
@@ -68,7 +68,7 @@ struct ARE_MiniGame_Player_Scripts {
 
 struct ARE_MiniGame_Player_Models {
     std::string Model;
-    uint8_t RotatingModel {0};
+    uint8_t RotatingModel {1};
 };
 
 struct ARE_MiniGame_Player_Gun_Banks {
@@ -109,7 +109,7 @@ struct ARE_MiniGame_Enemies_Scripts {
 
 struct ARE_MiniGame_Enemies_Models {
     std::string Model;
-    uint8_t RotatingModel {0};
+    uint8_t RotatingModel {1};
 };
 
 struct ARE_MiniGame_Enemies_Gun_Banks {
@@ -124,7 +124,7 @@ struct ARE_MiniGame_Enemies_Gun_Banks {
 };
 
 struct ARE_MiniGame_Player {
-    float Accel_Secs {0.0f};
+    float Accel_Secs {-1.0f};
     int Bump_Damage {0};
     std::string Camera;
     uint8_t CameraRotate {0};
@@ -132,8 +132,8 @@ struct ARE_MiniGame_Player {
     uint32_t Hit_Points {0};
     float Invince_Period {0.0f};
     uint32_t Max_HPs {0};
-    float Maximum_Speed {0.0f};
-    float Minimum_Speed {0.0f};
+    float Maximum_Speed {100.0f};
+    float Minimum_Speed {-1.0f};
     std::vector<ARE_MiniGame_Player_Models> Models;
     int Num_Loops {0};
     ARE_MiniGame_Player_Scripts Scripts;
@@ -192,16 +192,16 @@ struct ARE_Rooms {
 
 struct ARE_MiniGame {
     uint32_t Bump_Plane {0};
-    float CameraViewAngle {0.0f};
+    float CameraViewAngle {65.0f};
     uint32_t DOF {0};
     uint8_t DoBumping {0};
     std::vector<ARE_MiniGame_Enemies> Enemies;
-    float Far_Clip {0.0f};
-    float LateralAccel {0.0f};
+    float Far_Clip {100.0f};
+    float LateralAccel {60.0f};
     ARE_MiniGame_Mouse Mouse;
     float MovementPerSec {0.0f};
     std::string Music;
-    float Near_Clip {0.0f};
+    float Near_Clip {0.1f};
     std::vector<ARE_MiniGame_Obstacles> Obstacles;
     ARE_MiniGame_Player Player;
     uint32_t Type {0};
@@ -273,7 +273,7 @@ struct ARE {
     float MoonFogNear {0.0f};
     uint8_t MoonFogOn {0};
     uint8_t MoonShadows {0};
-    std::pair<int, std::string> Name;
+    Gff::LocText Name;
     uint8_t NoHangBack {0};
     uint8_t NoRest {0};
     std::string OnEnter;

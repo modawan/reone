@@ -33,10 +33,18 @@ public:
     virtual void clearResourceReplacements() = 0;
 
     virtual std::optional<Resource> findResourceReplacement(const ResourceId &id) const = 0;
+    /// The replacement findResourceReplacement would give, to be read by range. It is not copied.
+    virtual std::optional<OpenedResource> openResourceReplacement(const ResourceId &id) const = 0;
+    /// The size of the replacement findResourceReplacement would give, without copying it.
+    virtual std::optional<std::uint64_t> replacementSize(const ResourceId &id) const = 0;
     virtual uint64_t revision(const ResourceId &id) const = 0;
 
     /// Changes whenever any replacement is set or removed.
     virtual uint64_t generation() const = 0;
+
+    /// The replacements as they stand now, in a store of their own that
+    /// nothing changes afterwards.
+    virtual std::shared_ptr<const IResourceReplacements> snapshot() const = 0;
 };
 
 class ResourceReplacements : public IResourceReplacements, boost::noncopyable {
@@ -46,8 +54,11 @@ public:
     void clearResourceReplacements() override;
 
     std::optional<Resource> findResourceReplacement(const ResourceId &id) const override;
+    std::optional<OpenedResource> openResourceReplacement(const ResourceId &id) const override;
+    std::optional<std::uint64_t> replacementSize(const ResourceId &id) const override;
     uint64_t revision(const ResourceId &id) const override;
     uint64_t generation() const override { return _nextRevision; }
+    std::shared_ptr<const IResourceReplacements> snapshot() const override;
 
 private:
     std::unordered_map<ResourceId, std::shared_ptr<const ByteBuffer>> _resources;

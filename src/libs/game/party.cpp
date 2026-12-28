@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
@@ -67,13 +68,22 @@ static constexpr int kK1GeneralXPRow = 9;
 static constexpr int kTSLGeneralXPRow = 13;
 static constexpr int kFullShare = 100;
 
+int experienceInRange(float xp) {
+    if (xp >= 2147483648.0f) {
+        return std::numeric_limits<int>::max();
+    }
+    if (!(xp > -2147483648.0f)) {
+        return std::numeric_limits<int>::min();
+    }
+    return static_cast<int>(xp);
+}
+
 static constexpr char kBlueprintResRefCarth[] = "p_carth";
 static constexpr char kBlueprintResRefBastila[] = "p_bastilla";
 static constexpr char kBlueprintResRefAtton[] = "p_atton";
 static constexpr char kBlueprintResRefKreia[] = "p_kreia";
 
 void Party::setPersistedState(PersistedState state) {
-    _solo = state.soloMode;
     _persistedState = std::move(state);
 }
 
@@ -89,14 +99,24 @@ void Party::loadPersistedState(PersistedState state) {
     setPersistedState(std::move(state));
 }
 
+float Party::itemCostMultiplier(const Item &item) const {
+    const auto &byTag = _persistedState.itemCostMultipliers;
+    if (const auto found = byTag.find(item.tag()); found != byTag.end()) {
+        return found->second;
+    }
+    const auto &byBaseItem = _persistedState.baseItemCostMultipliers;
+    const int baseItem = item.baseItemType();
+    return baseItem >= 0 && baseItem < static_cast<int>(byBaseItem.size()) ? byBaseItem[baseItem] : 1.0f;
+}
+
 void Party::setPazaakData(
     PazaakCardCounts counts,
     PazaakSideDeck sideDeck,
-    size_t cardCount) {
+    size_t cardTypes) {
 
     _pazaakCardCounts = std::move(counts);
     _pazaakSideDeck = std::move(sideDeck);
-    _pazaakCardCount = std::min(cardCount, kMaxPazaakCardCount);
+    _pazaakCardTypes = std::min(cardTypes, kMaxPazaakCardTypes);
     _pazaakDataValid = true;
 }
 
@@ -106,7 +126,7 @@ void Party::setPazaakSideDeck(PazaakSideDeck sideDeck) {
 
 void Party::removePazaakCards(int card, int count) {
     // A card outside the collection takes nothing from it.
-    if (card < 0 || static_cast<size_t>(card) >= _pazaakCardCount) {
+    if (card < 0 || static_cast<size_t>(card) >= _pazaakCardTypes) {
         return;
     }
     auto &owned = _pazaakCardCounts[static_cast<size_t>(card)];
@@ -114,12 +134,19 @@ void Party::removePazaakCards(int card, int count) {
 }
 
 void Party::addPazaakCards(int card, int count) {
-    _pazaakCardCounts[static_cast<size_t>(card)] += count;
+    // A count stops at the largest an int holds. Counts are never negative,
+    // so the room left below it is always representable.
+    auto &owned = _pazaakCardCounts[static_cast<size_t>(card)];
+    if (count > std::numeric_limits<int>::max() - owned) {
+        owned = std::numeric_limits<int>::max();
+    } else {
+        owned += count;
+    }
 }
 
 void Party::initializeNewGameState() {
     // Both titles start with two copies each of +1 through +5 and an empty
-    // side deck, but their PARTYTABLE ownership arrays have different sizes.
+    // side deck, but their collections count different numbers of card types.
     PazaakCardCounts counts {};
     counts[0] = counts[1] = counts[2] = counts[3] = counts[4] = 2;
     PazaakSideDeck sideDeck;
@@ -127,7 +154,7 @@ void Party::initializeNewGameState() {
     setPazaakData(
         std::move(counts),
         std::move(sideDeck),
-        _game.isTSL() ? kK2PazaakCardCount : kK1PazaakCardCount);
+        _game.isTSL() ? kK2PazaakCardTypes : kK1PazaakCardTypes);
 }
 
 bool Party::handle(const input::Event &event) {
@@ -151,19 +178,14 @@ bool Party::handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event) 
 }
 
 bool Party::handleKeyDown(const input::KeyEvent &event) {
-    if (event.repeat)
+    if (!_game.isChangeCharacterKey(event)) {
         return false;
-
-    switch (event.code) {
-    case input::KeyCode::Tab:
-        // The change-character key sounds the accepted cue whether or not
-        // the lead moved.
-        selectNextStandingMember();
-        _game.services().game.guiSounds.play(_game.services().game.guiSounds.getActionAccepted());
-        return true;
     }
-
-    return false;
+    // The change-character key sounds the accepted cue whether or not the
+    // lead moved.
+    changeToNextLivingMember(1, true);
+    _game.services().game.guiSounds.play(_game.services().game.guiSounds.getActionAccepted());
+    return true;
 }
 
 bool Party::addAvailableMember(int npc, const std::string &blueprint) {
@@ -294,16 +316,22 @@ bool Party::setRosterAvailable(
     if (!available && !current) return false;
     current = available;
     if (available && selectableWhenAdded) {
-        bool &selectable = identity.kind == RosterKind::Npc
-                               ? _persistedState.npcSelectable[identity.slot]
-                               : _persistedState.puppetSelectable[identity.slot];
-        selectable = true;
+        int &selectable = identity.kind == RosterKind::Npc
+                              ? _persistedState.npcSelectable[identity.slot]
+                              : _persistedState.puppetSelectable[identity.slot];
+        selectable = 1;
     }
     return true;
 }
 
 bool Party::isRosterSelectable(const RosterIdentity &identity) const {
-    if (!isRosterAvailable(identity)) return false;
+    // Any selectability set for an available slot but 0 lets it be chosen.
+    return isRosterAvailable(identity) && rosterSelectability(identity) != 0;
+}
+
+int Party::rosterSelectability(const RosterIdentity &identity) const {
+    if (!isRosterAvailable(identity))
+        return kUnavailableSelectability;
     return identity.kind == RosterKind::Npc
                ? _persistedState.npcSelectable[identity.slot]
                : _persistedState.puppetSelectable[identity.slot];
@@ -311,13 +339,13 @@ bool Party::isRosterSelectable(const RosterIdentity &identity) const {
 
 bool Party::setRosterSelectable(
     const RosterIdentity &identity,
-    bool selectable) {
+    int selectability) {
     // Ignore selectability updates for invalid or unavailable roster slots.
     if (!isRosterAvailable(identity)) return false;
-    bool &current = identity.kind == RosterKind::Npc
-                        ? _persistedState.npcSelectable[identity.slot]
-                        : _persistedState.puppetSelectable[identity.slot];
-    current = selectable;
+    int &current = identity.kind == RosterKind::Npc
+                       ? _persistedState.npcSelectable[identity.slot]
+                       : _persistedState.puppetSelectable[identity.slot];
+    current = selectability;
     return true;
 }
 
@@ -328,11 +356,11 @@ bool Party::makeRosterAvailableAndBind(
     bool &available = identity.kind == RosterKind::Npc
                           ? _persistedState.npcAvailable[identity.slot]
                           : _persistedState.puppetAvailable[identity.slot];
-    bool &selectable = identity.kind == RosterKind::Npc
-                           ? _persistedState.npcSelectable[identity.slot]
-                           : _persistedState.puppetSelectable[identity.slot];
+    int &selectable = identity.kind == RosterKind::Npc
+                          ? _persistedState.npcSelectable[identity.slot]
+                          : _persistedState.puppetSelectable[identity.slot];
     const bool previousAvailable = available;
-    const bool previousSelectable = selectable;
+    const int previousSelectable = selectable;
     if (identity.kind == RosterKind::Npc && !previousAvailable) {
         applyJoiningExperience(identity.slot, *creature);
     }
@@ -352,8 +380,10 @@ bool Party::makeRosterAvailableAndBind(
 bool Party::addAvailableRosterRecord(
     const RosterIdentity &identity,
     const std::shared_ptr<Creature> &creature) {
-    if (!creature || !isRosterIdentityValid(identity)) return false;
-    if (identity.kind == RosterKind::Npc && !isRosterAvailable(identity)) {
+    // A slot already available keeps its record.
+    if (!creature || !isRosterIdentityValid(identity) || isRosterAvailable(identity))
+        return false;
+    if (identity.kind == RosterKind::Npc) {
         applyJoiningExperience(identity.slot, *creature);
     }
     joinRosterFaction(identity, *creature);
@@ -363,23 +393,26 @@ bool Party::addAvailableRosterRecord(
     creature->setMovementRate(identity.kind == RosterKind::Npc ? kPlayerMovementRate : kPuppetMovementRate);
     // A companion joining the roster takes up the alignment its influence gives.
     if (identity.kind == RosterKind::Npc) {
-        creature->recomputeInfluenceAlignment();
+        creature->recomputeInfluenceAlignment(identity.slot);
     }
     try {
         _game.saveRosterState(identity, *creature);
     } catch (const std::exception &e) {
         warn("Party: could not persist roster record: " +
-             std::string(e.what()));
+                 std::string(e.what()),
+             LogChannel::Game);
         return false;
     }
     retireStaleRosterBinding(identity, creature.get());
-    return setRosterAvailable(identity, true);
+    return setRosterAvailable(identity, true, false);
 }
 
 bool Party::addAvailableRosterRecord(
     const RosterIdentity &identity,
     const std::string &blueprint) {
-    if (!isRosterIdentityValid(identity)) return false;
+    // A slot already available keeps its record.
+    if (!isRosterIdentityValid(identity) || isRosterAvailable(identity))
+        return false;
     std::shared_ptr<Creature> creature;
     try {
         creature = _game.newCreatureFromBlueprint(blueprint);
@@ -387,7 +420,7 @@ bool Party::addAvailableRosterRecord(
         if (!creature) {
             return false;
         }
-        if (identity.kind == RosterKind::Npc && !isRosterAvailable(identity)) {
+        if (identity.kind == RosterKind::Npc) {
             applyJoiningExperience(identity.slot, *creature);
         }
         joinRosterFaction(identity, *creature);
@@ -396,18 +429,19 @@ bool Party::addAvailableRosterRecord(
         }
         creature->setMovementRate(identity.kind == RosterKind::Npc ? kPlayerMovementRate : kPuppetMovementRate);
         if (identity.kind == RosterKind::Npc) {
-            creature->recomputeInfluenceAlignment();
+            creature->recomputeInfluenceAlignment(identity.slot);
         }
         _game.saveRosterState(identity, *creature);
     } catch (const std::exception &e) {
         if (creature) _game.destroyRuntimeObjectGraph(creature);
         warn("Party: could not add roster blueprint '" + blueprint +
-             "': " + e.what());
+                 "': " + e.what(),
+             LogChannel::Game);
         return false;
     }
     _game.destroyRuntimeObjectGraph(creature);
     retireStaleRosterBinding(identity);
-    return setRosterAvailable(identity, true);
+    return setRosterAvailable(identity, true, false);
 }
 
 void Party::retireStaleRosterBinding(
@@ -465,20 +499,20 @@ bool Party::bindRosterCreature(
         (creature == _player &&
          (identity.kind != RosterKind::Npc ||
           _persistedState.controlledNpc != identity.slot))) {
-        warn("Party: canonical player cannot be claimed by a roster slot");
+        warn("Party: canonical player cannot be claimed by a roster slot", LogChannel::Game);
         return false;
     }
 
     auto existingIdentity = rosterIdentity(*creature);
     if (existingIdentity && *existingIdentity != identity) {
-        warn("Party: creature is already bound to another roster slot");
+        warn("Party: creature is already bound to another roster slot", LogChannel::Game);
         return false;
     }
     auto previous = rosterCreature(identity);
     if (identity.kind == RosterKind::Npc &&
         _persistedState.controlledNpc == identity.slot && _player &&
         _player != previous && _player != creature) {
-        warn("Party: controlled roster binding contradicts the current player");
+        warn("Party: controlled roster binding contradicts the current player", LogChannel::Game);
         return false;
     }
 
@@ -503,7 +537,8 @@ bool Party::bindRosterCreature(
         if (previous && previous != creature) {
             previous->setPuppet(false);
         }
-        creature->setPuppet(true);
+        // Only a puppet in the party is one; AddPartyPuppet makes it so.
+        creature->setPuppet(isPuppet(identity.slot));
         _puppetBindings.insert_or_assign(identity.slot, creature);
     }
     return true;
@@ -601,7 +636,7 @@ void Party::respawnVacantFollowers() {
             creature->setPerceptionRangeRow(&member == &_members.front() ? kPlayerPerceptionRangeRow
                                                                          : kPartyPerceptionRangeRow);
             member.creature = std::move(creature);
-            member.creature->refreshDeath();
+            member.creature->onPartyMembershipChanged();
         }
     }
 }
@@ -637,14 +672,15 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
     // A first companion joining a stealthed leader puts the party in solo mode.
     const bool firstCompanion = npc != kNpcPlayer && npc != _persistedState.controlledNpc && companionCount() == 0;
     if (firstCompanion && !_members.empty() && _members.front().creature && _members.front().creature->isStealthed()) {
-        _solo = true;
+        _persistedState.soloMode = true;
     }
 
     Member member;
     member.npc = npc;
     member.creature = creature;
+    member.joinOrder = _nextJoinOrder++;
     _members.push_back(std::move(member));
-    creature->refreshDeath();
+    creature->onPartyMembershipChanged();
     // A companion's carried items join the party's; then a member whose body
     // armour was refused on load joins in the party's clothing.
     if (npc != kNpcPlayer) {
@@ -664,7 +700,8 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
             }
         } catch (const std::exception &e) {
             warn("Party: could not materialize assigned puppet " +
-                 std::to_string(puppet) + ": " + e.what());
+                     std::to_string(puppet) + ": " + e.what(),
+                 LogChannel::Game);
         }
     }
 
@@ -675,7 +712,7 @@ void Party::setSoloMode(bool value) {
     if (!value) {
         endStealth();
     }
-    _solo = value;
+    _persistedState.soloMode = value;
 }
 
 void Party::endStealth(bool quiet) {
@@ -706,7 +743,7 @@ std::string Party::playerCharacterName() const {
 
 void Party::reset() {
     retireRuntimeSession();
-    _solo = false;
+    enterModule(std::string());
     _gold = 0;
     _xp = 0;
     _galaxyMap.clear();
@@ -715,7 +752,9 @@ void Party::reset() {
     _pazaakCardCounts.fill(0);
     _pazaakSideDeck.fill(-1);
     _persistedState = PersistedState();
+    startPCWalk();
     _retreatScriptTimer = 0.0f;
+    _influenceCharisma.reset();
     resetFollowSlots();
 }
 
@@ -844,11 +883,16 @@ static int acquiredPazaakCardSlot(int variation, bool tsl) {
     return 0;
 }
 
-bool Party::isCountedItem(const Item &item) const {
+bool Party::holdsPartyItems(const Creature &creature) const {
+    return creature.isPC() || isMember(creature) || actualPlayer().get() == &creature;
+}
+
+bool Party::isCountedItem(const Item &item, bool partyHeld) const {
     switch (item.itemType()) {
     case Item::kCreditsItemType:
-    case Item::kPazaakCardItemType:
         return true;
+    case Item::kPazaakCardItemType:
+        return partyHeld;
     case Item::kChemicalsItemType:
     case Item::kComponentsItemType:
         return _game.isTSL();
@@ -901,21 +945,27 @@ void Party::acquireCountedItemAsPlayer(Creature &player, const Item &item) {
     }
 }
 
-// The creature possessing a container item counts the credits and pazaak
-// cards put into it; none counts what any other item receives.
-static std::shared_ptr<Creature> containerCarrier(const Object &receiver, const Item &item) {
+// The creature possessing a container item counts the credits put into it,
+// and for the party the pazaak cards too; none counts what any other item
+// receives.
+static std::shared_ptr<Creature> containerCarrier(const Party &party, const Object &receiver, const Item &item) {
     const auto *container = dyn_cast<const Item>(&receiver);
-    if (!container || !container->isContainer() || !(item.isCredits() || item.itemType() == Item::kPazaakCardItemType)) {
+    if (!container || !container->isContainer()) {
         return nullptr;
     }
-    return std::dynamic_pointer_cast<Creature>(container->possessor());
+    auto carrier = std::dynamic_pointer_cast<Creature>(container->possessor());
+    const bool card = item.itemType() == Item::kPazaakCardItemType;
+    if (!carrier || !(item.isCredits() || (card && party.holdsPartyItems(*carrier)))) {
+        return nullptr;
+    }
+    return carrier;
 }
 
 bool Party::countsReceivedItem(const Object &receiver, const Item &item) const {
-    if (isa<Creature>(&receiver)) {
-        return isCountedItem(item);
+    if (const auto *creature = dyn_cast<const Creature>(&receiver)) {
+        return isCountedItem(item, holdsPartyItems(*creature));
     }
-    return containerCarrier(receiver, item) != nullptr;
+    return containerCarrier(*this, receiver, item) != nullptr;
 }
 
 void Party::acquireReceivedItem(Object &receiver, const Item &item) {
@@ -923,7 +973,7 @@ void Party::acquireReceivedItem(Object &receiver, const Item &item) {
         acquireCountedItem(*creature, item);
         return;
     }
-    const auto carrier = containerCarrier(receiver, item);
+    const auto carrier = containerCarrier(*this, receiver, item);
     if (item.isCredits()) {
         addCreatureCount(*carrier, HeldCount::Credits, item.stackSize());
     } else {
@@ -955,21 +1005,23 @@ int Party::companionXPBonus(int amount) const {
     return 0;
 }
 
-void Party::awardXP(int amount, XPSource source) {
+int Party::awardXP(int amount, XPSource source) {
     // Only positive awards are distributed.
     if (amount <= 0) {
-        return;
+        return 0;
     }
-    // The pool takes the award at face value; the companion bonus is paid to
-    // the recipients only.
-    _xp += amount;
-    const int paid = amount + companionXPBonus(amount);
+    // The pool takes the award as paid, with the companion bonus, so that
+    // companions away from the party catch up with it too. Both stop at the
+    // largest int.
+    const int paid = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(amount) + companionXPBonus(amount), std::numeric_limits<int>::max()));
+    _xp = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(_xp) + paid, std::numeric_limits<int>::max()));
     // The followers are paid, then the creature under the player's control:
     // a companion controlled in the player character's place is paid in its
-    // stead.
+    // stead. A follower levels up by itself as soon as it is paid.
     for (const auto &member : _members) {
         if (isCompanion(member) && member.creature) {
             receiveExperience(*member.creature, paid);
+            levelUpByItself(*member.creature);
         }
     }
     if (_player) {
@@ -983,7 +1035,7 @@ void Party::awardXP(int amount, XPSource source) {
     switch (source) {
     case XPSource::Plot:
     case XPSource::Console:
-        _game.submitStatusSummary(StatusSummaryCategory::PlotXP, amount);
+        _game.submitStatusSummary(StatusSummaryCategory::PlotXP, paid);
         break;
     case XPSource::Stealth:
     case XPSource::Combat:
@@ -991,6 +1043,7 @@ void Party::awardXP(int amount, XPSource source) {
     case XPSource::Script:
         break;
     }
+    return paid;
 }
 
 void Party::setXP(int xp) {
@@ -1062,7 +1115,7 @@ void Party::receiveExperience(Creature &creature, int amount) {
     auto identity = rosterIdentity(creature);
     float share = identity && identity->kind == RosterKind::Npc ? percentXP(identity->slot) / static_cast<float>(kFullShare) : 1.0f;
     share *= percentXP(_game.isTSL() ? kTSLGeneralXPRow : kK1GeneralXPRow) / static_cast<float>(kFullShare);
-    creature.giveXP(static_cast<int>(std::ceil(static_cast<float>(amount) * share)));
+    creature.giveXP(experienceInRange(std::ceil(static_cast<float>(amount) * share)));
     if (_game.isTSL() && creature.isPlayerCreated()) {
         _game.setGlobalNumber("G_PC_LEVEL", creature.potentialLevel());
     }
@@ -1079,17 +1132,18 @@ static int rosterPercent(int percent) {
 static constexpr int kLevelXPStep = 500;
 
 void Party::applyJoiningExperience(int npc, Creature &creature) {
+    creature.endBalancing();
     const int percent = rosterPercent(percentXP(npc));
-    const int share = static_cast<int>(percent / 100.0f * static_cast<float>(_xp));
+    const int share = experienceInRange(percent / 100.0f * static_cast<float>(_xp));
     const int level = creature.attributes().getAggregateLevel();
     // The experience a character of this level has at least.
     const int levelXP = kLevelXPStep * level * (level - 1);
-    if (_game.isTSL()) {
-        creature.setJoiningXP(0);
-        receiveExperience(creature, levelXP - share > 0 ? levelXP - share : share);
-    } else {
-        creature.setJoiningXP(share >= levelXP ? 0 : levelXP - share);
-    }
+    // How far the share falls short of it, up to the largest int.
+    const int missing = static_cast<int>(std::min<int64_t>(static_cast<int64_t>(levelXP) - share, std::numeric_limits<int>::max()));
+    // The shortfall is joining experience, which the catch-up adds to the
+    // share, so the companion reaches its level's experience however often it
+    // joins.
+    creature.setJoiningXP(std::max(0, missing));
 }
 
 // A creature joining the party, or made available to it, hands its credits,
@@ -1214,10 +1268,56 @@ void Party::spawnIntoPlayerFaction(Creature &creature) const {
 void Party::catchUpExperience(int npc, Creature &creature) {
     const int percent = rosterPercent(percentXP(npc));
     const int earned = creature.xp() - creature.joiningXP();
-    if (earned >= static_cast<int>(static_cast<float>(_xp) * (percent / 100.0f))) {
+    if (earned >= experienceInRange(static_cast<float>(_xp) * (percent / 100.0f))) {
         return;
     }
-    receiveExperience(creature, _xp - static_cast<int>(static_cast<float>(earned) / static_cast<float>(percent) * 100.0f));
+    const int64_t owed = static_cast<int64_t>(_xp) - experienceInRange(static_cast<float>(earned) / static_cast<float>(percent) * 100.0f);
+    receiveExperience(creature, static_cast<int>(std::clamp<int64_t>(owed, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
+    levelUpByItself(creature);
+}
+
+void Party::levelUpByItself(Creature &creature) {
+    if (_game.autoLevelUpNPCs() && !creature.isPlayerCreated() && creature.isLevelUpPending()) {
+        creature.autoLevelUp(true);
+    }
+}
+
+void Party::updateCompanionInfluence() {
+    const auto player = actualPlayer();
+    if (!_game.isTSL() || !player) {
+        return;
+    }
+    const int charisma = player->lastingAbilityModifier(Ability::Charisma);
+    if (_influenceCharisma != charisma) {
+        _influenceCharisma = charisma;
+        recomputeCompanionInfluence();
+    }
+}
+
+void Party::recomputeCompanionInfluence() {
+    for (int npc = 0; npc < static_cast<int>(kK2NpcCount); ++npc) {
+        if (auto companion = getAvailableMember(npc)) {
+            companion->recomputeInfluenceAlignment();
+        }
+    }
+}
+
+void Party::levelUpCompanionsByThemselves() {
+    for (const auto &member : _members) {
+        if (isCompanion(member) && member.creature) {
+            levelUpByItself(*member.creature);
+        }
+    }
+}
+
+void Party::levelUpFollowersByThemselves() {
+    const auto leader = getLeader();
+    for (const auto &member : _members) {
+        // Saves without PlayerCreated leave the player character unmarked.
+        if (member.creature && member.creature != leader && member.npc != kNpcPlayer) {
+            levelUpByItself(*member.creature);
+        }
+    }
 }
 
 void Party::syncMembersXP() {
@@ -1249,88 +1349,50 @@ void Party::setCombatMessage(const Creature &creature, int strref) {
     }
 }
 
-void Party::switchLeader(bool sound) {
-    if (_members.size() <= 1) {
-        return;
-    }
-
-    saveLeaderAttackTarget();
-
-    Member tmp(_members[0]);
-    _members.erase(_members.begin());
-    _members.push_back(tmp);
-
-    onLeaderChanged(tmp.creature, sound);
-    restNewLeaderDrive(tmp.creature);
-}
-
 void Party::restNewLeaderDrive(const std::shared_ptr<Creature> &previous) {
     if (getLeader() != previous) {
         _game.resetDriveAcceleration();
     }
 }
 
-bool Party::changeToNextLivingMember(bool sound) {
-    if (_members.empty()) {
-        return false;
-    }
-    const auto start = _members.front().creature;
-    auto isDown = [](const Creature &creature) { return creature.isDead() || creature.isTemporarilyDead(); };
-    // From a living leader the rotation only comes back round to it.
-    const bool startDown = isDown(*start);
-    int tries = 3;
-    bool reached = false;
-    while (!reached && tries > 0) {
-        switchLeader(false);
-        // An entry naming nothing cannot take the lead.
-        const auto &leader = _members.front().creature;
-        if (!leader || isDown(*leader)) {
-            --tries;
-            continue;
-        }
-        reached = startDown || leader == start;
-    }
-    if (!reached || _members.front().creature == start) {
-        return false;
-    }
-    if (sound) {
-        playLeaderSelectSound();
-    }
-    return true;
+// A member down, or an entry naming nothing, cannot take the lead.
+static bool canTakeLead(const std::shared_ptr<Creature> &creature) {
+    return creature && !creature->isDead() && !creature->isTemporarilyDead();
 }
 
-bool Party::selectNextStandingMember() {
-    auto isDown = [](const Creature &creature) { return creature.isDead() || creature.isTemporarilyDead(); };
-    for (size_t index = 1; index < _members.size(); ++index) {
-        const auto &creature = _members[index].creature;
-        if (!creature || isDown(*creature)) {
-            continue;
-        }
-        for (size_t turn = 0; turn < index; ++turn) {
-            switchLeader(false);
-        }
-        playLeaderSelectSound();
-        return true;
-    }
-    return false;
-}
-
-bool Party::selectStandingMember(int index) {
-    auto creature = getMember(index);
-    if (!creature || creature->isDead() || creature->isTemporarilyDead()) {
+bool Party::changeToNextLivingMember(int count, bool sound) {
+    const int size = static_cast<int>(_members.size());
+    if (size <= 1) {
         return false;
     }
-    setPartyLeaderByIndex(index);
-    return true;
-}
-
-bool Party::selectPreviousStandingMember() {
-    for (int index = static_cast<int>(_members.size()) - 1; index >= 1; --index) {
-        if (selectStandingMember(index)) {
-            return true;
+    const int standing = static_cast<int>(std::count_if(_members.begin(), _members.end(), [](const Member &member) {
+        return canTakeLead(member.creature);
+    }));
+    const bool leaderStanding = canTakeLead(_members.front().creature);
+    // Counting back is counting on past the other members standing but the
+    // last ones.
+    if (count < 0) {
+        count += standing - (leaderStanding ? 1 : 0) + 1;
+    }
+    if (count <= 0 || standing == 0) {
+        return false;
+    }
+    // Counting round the party comes back to the leader after the last.
+    int place = 0;
+    for (int step = 1, found = 0; found < count; ++step) {
+        place = step % size;
+        if (canTakeLead(_members[place].creature)) {
+            ++found;
         }
     }
-    return false;
+    return place != 0 && changeLeader(place, sound);
+}
+
+bool Party::changeToMember(int place, bool sound) {
+    if (place <= 0 || place >= static_cast<int>(_members.size()) || !canTakeLead(_members[place].creature)) {
+        return false;
+    }
+    return changeLeader(place, sound);
 }
 
 void Party::saveLeaderAttackTarget() {
@@ -1407,6 +1469,56 @@ std::shared_ptr<Creature> Party::getMember(int index) const {
     return _members.size() > index ? _members[index].creature : nullptr;
 }
 
+std::shared_ptr<Creature> Party::nextPC() {
+    static constexpr int kPCWalkLength = 2;
+    // A script may take each companion out of the party as the walk comes to
+    // it: with fewer in the party than before, the walk keeps those it had.
+    auto companions = companionsInJoinOrder();
+    if (companions.size() >= _pcWalk.size()) {
+        _pcWalk = std::move(companions);
+    }
+    if (_nextPC < kPCWalkLength && _nextPC < static_cast<int>(_pcWalk.size())) {
+        return rosterCreature({RosterKind::Npc, _pcWalk[_nextPC++]});
+    }
+    _nextPC = kPCWalkLength;
+    return nullptr;
+}
+
+std::vector<int> Party::companionsInJoinOrder() const {
+    std::vector<const Member *> companions;
+    for (const auto &member : _members) {
+        if (isCompanion(member)) {
+            companions.push_back(&member);
+        }
+    }
+    std::stable_sort(companions.begin(), companions.end(), [](const Member *left, const Member *right) {
+        return left->joinOrder < right->joinOrder;
+    });
+    std::vector<int> result;
+    for (const auto *member : companions) {
+        result.push_back(member->npc);
+    }
+    return result;
+}
+
+void Party::setJoinOrder(const std::vector<int> &npcs) {
+    const auto rank = [&npcs](int npc) {
+        const auto found = std::find(npcs.begin(), npcs.end(), npc);
+        return found != npcs.end() ? static_cast<uint32_t>(found - npcs.begin()) : static_cast<uint32_t>(npcs.size());
+    };
+    std::vector<Member *> ordered;
+    for (auto &member : _members) {
+        ordered.push_back(&member);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [&rank](const Member *left, const Member *right) {
+        return rank(left->npc) < rank(right->npc);
+    });
+    _nextJoinOrder = 0;
+    for (auto *member : ordered) {
+        member->joinOrder = _nextJoinOrder++;
+    }
+}
+
 std::shared_ptr<Creature> Party::getMemberByNPC(int npc) const {
     for (auto &member : _members) {
         if (member.npc == npc && member.creature) {
@@ -1458,6 +1570,18 @@ bool Party::hasNewItems() const {
     return std::any_of(items.begin(), items.end(), [](const auto &item) { return item && item->isNewlyAcquired(); });
 }
 
+// KotOR's menus browse the roster in three modules. In TSL's Ebon Hawk every
+// companion aboard stands in the module, so there the equipment screen pages
+// through the whole roster instead of the party.
+void Party::enterModule(const std::string &name) {
+    static constexpr std::array<const char *, 3> kRosterBrowseModules {"ebo_m12aa", "tar_m02af", "ebo_m40ad"};
+    static constexpr char kRosterPageModule[] = "003EBO";
+    const bool tsl = _game.isTSL();
+    _rosterBrowsed = !tsl && std::any_of(kRosterBrowseModules.begin(), kRosterBrowseModules.end(),
+                                         [&name](const char *browsed) { return boost::iequals(name, browsed); });
+    _rosterPaged = tsl && boost::iequals(name, kRosterPageModule);
+}
+
 bool Party::addPuppet(
     int puppet,
     const std::shared_ptr<Creature> &creature) {
@@ -1484,7 +1608,8 @@ bool Party::removePuppet(int puppet) {
             _game.saveRosterState({RosterKind::Puppet, puppet}, *creature);
         } catch (const std::exception &e) {
             warn("Party: could not persist puppet before removal: " +
-                 std::string(e.what()));
+                     std::string(e.what()),
+                 LogChannel::Game);
             return false;
         }
         creature->setPuppet(false);
@@ -1631,8 +1756,7 @@ std::shared_ptr<Creature> Party::getLeader() const {
 bool Party::setPartyLeader(int npc) {
     if (npc == kNpcPlayer) {
         // Handing the lead to the player character stands a downed player
-        // character up first, whether or not it already leads, and leaves it
-        // raiseable.
+        // character up first, whether or not it already leads.
         for (const auto &member : _members) {
             const auto &creature = member.creature;
             if (!creature || !creature->actsAsPC()) {
@@ -1640,7 +1764,6 @@ bool Party::setPartyLeader(int npc) {
             }
             if (creature->isTemporarilyDead()) {
                 creature->applyEffect(_game.newEffect<ResurrectionEffect>(0), DurationType::Instant);
-                creature->setRaiseable(true);
             }
         }
         leadWithPlayerCharacter();
@@ -1654,7 +1777,7 @@ bool Party::setPartyLeader(int npc) {
         }
     }
     if (memberIdx == -1) {
-        warn("Party: NPC not found: " + std::to_string(npc));
+        warn("Party: NPC not found: " + std::to_string(npc), LogChannel::ScriptActions);
         return false;
     }
     if (memberIdx > 0) {
@@ -1690,9 +1813,20 @@ void Party::setPartyLeaderByIndex(int index, bool sound) {
     onLeaderChanged(previous, sound);
 }
 
-void Party::changeLeader(int index, bool sound) {
+bool Party::changeLeader(int index, bool sound) {
+    if (!getMember(index)) {
+        return false;
+    }
     const auto previous {getLeader()};
     setPartyLeaderByIndex(index, sound);
+    restNewLeaderDrive(previous);
+    const auto leader {getLeader()};
+    return leader && leader != previous;
+}
+
+void Party::changeLeaderToPlayerCharacter() {
+    const auto previous {getLeader()};
+    leadWithPlayerCharacter();
     restNewLeaderDrive(previous);
 }
 
@@ -1705,7 +1839,8 @@ void Party::setControlledMember(int npc, const std::shared_ptr<Creature> &creatu
         (npc != kNpcPlayer &&
          !bindRosterCreature({RosterKind::Npc, npc}, creature))) {
         warn("Party: controlled creature cannot bind roster slot " +
-             std::to_string(npc));
+                 std::to_string(npc),
+             LogChannel::Game);
         return;
     }
     if (npc != kNpcPlayer && isMember(npc)) {
@@ -1739,16 +1874,18 @@ void Party::setControlledMember(int npc, const std::shared_ptr<Creature> &creatu
     member.npc = npc;
     member.creature = creature;
     _members.insert(_members.begin(), std::move(member));
-    creature->refreshDeath();
+    creature->onPartyMembershipChanged();
 
-    // The controlled creature is a player character.
+    // The controlled creature is a player character. Whether it is the
+    // player's own is settled first, as its vitality and Force points are
+    // counted by that.
+    _persistedState.controlledNpc = npc;
     creature->setPC(true);
     _player = creature;
     // The controlled creature perceives at the player range.
     creature->setPerceptionRangeRow(kPlayerPerceptionRangeRow);
     // A control transfer creates a new member entry, not a leader rotation.
     _game.setLastTarget(script::kObjectInvalid);
-    _persistedState.controlledNpc = npc;
 }
 
 bool Party::removeMember(int npc, bool handOverLead) {
@@ -1793,12 +1930,12 @@ bool Party::removeMember(int npc, bool handOverLead) {
         const auto removed = maybeMember->creature;
         _members.erase(maybeMember);
         if (removed) {
-            removed->refreshDeath();
+            removed->onPartyMembershipChanged();
         }
     }
     // Solo mode ends with the last companion.
     if (companionCount() == 0) {
-        _solo = false;
+        _persistedState.soloMode = false;
     }
     return true;
 }

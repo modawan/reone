@@ -17,12 +17,15 @@
 
 #pragma once
 
-#include "aabb.h"
+#include <array>
+
 #include "types.h"
 
 namespace reone {
 
 namespace graphics {
+
+class AABB;
 
 class Camera {
 public:
@@ -34,6 +37,8 @@ public:
 
     bool isInFrustum(const glm::vec3 &point) const;
     bool isInFrustum(const AABB &aabb) const;
+    /** Whether any of the sphere round \p centre may be seen. */
+    bool isInFrustum(const glm::vec3 &centre, float radius) const;
 
     CameraType type() const { return _type; }
     const glm::mat4 &projection() const { return _projection; }

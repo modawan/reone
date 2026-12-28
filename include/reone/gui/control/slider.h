@@ -82,6 +82,8 @@ public:
      * its range; announces the step and reports the value when it changed.
      */
     void step(int steps);
+    /** The thumb pulses while \p pulsing, as a focused control's hilight does. */
+    void setThumbPulsing(bool pulsing) { _thumbPulsing = pulsing; }
 
     /** Called with the value when a key or wheel step moves it, and on a release (handleMouseUp). */
     void setOnValueChanged(std::function<void(int)> fn) { _onValueChanged = std::move(fn); }
@@ -100,6 +102,7 @@ private:
     int _value {0};
     std::shared_ptr<graphics::Texture> _thumb;
     bool _dragging {false};
+    bool _thumbPulsing {false};
     /** The value when the left button was pressed. */
     int _pressValue {0};
     /** Where along the track the thumb was pressed. */

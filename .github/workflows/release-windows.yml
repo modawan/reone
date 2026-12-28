@@ -20,6 +20,8 @@ jobs:
         working-directory: ${{github.workspace}}/build
         run: |-
           mkdir $RELEASE
+          for exe in bin/*.exe; do rm -f "${exe%.exe}.pdb"; done
+          mv bin/engine.stripped.pdb bin/engine.pdb
           mv bin $RELEASE/
           7z a -r $RELEASE.zip $RELEASE
 

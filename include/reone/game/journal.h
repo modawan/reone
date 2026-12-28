@@ -18,6 +18,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <utility>
 
 #include "reone/resource/parser/gff/jrl.h"
@@ -46,6 +47,10 @@ public:
         float xpPercentage {0.0f};
         /** The entry ends its quest. */
         bool end {false};
+        /** A script set the quest, not a conversation. */
+        bool fromScript {false};
+        /** The quest's name; empty for a plot the global journal does not name. */
+        std::string name;
     };
 
     struct Quest {
@@ -55,6 +60,8 @@ public:
         uint32_t time {0};
         /** The quest arrived or moved on, and the player has not read it in the journal since. Not saved. */
         bool unread {false};
+        /** The entry the journal shows: the state's own, or the last shown before it when the quest has none for it. */
+        int shownEntry {0};
     };
 
     Journal(resource::IGffs &gffs, resource::IStrings &strings, resource::ITwoDAs &twoDas) :
@@ -70,19 +77,34 @@ public:
     void reset();
 
     /**
-     * Add a quest, or advance an existing one to a higher state. A lower or
-     * equal state is only applied when allowOverrideHigher is true.
+     * Add a quest, or advance an existing one to a higher state. A quest not
+     * yet given counts as at state 0, and a negative state is never given. A
+     * lower or equal state is only applied when allowOverrideHigher is true;
+     * the quest is then stamped, announced and gives its experience again. A
+     * state the quest has no entry for leaves the entry shown as it was.
      *
      * @param state ID of a journal entry within the quest category
-     * @return true if quest state changed
+     * @param fromScript whether a script sets the quest, not a conversation
+     * @return true if the quest was given the state
      */
-    bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false);
+    bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false, bool fromScript = false);
+
+    /**
+     * Whether giving a quest the state would only lose experience: the
+     * state's own entry gives none, and one between the state the quest has
+     * and \p state does.
+     */
+    bool losesExperience(const std::string &plotId, int state);
 
     /** @return true if a quest with the given plot ID was removed */
     bool removeEntry(const std::string &plotId);
 
-    /** Set quest state verbatim, e.g. when restoring from a savegame. */
-    void restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time);
+    /**
+     * Set quest state verbatim, e.g. when restoring from a savegame.
+     *
+     * @param shownEntry ID of the entry shown, the state's own when none
+     */
+    void restoreEntry(std::string plotId, int state, uint32_t date, uint32_t time, std::optional<int> shownEntry = std::nullopt);
 
     /** The player has read the quest with the given plot ID in the journal. */
     void markRead(const std::string &plotId);
@@ -90,21 +112,41 @@ public:
     /** @return state of the quest with the given plot ID, or 0 if not present */
     int getEntryState(const std::string &plotId) const;
 
-    /** @return true if the current entry of the quest ends it */
+    /** @return true if the entry shown of the quest ends it */
     bool isCompleted(const std::string &plotId);
 
     /** @return true if a quest still under way has not been read since it arrived or moved on */
     bool hasNewEntries();
+    /**
+     * Whether a quest arrived or moved on since this was last asked; asking
+     * clears it. Not saved.
+     */
+    bool takeQuestChanged();
+
+    /** How many sorts the journal's screen offers. */
+    static constexpr int kSortOrderCount = 4;
+    /**
+     * The journal's sort, as its screen numbers them: the one last chosen,
+     * kept from one session to the next and saved with the game.
+     */
+    int sortOrder() const { return _sortOrder; }
+    void setSortOrder(int sortOrder) { _sortOrder = sortOrder; }
+    /** Whether the journal shows its completed quests; kept from one session to the next, not saved. */
+    bool showsCompleted() const { return _showsCompleted; }
+    void setShowsCompleted(bool completed) { _showsCompleted = completed; }
 
     std::string getQuestName(const std::string &plotId);
     std::string getEntryText(const std::string &plotId, int state);
+    /** @return text of the entry shown of the quest, or none if not present */
+    std::string getShownText(const std::string &plotId);
 
     /** Quests in the order they were received. */
     const std::vector<Quest> &quests() const { return _quests; }
 
     /**
-     * Set a listener invoked whenever addEntry changes quest state. Not
-     * invoked by removeEntry or restoreEntry.
+     * Set a listener invoked whenever addEntry gives a quest the global
+     * journal names a state, and whenever removeEntry takes a quest away.
+     * Not invoked by restoreEntry.
      */
     void setOnQuestChanged(std::function<void(const EntryChange &)> fn) { _onQuestChanged = std::move(fn); }
     /**
@@ -124,6 +166,11 @@ public:
     int plotXP(const std::string &label) const;
     /** The experience the plot at \p plotIndex awards; 0 for a plot outside the table. */
     int plotXP(int plotIndex) const;
+    /**
+     * The experience the global journal's category tagged \p plotId, matched
+     * case for case, is worth; 0 for a tag it does not name.
+     */
+    int questXP(const std::string &plotId);
 
 private:
     struct Plot {
@@ -142,11 +189,15 @@ private:
     std::vector<Plot> _plots;
     std::function<void(const EntryChange &)> _onQuestChanged;
     std::function<std::pair<uint32_t, uint32_t>()> _clock;
+    bool _questChanged {false};
+    /** Neither is cleared by reset. */
+    int _sortOrder {0};
+    bool _showsCompleted {false};
 
     void ensureLoaded();
-    void notifyQuestChanged(const resource::JRL::Category *category, const resource::JRL::Entry *entry);
+    void notifyQuestChanged(const resource::JRL::Category *category, bool end, float xpPercentage, bool fromScript = false);
     Quest *findQuest(const std::string &plotId);
-    std::string resolveLocText(const resource::JRL::LocText &text);
+    std::string resolveLocText(const resource::Gff::LocText &text);
 };
 
 } // namespace game

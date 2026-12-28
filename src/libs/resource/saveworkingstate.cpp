@@ -68,17 +68,12 @@ static ByteBuffer readDetachedArchive(const std::filesystem::path &archivePath) 
     return result;
 }
 
-static std::unique_ptr<IResourceContainer> openDetachedArchive(
-    const std::filesystem::path &archivePath) {
-    return openErf(readDetachedArchive(archivePath));
-}
-
 class SaveWorkingStateBacking : boost::noncopyable {
 public:
     SaveWorkingStateBacking() = default;
 
-    explicit SaveWorkingStateBacking(const std::filesystem::path &archivePath) :
-        _archive(openDetachedArchive(archivePath)),
+    explicit SaveWorkingStateBacking(ByteBuffer archive) :
+        _archive(openErf(std::move(archive))),
         _resourceIds(_archive->resourceIds()) {
     }
 
@@ -111,7 +106,11 @@ SaveWorkingState::SaveWorkingState() :
 }
 
 SaveWorkingState::SaveWorkingState(const std::filesystem::path &archivePath) :
-    _backing(std::make_shared<const SaveWorkingStateBacking>(archivePath)),
+    SaveWorkingState(readDetachedArchive(archivePath)) {
+}
+
+SaveWorkingState::SaveWorkingState(ByteBuffer archive) :
+    _backing(std::make_shared<const SaveWorkingStateBacking>(std::move(archive))),
     _resourceIds(_backing->resourceIds()) {
 }
 
@@ -144,6 +143,22 @@ std::optional<Resource> SaveWorkingState::find(const ResourceId &id) const {
 
 bool SaveWorkingState::contains(const ResourceId &id) const {
     return _resourceIds.find(id) != _resourceIds.end();
+}
+
+bool SaveWorkingState::holdsSameEntry(const SaveWorkingState &other, const ResourceId &id) const {
+    bool here = contains(id);
+    bool there = other.contains(id);
+    if (!here || !there) {
+        return here == there;
+    }
+    auto mine = _replacements.find(id);
+    auto theirs = other._replacements.find(id);
+    bool mineReplaced = mine != _replacements.end();
+    bool theirsReplaced = theirs != other._replacements.end();
+    if (mineReplaced || theirsReplaced) {
+        return mineReplaced && theirsReplaced && mine->second == theirs->second;
+    }
+    return _backing == other._backing;
 }
 
 SaveResourceView::SaveResourceView(

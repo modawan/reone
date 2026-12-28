@@ -31,16 +31,25 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/di/services.h
     ${SYSTEM_INCLUDE_DIR}/exception/endofstream.h
     ${SYSTEM_INCLUDE_DIR}/exception/filenotfound.h
+    ${SYSTEM_INCLUDE_DIR}/exception/fileread.h
     ${SYSTEM_INCLUDE_DIR}/exception/notimplemented.h
     ${SYSTEM_INCLUDE_DIR}/exception/validation.h
     ${SYSTEM_INCLUDE_DIR}/fileutil.h
+    ${SYSTEM_INCLUDE_DIR}/functionref.h
+    ${SYSTEM_INCLUDE_DIR}/framerate.h
     ${SYSTEM_INCLUDE_DIR}/hexutil.h
+    ${SYSTEM_INCLUDE_DIR}/jobs.h
     ${SYSTEM_INCLUDE_DIR}/logger.h
+    ${SYSTEM_INCLUDE_DIR}/lognames.h
+    ${SYSTEM_INCLUDE_DIR}/logspec.h
     ${SYSTEM_INCLUDE_DIR}/logutil.h
+    ${SYSTEM_INCLUDE_DIR}/memorybudget.h
+    ${SYSTEM_INCLUDE_DIR}/profilezone.h
     ${SYSTEM_INCLUDE_DIR}/randomutil.h
     ${SYSTEM_INCLUDE_DIR}/smallset.h
     ${SYSTEM_INCLUDE_DIR}/smallvector.h
     ${SYSTEM_INCLUDE_DIR}/stream/fileinput.h
+    ${SYSTEM_INCLUDE_DIR}/stream/filereader.h
     ${SYSTEM_INCLUDE_DIR}/stream/fileoutput.h
     ${SYSTEM_INCLUDE_DIR}/stream/input.h
     ${SYSTEM_INCLUDE_DIR}/stream/memoryinput.h
@@ -51,7 +60,6 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/textbuffer.h
     ${SYSTEM_INCLUDE_DIR}/textreader.h
     ${SYSTEM_INCLUDE_DIR}/textwriter.h
-    ${SYSTEM_INCLUDE_DIR}/threadpool.h
     ${SYSTEM_INCLUDE_DIR}/threadutil.h
     ${SYSTEM_INCLUDE_DIR}/timeevents.h
     ${SYSTEM_INCLUDE_DIR}/timer.h
@@ -69,14 +77,17 @@ set(SYSTEM_SOURCES
     ${SYSTEM_SOURCE_DIR}/di/module.cpp
     ${SYSTEM_SOURCE_DIR}/fileutil.cpp
     ${SYSTEM_SOURCE_DIR}/hexutil.cpp
+    ${SYSTEM_SOURCE_DIR}/jobs.cpp
     ${SYSTEM_SOURCE_DIR}/logger.cpp
+    ${SYSTEM_SOURCE_DIR}/lognames.cpp
+    ${SYSTEM_SOURCE_DIR}/logspec.cpp
     ${SYSTEM_SOURCE_DIR}/randomutil.cpp
+    ${SYSTEM_SOURCE_DIR}/stream/filereader.cpp
     ${SYSTEM_SOURCE_DIR}/stream/memoryinput.cpp
     ${SYSTEM_SOURCE_DIR}/stringutil.cpp
     ${SYSTEM_SOURCE_DIR}/textbuffer.cpp
     ${SYSTEM_SOURCE_DIR}/textreader.cpp
     ${SYSTEM_SOURCE_DIR}/textwriter.cpp
-    ${SYSTEM_SOURCE_DIR}/threadpool.cpp
     ${SYSTEM_SOURCE_DIR}/threadutil.cpp
     ${SYSTEM_SOURCE_DIR}/timeevents.cpp
     ${SYSTEM_SOURCE_DIR}/unicodeutil.cpp
@@ -103,13 +114,14 @@ endif()
 
 # Backtraces come from Boost.Stacktrace, header-only: libbacktrace reads the
 # debug info everywhere but MSVC, which uses dbghelp. Only crashreport/report.cpp
-# includes it, so the backend's macros stay out of the rest of the build.
+# includes it, so the backend's macros stay out of the rest of the build. Every
+# thread shares one libbacktrace state, since a state holds the debug info whole.
 if(MSVC)
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
         COMPILE_DEFINITIONS BOOST_STACKTRACE_USE_WINDBG_CACHED)
 else()
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
-        COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED")
+        COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED;BOOST_STACKTRACE_BACKTRACE_FORCE_STATIC")
     target_link_libraries(system PRIVATE backtrace)
 endif()
 if(ENABLE_THROW_SITE_TRACES AND TARGET Boost::stacktrace_from_exception)

@@ -30,13 +30,12 @@
 #include "reone/game/di/services.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/sounds.h"
+#include "reone/game/object.h"
 #include "reone/game/object/item.h"
 #include "reone/game/types.h"
-#include "reone/graphics/context.h"
-#include "reone/graphics/meshregistry.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/shaderregistry.h"
 #include "reone/graphics/texture.h"
-#include "reone/graphics/uniforms.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/strings.h"
 
@@ -46,20 +45,34 @@ namespace game {
 static std::string g_attackIcon("i_attack");
 static constexpr char kDoorSaberIcon[] = "i_doorsaber";
 
+static constexpr int kAttackStrRef = 375;
+static constexpr int kBashStrRef = 368;
+static constexpr int kDisableMineStrRef = 370;
+// TSL's own: only TSL offers these entries, and KotOR's talk table has other
+// text at these strings.
+static constexpr int kDoorSaberStrRef = 48208;
+static constexpr int kMineOnDoorStrRef = 48089;
+static constexpr int kMineOnLockStrRef = 48180;
+
 /** The menu messages of a refused power. */
 static constexpr uint32_t kInsufficientForceMessage = 38613;
 static constexpr uint32_t kForbiddenEquipmentMessage = 38614;
 static constexpr uint32_t kRequiredEquipmentMessage = 38615;
 static constexpr uint32_t kMinimumRangeMessage = 42422;
 static constexpr uint32_t kNoOneToHealMessage = 42498;
+static constexpr uint32_t kPlayerCharacterDownMessage = 47936;
+/** TSL's own. */
+static constexpr uint32_t kInsufficientVitalityMessage = 48437;
 /** The seconds a rejection message is shown. */
 static constexpr float kRejectionDuration = 5.0f;
 /** The seconds a form, implant-mode or behaviour selection announces itself. */
 static constexpr float kAnnouncementDuration = 4.0f;
 /** The opacity of an icon that cannot be used. */
 static constexpr float kUnavailableIconOpacity = 0.25f;
+/** The seconds a blinking icon takes to fade out, and again to fade back in. */
+static constexpr float kIconBlinkStepSeconds = 0.1f;
 
-void ActionMenuFeedback::reject(PowerUnavailableReason reason, ServicesView &services) {
+void ActionMenuFeedback::reject(PowerUnavailableReason reason, const Game &game, ServicesView &services) {
     switch (reason) {
     case PowerUnavailableReason::InsufficientForce:
         _message = kInsufficientForceMessage;
@@ -76,10 +89,17 @@ void ActionMenuFeedback::reject(PowerUnavailableReason reason, ServicesView &ser
     case PowerUnavailableReason::NoOneToHeal:
         _message = kNoOneToHealMessage;
         break;
+    case PowerUnavailableReason::PlayerCharacterDown:
+        _message = kPlayerCharacterDownMessage;
+        break;
     case PowerUnavailableReason::InsufficientVitality:
+        if (game.isTSL()) {
+            _message = kInsufficientVitalityMessage;
+        } else {
+            _message.reset();
+        }
+        break;
     case PowerUnavailableReason::None:
-        // These reasons have no message of their own: the last one shows
-        // again, and none before shows an empty line.
         break;
     }
     if (reason != PowerUnavailableReason::None) {
@@ -132,7 +152,7 @@ EntryIdentity::EntryIdentity(const ContextAction &entry) :
     if (entry.spell) {
         spell = entry.spell->type;
     }
-    if (entry.item) {
+    if (entry.item && !entry.equipmentPower) {
         item = entry.item->id();
     }
     if (entry.implant) {
@@ -152,7 +172,50 @@ bool isSameEntry(const ContextAction &left, const ContextAction &right) {
     return EntryIdentity(left) == EntryIdentity(right);
 }
 
+static std::shared_ptr<graphics::Texture> contextActionIcon(const ContextAction &action, ServicesView &services);
+
 void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, bool enabled, ServicesView &services) {
+    renderContextActionIconWithOpacity(action, transform, enabled ? 1.0f : kUnavailableIconOpacity, services);
+}
+
+void ActionIconBlink::start(const ContextAction &entry, ServicesView &services) {
+    _remaining = 2.0f * kIconBlinkStepSeconds;
+    _icon = contextActionIcon(entry, services);
+}
+
+void ActionIconBlink::update(float dt) {
+    _remaining = std::max(0.0f, _remaining - dt);
+    if (_remaining <= 0.0f) {
+        _icon.reset();
+    }
+}
+
+void ActionIconBlink::follow(const ActionSlot &slot, ServicesView &services) {
+    if (_remaining <= 0.0f) {
+        return;
+    }
+    std::shared_ptr<graphics::Texture> shown;
+    if (slot.indexSelected < slot.actions.size()) {
+        shown = contextActionIcon(slot.actions[slot.indexSelected], services);
+    }
+    if (shown != _icon) {
+        _remaining = 0.0f;
+        _icon.reset();
+    }
+}
+
+std::optional<float> ActionIconBlink::opacity() const {
+    if (_remaining <= 0.0f) {
+        return std::nullopt;
+    }
+    if (_remaining > kIconBlinkStepSeconds) {
+        return (_remaining - kIconBlinkStepSeconds) / kIconBlinkStepSeconds;
+    }
+    return 1.0f - _remaining / kIconBlinkStepSeconds;
+}
+
+/** The icon an action menu shows for \p action; none when it has none. */
+static std::shared_ptr<graphics::Texture> contextActionIcon(const ContextAction &action, ServicesView &services) {
     std::shared_ptr<graphics::Texture> texture;
 
     if (action.implant) {
@@ -187,11 +250,15 @@ void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, b
         break;
     }
     case ActionType::CastSpellAtObject: {
-        // A power a feat grants shows its feat's icon.
+        // A power a feat grants shows its feat's icon, and an item's use the
+        // item's. A droid's item power shows its spell's icon, or without one
+        // the item's.
         if (action.feat != FeatType::Invalid) {
             if (std::shared_ptr<Feat> feat = services.game.feats.get(action.feat)) {
                 texture = feat->icon;
             }
+        } else if (action.item && !action.equipmentPower) {
+            texture = action.item->icon();
         } else if (const auto &spellIcon = action.spell->icon) {
             texture = spellIcon;
         } else if (action.item) {
@@ -202,18 +269,74 @@ void renderContextActionIcon(const ContextAction &action, glm::mat4 transform, b
     default:
         break;
     }
+    return texture;
+}
+
+void renderContextActionIconWithOpacity(const ContextAction &action, glm::mat4 transform, float opacity, ServicesView &services) {
+    auto texture = contextActionIcon(action, services);
     if (!texture)
         return;
 
-    services.graphics.context.bindTexture(*texture);
+    // An icon whose TXI blends it additively is added onto what lies behind
+    // it, as a control's fill is, so its dark ground does not show.
+    graphics::drawImageQuad(services.graphics, *texture, transform,
+                            glm::vec4(1.0f, 1.0f, 1.0f, opacity),
+                            graphics::ShaderProgramId::mvpIcon);
+}
 
-    services.graphics.uniforms.setLocals([transform, enabled](auto &locals) {
-        locals.reset();
-        locals.model = transform;
-        locals.color.a = enabled ? 1.0f : kUnavailableIconOpacity;
-    });
-    services.graphics.context.useProgram(services.graphics.shaderRegistry.get(graphics::ShaderProgramId::mvpIcon));
-    services.graphics.meshRegistry.get(graphics::MeshName::quad).draw(services.graphics.statistic);
+/** The name of the feat \p type; empty when there is no such feat. */
+static std::string featName(FeatType type, ServicesView &services) {
+    std::shared_ptr<Feat> feat(services.game.feats.get(type));
+    return feat ? feat->name : std::string();
+}
+
+std::string contextActionPowerName(const ContextAction &action, ServicesView &services) {
+    return action.feat != FeatType::Invalid ? featName(action.feat, services) : action.spell->name;
+}
+
+std::string withItemCount(const std::string &name, int count) {
+    return count > 1 ? name + " (" + std::to_string(count) + ")" : name;
+}
+
+std::string targetEntryName(const ContextAction &action, const Object &target, const Game &game, ServicesView &services) {
+    std::string name;
+    int count = 0;
+    switch (action.type) {
+    case ActionType::AttackObject:
+        return game.getInterfaceText(target.type() == ObjectType::Creature ? kAttackStrRef : kBashStrRef);
+    case ActionType::DoorSaber:
+        return game.getInterfaceText(kDoorSaberStrRef);
+    case ActionType::UseFeat:
+        return featName(action.feat, services);
+    case ActionType::UseSkill:
+        if (!action.item) {
+            if (action.skill == SkillType::Security) {
+                return game.getInterfaceText(kSecurityStrRef);
+            }
+            const bool recover = action.subSkill == static_cast<int>(SubSkill::RecoverTrap);
+            return game.getInterfaceText(recover ? kRecoverActionStrRef : kDisableMineStrRef);
+        }
+        name = action.item->localizedName();
+        if (action.skill == SkillType::Demolitions) {
+            // A mine kit says whether it is set on a door or a lock.
+            const bool door = target.type() == ObjectType::Door;
+            name += " (" + game.getInterfaceText(door ? kMineOnDoorStrRef : kMineOnLockStrRef) + ")";
+            count = action.item->stackSize();
+        } else {
+            count = std::max(action.item->stackSize(), action.item->charges());
+        }
+        break;
+    case ActionType::CastSpellAtObject:
+        if (!action.item || action.equipmentPower) {
+            return contextActionPowerName(action, services);
+        }
+        name = action.item->localizedName();
+        count = action.containerUse ? std::max(action.item->stackSize(), action.item->charges()) : action.item->stackSize();
+        break;
+    default:
+        return "";
+    }
+    return withItemCount(name, count);
 }
 
 } // namespace game

@@ -20,15 +20,15 @@
 namespace reone {
 
 class IClock;
-class IThreadPool;
+class IJobService;
 
 struct SystemServices {
     IClock &clock;
-    IThreadPool &threadPool;
+    IJobService &jobs;
 
-    SystemServices(IClock &clock, IThreadPool &threadPool) :
+    SystemServices(IClock &clock, IJobService &jobs) :
         clock(clock),
-        threadPool(threadPool) {
+        jobs(jobs) {
     }
 };
 

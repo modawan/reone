@@ -70,16 +70,15 @@ void reportSkillUse(Game &game, Creature &actor, const std::shared_ptr<Object> &
 void useUpCarriedItem(Game &game, Creature &actor, const std::shared_ptr<Item> &item);
 
 /**
- * A key the lock of \p target names, carried by the creature (in the party's
+ * A key the lock names, carried by the creature (in the party's
  * items for a party member) or equipped, locks or unlocks it; an auto-remove
  * key is used up, and the player's creature is told the key was used; the
- * last key of a stack is then announced lost, told. The key
- * name must match the key's tag exactly, except that a TSL door's key is
- * found among the carried items by the name in lower case.
+ * last key of a stack is then announced lost, told. The key's tag matches
+ * the key name whatever the case of either.
  *
  * @return whether a key was used
  */
-bool useCarriedKey(Creature &actor, Object &target, Lock &lock, bool wantLocked);
+bool useCarriedKey(Creature &actor, Lock &lock, bool wantLocked);
 
 /**
  * A creature works at a lock from the object's use point: it goes there,

@@ -22,16 +22,13 @@ namespace reone {
 namespace scene {
 
 enum class SceneNodeType {
-    Dummy,
     Camera,
     Sound,
     Model,
     Mesh,
     Light,
     Emitter,
-    Particle,
     Grass,
-    GrassCluster,
     Walkmesh,
     Trigger
 };
@@ -44,7 +41,20 @@ enum class ModelUsage {
     Door,
     Equipment,
     Projectile,
-    Camera
+    Camera,
+    /** What a swoop race puts in the scene: a bike, its cockpit, a pad, an obstacle. */
+    Minigame
+};
+
+/**
+ * Which blended models are drawn before which when one is seen through
+ * another. Each is drawn over what is drawn before it.
+ */
+enum class BlendedModelOrder {
+    /** Characters, then the rest, then doors, then lightsabers. */
+    CharactersFirst,
+    /** Doors, then the rest, then characters; under Force Sight the rest, then characters, then doors. */
+    DoorsFirst
 };
 
 struct AnimationFlags {
@@ -67,6 +77,12 @@ struct AnimationFlags {
     static constexpr int layer = 0x20;
 
     static constexpr int external = 0x40; /**< an animation of another model, such as a stunt clip, rather than of this model's chain */
+
+    /**
+     * Once finished, a blended animation holds its last pose until another
+     * replaces it, rather than being let go.
+     */
+    static constexpr int hold = 0x80;
 
     static constexpr int loopOverlay = loop | overlay;
     static constexpr int loopBlend = loop | blend;

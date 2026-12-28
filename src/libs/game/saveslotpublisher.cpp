@@ -76,11 +76,20 @@ struct TransactionMarker {
 struct ExpectedSlot {
     std::map<std::string, ByteBuffer> files;
     std::set<ResourceId> outerIds;
+    /** None for a save without its module's state. */
     std::optional<ResourceId> activeModule;
     std::string moduleName;
     std::string areaName;
     resource::GameID gameId {resource::GameID::KotOR};
     bool screenshotPresent {false};
+};
+
+/** A slot's files, each as it was the one time it was read. */
+struct SlotContents {
+    /** The loose files by name. */
+    std::map<std::string, ByteBuffer> files;
+    /** Made of the bytes read from the slot's archive. */
+    std::shared_ptr<const SaveWorkingState> state;
 };
 
 struct ValidatedSlot {
@@ -324,7 +333,7 @@ void validateTga(const ByteBuffer &bytes) {
 void validatePassthrough(const std::map<std::string, ByteBuffer> &files) {
     static const std::set<std::string> managed {
         lower(kArchiveName), lower(kGlobalsName), lower(kPartyName),
-        lower(kNfoName), lower(kScreenshotName)};
+        lower(kNfoName), lower(kScreenshotName), lower(kPlayerInfoName)};
     std::set<std::string> seen;
     for (const auto &[name, bytes] : files) {
         (void)bytes;
@@ -338,19 +347,24 @@ void validatePassthrough(const std::map<std::string, ByteBuffer> &files) {
     }
 }
 
-ByteBuffer packageCandidate(const SaveWorkingStateCandidate &candidate) {
+ByteBuffer packageCandidate(const SaveWorkingStateCandidate &candidate, const std::function<void(size_t, size_t)> &onRecordWritten) {
     ErfWriter writer;
-    for (const auto &id : candidate.deterministicResourceIds()) {
+    const auto ids = candidate.deterministicResourceIds();
+    for (size_t index = 0; index < ids.size(); ++index) {
+        const auto &id = ids[index];
         auto view = candidate.find(id);
         if (!view) {
             throw std::runtime_error("Candidate lost " + id.string());
         }
         writer.add(ErfWriter::Resource::lazy(
-            id, [retained = std::move(*view), id]() mutable {
+            id, [retained = std::move(*view), id, index, count = ids.size(), &onRecordWritten]() mutable {
                 auto resource = retained.read();
                 if (!resource) {
                     throw std::runtime_error(
                         "Unable to read candidate resource " + id.string());
+                }
+                if (onRecordWritten) {
+                    onRecordWritten(index, count);
                 }
                 return std::move(resource->data);
             }));
@@ -446,6 +460,12 @@ void validateExpectedInput(const SaveSlotPackageInput &input) {
     if (lower(nfo->getString("LASTMODULE")) != lower(input.saveWide.moduleName)) {
         throw std::invalid_argument(
             "Save metadata does not identify the active module");
+    }
+    // Only an autosave written on the way into a module, which has no module
+    // being played to store, is marked as one.
+    if (current && nfo->getBool("PCAUTOSAVE")) {
+        throw std::invalid_argument(
+            "Save metadata marks a save of the module being played as an autosave on entering it");
     }
     (void)resource::parseNFO(*nfo);
     if (!current && !nfo->findStruct("AUTOSAVEPARAMS")) {
@@ -622,7 +642,8 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
         for (const auto &id : {
                  ResourceId("globalvars", ResType::Res),
                  ResourceId("partytable", ResType::Res),
-                 ResourceId("savenfo", ResType::Res)}) {
+                 ResourceId("savenfo", ResType::Res),
+                 ResourceId("pifo", ResType::Ifo)}) {
             if (value.contains(id)) {
                 result.addError("Loose managed resource leaked into outer archive: " +
                                 id.string());
@@ -647,7 +668,7 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     }
 
     ExpectedSlot expected;
-    expected.files.emplace(kArchiveName, packageCandidate(candidate));
+    expected.files.emplace(kArchiveName, packageCandidate(candidate, input.onRecordWritten));
     expected.files.emplace(
         kGlobalsName,
         input.saveWide.looseSlotResources.at({"globalvars", ResType::Res}));
@@ -679,7 +700,9 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     return expected;
 }
 
-ValidatedSlot validateSlot(
+// Reads each file of a slot once. With the files expected of it, each must hold
+// the very bytes, and there must be a screenshot only if one is expected.
+SlotContents readSlot(
     const std::filesystem::path &directory,
     const ExpectedSlot *expected = nullptr) {
     if (!std::filesystem::is_directory(directory) ||
@@ -693,16 +716,62 @@ ValidatedSlot validateSlot(
             throw std::runtime_error(std::string("Published slot lacks ") + name);
         }
     }
-    auto globals = readGff(readFile(directory / kGlobalsName), "GVT V3.2");
-    (void)resource::parseGVT(*globals);
-    readGff(readFile(directory / kPartyName), "PT  V3.2");
-    auto nfo = readGff(readFile(directory / kNfoName), "NFO V3.2");
-    (void)resource::parseNFO(*nfo);
+    std::set<std::string> names {kArchiveName, kGlobalsName, kPartyName, kNfoName};
     if (std::filesystem::exists(directory / kScreenshotName)) {
-        validateTga(readFile(directory / kScreenshotName));
+        names.insert(kScreenshotName);
+    }
+    if (expected) {
+        for (const auto &[name, bytes] : expected->files) {
+            names.insert(name);
+        }
     }
 
-    auto state = std::make_shared<const SaveWorkingState>(directory / kArchiveName);
+    SlotContents contents;
+    for (const auto &name : names) {
+        auto path = directory / name;
+        if (!std::filesystem::is_regular_file(path)) {
+            throw std::runtime_error("Published slot lacks " + name);
+        }
+        auto bytes = readFile(path);
+        if (expected) {
+            auto prepared = expected->files.find(name);
+            if (prepared == expected->files.end() || prepared->second != bytes) {
+                throw std::runtime_error(
+                    "Published file differs from prepared candidate: " + name);
+            }
+        }
+        if (name == kArchiveName) {
+            contents.state = std::make_shared<const SaveWorkingState>(std::move(bytes));
+        } else {
+            contents.files.emplace(name, std::move(bytes));
+        }
+    }
+    return contents;
+}
+
+ValidatedSlot validateSlot(
+    const std::filesystem::path &directory,
+    const ExpectedSlot *expected = nullptr,
+    const std::function<void()> &onStep = nullptr) {
+    const auto step = [&onStep]() {
+        if (onStep) {
+            onStep();
+        }
+    };
+    step();
+    // Everything below is about the bytes read here, and none is read again: a
+    // file changed meanwhile can't be parsed as one thing and kept as another.
+    auto [files, state] = readSlot(directory, expected);
+    step();
+    auto globals = readGff(files.at(kGlobalsName), "GVT V3.2");
+    (void)resource::parseGVT(*globals);
+    readGff(files.at(kPartyName), "PT  V3.2");
+    auto nfo = readGff(files.at(kNfoName), "NFO V3.2");
+    (void)resource::parseNFO(*nfo);
+    if (auto screenshot = files.find(kScreenshotName); screenshot != files.end()) {
+        validateTga(screenshot->second);
+    }
+
     if (!state->contains({"inventory", ResType::Res}) ||
         !state->contains({"repute", ResType::Fac})) {
         throw std::runtime_error("Published outer archive lacks required save-wide state");
@@ -719,6 +788,7 @@ ValidatedSlot validateSlot(
     for (const auto &id : state->resourceIds()) {
         if (id.type == ResType::Sav) {
             nestedModules += validateNestedModule(state->find(id)->data);
+            step();
         }
     }
     if (nestedModules == 0 && !nfo->findStruct("AUTOSAVEPARAMS")) {
@@ -726,14 +796,6 @@ ValidatedSlot validateSlot(
     }
 
     if (expected) {
-        for (const auto &[name, bytes] : expected->files) {
-            auto path = directory / name;
-            if (!std::filesystem::is_regular_file(path) ||
-                readFile(path) != bytes) {
-                throw std::runtime_error(
-                    "Published file differs from prepared candidate: " + name);
-            }
-        }
         std::set<ResourceId> actual(
             state->resourceIds().begin(), state->resourceIds().end());
         if (actual != expected->outerIds) {
@@ -741,10 +803,6 @@ ValidatedSlot validateSlot(
         }
         if (lower(nfo->getString("LASTMODULE")) != lower(expected->moduleName)) {
             throw std::runtime_error("Published metadata cross-link is invalid");
-        }
-        auto screenshot = std::filesystem::exists(directory / kScreenshotName);
-        if (screenshot != expected->screenshotPresent) {
-            throw std::runtime_error("Published screenshot presence is wrong");
         }
     }
     if (expected && expected->activeModule) {
@@ -1203,7 +1261,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                 SaveSlotPublishError::CandidateValidationFailure,
                 "Injected failure before candidate validation");
         }
-        validateSlot(candidatePath, &expected);
+        const size_t nestedModules = validateSlot(candidatePath, &expected, input.onStep).nestedModules;
 
         TransactionMarker marker;
         marker.targetName = targetName;
@@ -1265,37 +1323,33 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                 "Invalid published target was rolled back");
         }
 
-        ValidatedSlot published;
+        // The candidate's files hold the bytes prepared, and those bytes have
+        // been parsed. So the files in place are only compared with them, and
+        // the state returned is made of the bytes compared. Nothing is told
+        // from here on: what is read now is the last word on the save.
+        std::shared_ptr<const SaveWorkingState> published;
         try {
-            published = validateSlot(input.target.directory, &expected);
+            if (input.onStep) {
+                input.onStep();
+            }
+            published = readSlot(input.target.directory, &expected).state;
         } catch (const std::exception &e) {
+            // What is in place is not the save that was checked, even if it
+            // would load. It goes back to being a candidate, for the recovery
+            // to discard and put the old target back.
+            std::filesystem::rename(input.target.directory, candidatePath);
             auto recovered = recoverInternal(input.target);
             (void)recovered;
             return failure(
                 SaveSlotPublishError::PublishedValidationFailure, e.what());
-        }
-
-        // The returned state above was constructed from the durable target.
-        // Representative reads ensure it is usable before old bytes disappear.
-        // A save without its module's state has no active module to read.
-        const bool activeReadable =
-            !expected.activeModule || published.state->find(*expected.activeModule);
-        auto inventory = published.state->find({"inventory", ResType::Res});
-        auto repute = published.state->find({"repute", ResType::Fac});
-        if (!activeReadable || !inventory || !repute) {
-            auto recovered = recoverInternal(input.target);
-            (void)recovered;
-            return failure(
-                SaveSlotPublishError::ReopenFailure,
-                "Reopened durable state failed representative reads");
         }
         marker.phase = TransactionPhase::NewTargetReopened;
         writeMarker(markerFile, marker);
 
         SaveSlotPublishResult result;
         result.publishedSlot = input.target;
-        result.committedWorkingState = std::move(published.state);
-        result.manifest = makeManifest(expected, published.nestedModules);
+        result.committedWorkingState = std::move(published);
+        result.manifest = makeManifest(expected, nestedModules);
         result.durable = true;
         result.message = "Durable save slot published and reopened";
 

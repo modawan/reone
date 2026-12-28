@@ -89,20 +89,19 @@ static bool isLeader(Game &game, const Object &object) {
     return game.party().getLeader().get() == &object;
 }
 
-bool useCarriedKey(Creature &actor, Object &target, Lock &lock, bool wantLocked) {
-    const std::string &keyName = lock.keyName();
-    if (keyName.empty()) {
+bool useCarriedKey(Creature &actor, Lock &lock, bool wantLocked) {
+    // Item tags are in lower case.
+    const std::string keyTag(boost::to_lower_copy(lock.keyName()));
+    if (keyTag.empty()) {
         return false;
     }
 
-    // Item tags are in lower case; the key name is matched as it is, except
-    // that a TSL door finds its key among the carried items in lower case.
     Game &game = actor.game();
     auto holder = game.getObjectById(actor.itemRepositoryOwner().id());
-    auto key = holder->getItemByTag(game.isTSL() && isa<Door>(target) ? boost::to_lower_copy(keyName) : keyName);
+    auto key = holder->getItemByTag(keyTag);
     bool equipped = false;
     if (!key) {
-        key = actor.getEquippedItemByTag(keyName);
+        key = actor.getEquippedItemByTag(keyTag);
         equipped = static_cast<bool>(key);
     }
     if (!key) {
@@ -224,7 +223,7 @@ void lockObject(Object &target, Object &actor) {
     auto objectLock = target.findLock();
     auto *creature = dyn_cast<Creature>(&actor);
     if (creature) {
-        if (objectLock && (objectLock->get().isLocked() || useCarriedKey(*creature, target, *objectLock, true))) {
+        if (objectLock && (objectLock->get().isLocked() || useCarriedKey(*creature, *objectLock, true))) {
             return;
         }
         if (!creature->isInUseRange(target, 0.0f)) {
@@ -287,7 +286,7 @@ bool jumpToPositionFacing(Creature &creature, const glm::vec3 &position, float f
     // entries and exits are noted.
     if (auto live = game.getObjectById<Creature>(creature.id())) {
         area->jumpCarriedAreaEffects(*live);
-        area->updateSubAreaOccupancy(live);
+        area->noteArrival(live);
     }
     return true;
 }
@@ -330,7 +329,7 @@ void OpenDoorAction::execute(std::shared_ptr<Action> self, Object &actor, float 
             return;
         }
         // A creature opens a locked door with a key it carries.
-        if (_door->isLocked() && !useCarriedKey(creature, *_door, _door->lock(), false)) {
+        if (_door->isLocked() && !useCarriedKey(creature, _door->lock(), false)) {
             signalFailToOpen(*_door, actor);
             complete();
             return;
@@ -504,8 +503,8 @@ bool UnlockObjectAction::cancel(std::shared_ptr<Action> self, Object &actor) {
 // object unlocks itself; anything but a creature fails. A creature checks a
 // d20, or 20 out of combat, plus its Security and spike against the
 // open-lock DC, at least 1; an object with no lock always fails. Unlocking
-// opens a door, and a placeable for the player's creature; TSL also tells
-// the object who unlocked it, and gives the party experience. Failing in TSL
+// opens a door, and a placeable for the player's creature, and tells the
+// object who unlocked it; TSL also gives the party experience. Failing in TSL
 // quietly tells the object it failed to open.
 void UnlockObjectAction::resolve(Object &actor) {
     auto objectLock = _target->findLock();
@@ -516,7 +515,7 @@ void UnlockObjectAction::resolve(Object &actor) {
         return;
     }
     if (creature) {
-        if (objectLock && (!objectLock->get().isLocked() || useCarriedKey(*creature, *_target, *objectLock, false))) {
+        if (objectLock && (!objectLock->get().isLocked() || useCarriedKey(*creature, *objectLock, false))) {
             if (door) {
                 openDoor(*door, actor);
             } else {
@@ -548,9 +547,7 @@ void UnlockObjectAction::resolve(Object &actor) {
             if (door) {
                 openDoor(*door, actor);
             }
-            if (tsl) {
-                _game.queueScriptEvent(*_target, actor, Event(kUnlockedEvent));
-            }
+            _game.queueScriptEvent(*_target, actor, Event(kUnlockedEvent));
             return;
         }
     }
@@ -574,9 +571,7 @@ void UnlockObjectAction::resolve(Object &actor) {
         } else if (creature->isPC() || isLeader(_game, *creature)) {
             actor.addActionBefore(*this, _game.newAction<OpenContainerAction>(_target));
         }
-        if (tsl) {
-            _game.queueScriptEvent(*_target, actor, Event(kUnlockedEvent));
-        }
+        _game.queueScriptEvent(*_target, actor, Event(kUnlockedEvent));
         if ((!tsl || randomInt(0, 99) < kTSLLockVoiceChance) && creature->isHeardByLeader()) {
             creature->playSound(resource::SoundSetEntry::UnlockSuccess);
         }
@@ -587,8 +582,7 @@ void UnlockObjectAction::resolve(Object &actor) {
             _game.party().awardXP(level * (dc >= level + kHardUnlockDCMargin ? kHardUnlockXPPerLevel : kUnlockXPPerLevel),
                                   XPSource::Skill);
         }
-        // TSL reports an unlock past a hopeless DC as no success.
-        result = tsl && dc >= kHopelessLockDC ? SkillResult::Failure : SkillResult::Success;
+        result = SkillResult::Success;
     } else {
         if (creature->isHeardByLeader()) {
             creature->playSound(resource::SoundSetEntry::UnlockFailed);
@@ -794,7 +788,7 @@ void OpenContainerAction::execute(std::shared_ptr<Action> self, Object &actor, f
         complete();
         return;
     }
-    if (placeable->isLocked() && !useCarriedKey(creatureActor, *placeable, placeable->lock(), false)) {
+    if (placeable->isLocked() && !useCarriedKey(creatureActor, placeable->lock(), false)) {
         if (isLeader(_game, actor)) {
             placeable->presentLocked(placeable->lock(), 0.0f);
         }

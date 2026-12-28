@@ -39,8 +39,10 @@ enum class PowerUnavailableReason {
     RequiredEquipment,
     MinimumRange,
     InsufficientVitality,
-    /** KotOR: a healing kit while no one it would treat needs it. */
+    /** A healing kit while no one it would treat needs it. */
     NoOneToHeal,
+    /** An entry a companion may not take while the player character is down. */
+    PlayerCharacterDown,
 };
 
 /**

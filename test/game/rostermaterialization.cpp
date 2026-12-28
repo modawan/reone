@@ -411,14 +411,14 @@ TEST(RosterBinding, same_tag_npc_puppet_and_module_creature_coexist) {
 TEST(RosterBinding, same_tag_module_double_cannot_steal_upgraded_companion) {
     RosterHarness harness;
     auto companion = harness.creature("g0t0");
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     ASSERT_TRUE(harness.game.party().addAvailableMember(3, companion));
 
     auto doubleCreature = harness.creature("g0t0");
     doubleCreature->setLocalNumber(7, 12);
 
     EXPECT_EQ(companion, harness.game.party().getAvailableMember(3));
-    EXPECT_EQ(137, companion->getLocalNumber(7));
+    EXPECT_EQ(117, companion->getLocalNumber(7));
     EXPECT_FALSE(harness.game.party().rosterIdentity(*doubleCreature));
 }
 
@@ -517,6 +517,8 @@ TEST(RosterBinding, puppet_rebinding_transfers_the_runtime_puppet_role) {
     auto first = harness.creature("remote");
     auto replacement = harness.creature("remote");
     ASSERT_TRUE(harness.game.party().addAvailablePuppet(0, first));
+    ASSERT_FALSE(first->isPuppet());
+    ASSERT_TRUE(harness.game.party().addPuppet(0, first));
     ASSERT_TRUE(first->isPuppet());
 
     ASSERT_TRUE(harness.game.party().bindRosterCreature(
@@ -1078,7 +1080,7 @@ TEST(RemoveNPCFromPartyToBase, persists_then_retires_the_exact_runtime_companion
     area->add(player);
 
     companion->setCurrentHitPoints(17);
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     auto companionAttack = harness.game.newAction<UseFeatAction>(
         FeatType::PowerAttack, player);
     companion->addAction(companionAttack);
@@ -1148,11 +1150,11 @@ TEST(RemoveNPCFromPartyToBase, persists_then_retires_the_exact_runtime_companion
     EXPECT_TRUE(carried->isRuntimeLive());
     EXPECT_EQ(player->id(), carried->owner());
     EXPECT_FALSE(equipped->isRuntimeLive());
-    harness.game.combat().update(0.0f);
+    harness.game.combat().update(*player, 0.0f);
     EXPECT_TRUE(companionAttack->isCancelled());
     EXPECT_TRUE(opponentAttack->isCancelled());
     // The opponent's round runs on to its end.
-    harness.game.combat().update(3.1f);
+    harness.game.combat().update(*player, 3.1f);
     EXPECT_EQ(0u, harness.game.combat().roundCount());
 }
 
@@ -1164,7 +1166,7 @@ TEST(RemoveNPCFromPartyToBase, readding_materializes_one_fresh_representation) {
     TestGameModule::configureModuleSnapshot(
         harness.game, area, player, "source", "source");
     area->add(player);
-    companion->setLocalNumber(7, 137);
+    companion->setLocalNumber(7, 117);
     ASSERT_TRUE(harness.game.party().addAvailableMember(4, companion));
     ASSERT_TRUE(harness.game.party().addMember(4, companion));
     area->add(companion);
@@ -1193,7 +1195,7 @@ TEST(RemoveNPCFromPartyToBase, readding_materializes_one_fresh_representation) {
     auto replacement = harness.game.party().getAvailableMember(4, true);
     ASSERT_TRUE(replacement);
     ASSERT_NE(companion, replacement);
-    EXPECT_EQ(137, replacement->getLocalNumber(7));
+    EXPECT_EQ(117, replacement->getLocalNumber(7));
     EXPECT_TRUE(harness.game.party().addMember(4, replacement));
     area->add(replacement);
 
@@ -1297,8 +1299,8 @@ TEST(RemoveNPCFromPartyToBase, detached_vitality_preserves_damage_on_remateriali
     ASSERT_TRUE(replacement);
     EXPECT_EQ(30, replacement->hitPoints());
     EXPECT_EQ(39, replacement->maxHitPoints());
-    EXPECT_EQ(26, replacement->currentHitPoints());
-    EXPECT_EQ(17, replacement->serializedCurrentHitPoints());
+    EXPECT_EQ(32, replacement->currentHitPoints());
+    EXPECT_EQ(23, replacement->serializedCurrentHitPoints());
     EXPECT_FALSE(replacement->attributes().hasFeat(FeatType::MasterToughness));
     EXPECT_TRUE(replacement->hasEffectiveFeat(FeatType::MasterToughness));
     auto replacementItem =
@@ -1359,11 +1361,11 @@ TEST(RemoveNPCFromPartyToBase, retires_the_active_assigned_puppet_but_keeps_assi
     EXPECT_FALSE(harness.game.party().getAvailablePuppet(0));
     EXPECT_FALSE(harness.game.party().getAvailableMember(1));
     EXPECT_FALSE(puppet->isRuntimeLive());
-    harness.game.combat().update(0.0f);
+    harness.game.combat().update(*player, 0.0f);
     EXPECT_TRUE(puppetAttack->isCancelled());
     EXPECT_TRUE(opponentAttack->isCancelled());
     // The opponent's round runs on to its end.
-    harness.game.combat().update(3.1f);
+    harness.game.combat().update(*player, 3.1f);
     EXPECT_EQ(0u, harness.game.combat().roundCount());
     auto savedNpcResource = committed->find({"availnpc1", ResType::Utc});
     ASSERT_TRUE(savedNpcResource);
@@ -1576,6 +1578,7 @@ TEST(RosterBinding, a_new_record_for_a_slot_retires_the_old_runtime_binding) {
     auto trask = harness.creature("end_trask");
     ASSERT_TRUE(harness.game.party().addAvailableMember(0, trask));
     ASSERT_EQ(trask, harness.game.party().getAvailableMember(0));
+    ASSERT_TRUE(harness.game.party().removeAvailableMember(0));
 
     // Module 2: slot 0 is given template B (Bastila).
     auto bastila = harness.creature("bastila");
@@ -1608,6 +1611,7 @@ TEST(RosterBinding, a_new_record_keeps_the_body_of_a_slot_already_in_the_party) 
     auto member = harness.creature("carth");
     ASSERT_TRUE(harness.game.party().addAvailableMember(2, member));
     ASSERT_TRUE(harness.game.party().addMember(2, member));
+    ASSERT_TRUE(harness.game.party().removeAvailableMember(2));
 
     auto other = harness.creature("carth");
     ASSERT_EQ(1, harness.call(
@@ -1617,4 +1621,21 @@ TEST(RosterBinding, a_new_record_keeps_the_body_of_a_slot_already_in_the_party) 
 
     EXPECT_EQ(member, harness.game.party().getMemberByNPC(2));
     EXPECT_EQ(member, harness.game.party().rosterCreature({RosterKind::Npc, 2}));
+}
+
+TEST(RosterBinding, a_slot_already_available_keeps_its_record) {
+    RosterHarness harness;
+    auto &director = testEngine().resourceModule().director();
+    auto committed = std::make_shared<const SaveWorkingState>();
+    EXPECT_CALL(director, committedSaveWorkingState())
+        .WillRepeatedly(Invoke([&committed]() { return committed; }));
+    EXPECT_CALL(director, adoptSaveWorkingState(_))
+        .WillRepeatedly(Invoke([&committed](auto state) { committed = std::move(state); }));
+    auto first = harness.creature("first");
+    ASSERT_EQ(1, harness.call("AddAvailableNPCByObject", {Variable::ofInt(1), Variable::ofObject(first->id())}).intValue);
+    harness.call("SetNPCSelectability", {Variable::ofInt(1), Variable::ofInt(0)});
+
+    auto second = harness.creature("second");
+    EXPECT_EQ(0, harness.call("AddAvailableNPCByObject", {Variable::ofInt(1), Variable::ofObject(second->id())}).intValue);
+    EXPECT_EQ(0, harness.call("GetNPCSelectability", {Variable::ofInt(1)}).intValue);
 }

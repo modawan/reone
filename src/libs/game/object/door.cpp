@@ -77,7 +77,8 @@ static constexpr int kLinkedToWaypoint = 2;
 
 // The fields a door placed from its template takes from its area entry.
 static const std::vector<std::string> kEntryFields {
-    "TransitionDestin", "LinkedTo", "LinkedToFlags", "LinkedToModule", "Bearing", "X", "Y", "Z"};
+    "TransitionDestin", "LinkedTo", "LinkedToFlags", "LinkedToModule", "Bearing", "X", "Y", "Z",
+    "UseTweakColor", "TweakColor"};
 // The fields a TSL door also takes from its entry.
 static const std::vector<std::string> kEntryFieldsTSL {"Tag"};
 
@@ -85,8 +86,9 @@ static const std::vector<std::string> kEntryFieldsTSL {"Tag"};
 // what its entry gives: in TSL its tag when the entry has one, its transition's
 // destination name when the entry has one, its link, link flags and linked
 // module, its bearing and its position; a missing link or module reads as
-// none, and missing flags, bearing or position as 0. A saved door takes
-// everything from its record.
+// none, and missing flags, bearing or position as 0. It takes the entry's tint
+// colour, none when the entry has none, and its save keeps it. A saved door
+// takes everything from its record.
 void Door::deserialize(
     const resource::Gff &gff,
     const SerializedIdentityContext &identityContext) {
@@ -98,6 +100,9 @@ void Door::deserialize(
     }
     if (utd) {
         deserializeAll(*utd, SerializedIdentityContext::templateResource(templateRes));
+        // A door made from its template holds no more vitality than its
+        // maximum, whatever current vitality the template records.
+        _currentHitPoints = std::min(_currentHitPoints, _hitPoints);
         std::vector<std::string> entryFields {kEntryFields};
         if (_game.isTSL()) {
             entryFields.insert(entryFields.end(), kEntryFieldsTSL.begin(), kEntryFieldsTSL.end());
@@ -107,10 +112,12 @@ void Door::deserialize(
         _linkedTo = gff.getString("LinkedTo");
         _linkedToFlags = static_cast<uint8_t>(gff.getUint("LinkedToFlags", 0));
         _linkedToModule.clear();
-        gff.readResRef(_linkedToModule, "LinkedToModule");
+        gff.readString(_linkedToModule, "LinkedToModule");
         if (_game.isTSL() && gff.readString(_tag, "Tag")) {
             boost::to_lower(_tag);
         }
+        _useTweakColor = static_cast<uint8_t>(gff.getUint("UseTweakColor", 0));
+        _tweakColor = gff.getUint("TweakColor", 0);
         placeAtEntryPoint(gff);
     } else {
         deserializeAll(gff, identityContext);
@@ -158,7 +165,7 @@ void Door::deserializeAll(
                 _state = DoorState::Opened2;
                 break;
             default:
-                warn(str(boost::format("Door: unsupported OpenState %d, treating as closed") % static_cast<int>(openState)));
+                warn(str(boost::format("Door: unsupported OpenState %d, treating as closed") % static_cast<int>(openState)), LogChannel::Game);
                 _state = DoorState::Closed;
                 break;
             }
@@ -200,12 +207,11 @@ void Door::deserializeAll(
     gff.readResRef(_onFailToOpen, "OnFailToOpen");
     gff.readResRef(_onDialog, "OnDialog");
     _trap.deserialize(gff);
-    // A saved door without a DC keeps the current one as shifted for difficulty.
-    // Placed doors take their DCs from the blueprint alone.
-    _trap.deserializeArming(gff, _game, identityContext.isSerializedState());
+    _trap.resolveTriggeredScript(_game);
+    _trap.deserializeArming(gff, identityContext);
     gff.readByte(_linkedToFlags, "LinkedToFlags");
     gff.readString(_linkedTo, "LinkedTo");
-    gff.readResRef(_linkedToModule, "LinkedToModule");
+    gff.readString(_linkedToModule, "LinkedToModule");
     gff.readWord(_loadScreenId, "LoadScreenID");
     gff.readLocString(_description, "Description", _services.resource.strings);
     gff.readBool(_static, "Static");
@@ -214,6 +220,8 @@ void Door::deserializeAll(
     }
     gff.readBool(_notBlastable, "NotBlastable");
     gff.readLocString(_transitionDestin, "TransitionDestin", _services.resource.strings);
+    gff.readByte(_useTweakColor, "UseTweakColor");
+    gff.readDword(_tweakColor, "TweakColor");
 
     // FIXME: deserialize EffectList, ActionList
 }
@@ -265,6 +273,9 @@ void Door::loadAppearance() {
 
     auto modelSceneNode = sceneGraph.newModel(model, ModelUsage::Door);
     modelSceneNode->setUser(*this);
+    if (_useTweakColor != 0) {
+        modelSceneNode->setIllumination(resource::Gff::colorFromUint32(_tweakColor));
+    }
     modelSceneNode->setAnimationEventListener(*this);
     // Under Force Sight a door is drawn see-through.
     modelSceneNode->setForceSightStyle(scene::ModelSceneNode::ForceSightStyle::Translucent);
@@ -357,12 +368,7 @@ void Door::applyRestingPose() {
 }
 
 void Door::loadOutline(const Walkmesh &walkmesh) {
-    AABB bounds;
-    for (const auto &face : walkmesh.faces) {
-        for (const auto &vertex : face.indices) {
-            bounds.expand(walkmesh.vertices[vertex]);
-        }
-    }
+    const AABB bounds {walkmesh.bounds()};
     if (bounds.isDegenerate() || bounds.min().x == bounds.max().x || bounds.min().y == bounds.max().y) {
         return;
     }
@@ -421,7 +427,7 @@ bool Door::isSelectable() const {
 void Door::damage(
     int amount,
     const std::shared_ptr<Object> &damager) {
-    if (isDead() || _plot || _notBlastable) {
+    if (isDead() || _plot) {
         return;
     }
     if (amount <= 0) {
@@ -497,13 +503,11 @@ void Door::shutAtOnce() {
 }
 
 void Door::onClosed(uint32_t closerId) {
+    _lastClosedBy = closerId;
     if (_onClosed.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onClosed,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastClosedBy, Variable::ofObject(closerId)}});
+    _game.scriptRunner().run(_onClosed, _id);
 }
 
 bool Door::isLinked() const {
@@ -512,6 +516,10 @@ bool Door::isLinked() const {
 
 std::shared_ptr<Door> Door::linkedDoor() {
     if (!isLinked()) {
+        return nullptr;
+    }
+    const auto module = _game.module();
+    if (!_linkedToModule.empty() && !(module && boost::iequals(_linkedToModule, module->name()))) {
         return nullptr;
     }
     if (auto linked = _linkedDoor.resolve()) {
@@ -649,7 +657,6 @@ void Door::update(float dt) {
     // A dead door runs no heartbeat.
     updateStampedHeartbeat(_onHeartbeat, !isDead());
     Object::update(dt);
-    updateMineBlast(dt);
 
     if (_transition != DoorTransition::None && isTransitionComplete()) {
         finishTransition();
@@ -833,13 +840,7 @@ std::optional<std::array<glm::vec3, 2>> Door::actionPoints(DoorState state) cons
     return points;
 }
 
-// A door with no use point over walkable ground is used from the world
-// origin.
 glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
-    // A point beyond this squared distance does not compete with a closed
-    // state point when the door's own state offers none.
-    static constexpr float kNoPointDistance2 = 1000.0f;
-
     const Area &area = spatialArea()->get();
     auto walkable = [&area](const glm::vec3 &point) {
         return area.isPositionWalkable(point);
@@ -850,23 +851,21 @@ glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
     };
 
     const DoorState state = closed ? DoorState::Closed : actionState();
-    glm::vec3 best {0.0f};
-    float bestDistance2 = kNoPointDistance2;
+    glm::vec3 best {_position};
+    float bestDistance2 = std::numeric_limits<float>::max();
     if (auto points = actionPoints(state)) {
         const auto &[first, second] = *points;
-        const float firstDistance2 = distance2(first);
-        const float secondDistance2 = distance2(second);
-        if (secondDistance2 > firstDistance2) {
-            if (walkable(first)) {
-                best = first;
-                bestDistance2 = firstDistance2;
-            } else if (walkable(second)) {
-                best = second;
-                bestDistance2 = secondDistance2;
-            }
-        } else if (walkable(second)) {
-            best = second;
-            bestDistance2 = secondDistance2;
+        // The nearer point over walkable ground, else the other one; the
+        // second point on a tie.
+        const bool firstNearer = distance2(second) > distance2(first);
+        const glm::vec3 &nearer = firstNearer ? first : second;
+        const glm::vec3 &farther = firstNearer ? second : first;
+        best = nearer;
+        if (walkable(nearer)) {
+            bestDistance2 = distance2(nearer);
+        } else if (walkable(farther)) {
+            best = farther;
+            bestDistance2 = distance2(farther);
         }
     }
     if (state != DoorState::Closed) {
@@ -881,13 +880,11 @@ glm::vec3 Door::nearestActionPoint(const glm::vec3 &from, bool closed) const {
 }
 
 void Door::onOpen(uint32_t triggererId) {
+    _lastOpenedBy = triggererId;
     if (_onOpen.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onOpen,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastOpenedBy, Variable::ofObject(triggererId)}});
+    _game.scriptRunner().run(_onOpen, _id);
 }
 
 void Door::receiveClick(const std::shared_ptr<Object> &clicker, std::optional<int> transition) {
@@ -946,11 +943,7 @@ void Door::runDamagedScript() {
     if (_onDamaged.empty()) {
         return;
     }
-    _game.scriptRunner().run(
-        _onDamaged,
-        {{script::ArgKind::Caller, Variable::ofObject(_id)},
-         {script::ArgKind::LastAttacker, Variable::ofObject(getLastDamager())},
-         {script::ArgKind::LastDamager, Variable::ofObject(getLastDamager())}});
+    _game.scriptRunner().run(_onDamaged, _id);
 }
 
 void Door::enterDestroyedState() {
@@ -1000,19 +993,14 @@ bool canBashDoor(const Door &door) {
     return door.isLocked() &&
            door.isSelectable() &&
            !door.isDead() &&
-           !door.plotFlag() &&
-           !door.isNotBlastable();
+           !door.plotFlag();
 }
 
 graphics::AABB Door::collisionBounds() const {
     graphics::AABB bounds;
     for (const auto &node : {_walkmeshClosed, _walkmeshOpen1, _walkmeshOpen2}) {
-        if (!node) {
-            continue;
-        }
-        const glm::mat4 &transform = node->absoluteTransform();
-        for (const auto &vertex : node->walkmesh().vertices) {
-            bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+        if (node) {
+            node->growBounds(bounds);
         }
     }
     return bounds;
@@ -1034,7 +1022,6 @@ void Door::updateTransform() {
 
 void Door::applyDamageEffect(
     int amount,
-    int,
     const std::shared_ptr<Object> &damager,
     std::optional<DamageReaction>) {
     if (amount == 0) {
@@ -1062,9 +1049,7 @@ int Door::savingThrow(SavingThrow save) const {
 // Traps
 
 // A door whose lock a mine blew swings open this long after the blast.
-static constexpr float kMineOpenDelay = 1.0f;
-// The setter's Demolitions rank counts at half in a mine's blast at a door.
-static constexpr int kMineBlastRankDivisor = 2;
+static constexpr uint32_t kMineOpenDelayMilliseconds = 1000;
 
 void Door::triggerTrap(const std::shared_ptr<Creature> &caller, bool force) {
     if (caller) {
@@ -1075,29 +1060,34 @@ void Door::triggerTrap(const std::shared_ptr<Creature> &caller, bool force) {
 void Door::armMine(int trapType, int detectDC, int disarmDC, int ownerDemolitionsSkill,
                    const std::shared_ptr<Trigger> &linkedMine,
                    const std::shared_ptr<Creature> &setter, int blastBonus, bool blast) {
-    _trap.armMine(_game, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
+    _trap.armMine(*this, trapType, detectDC, disarmDC, ownerDemolitionsSkill,
                   linkedMine, setter, blastBonus, blast);
 }
 
 // A blast that breaks the lock unlocks the door, which swings open a moment
 // later. The blast's check is against the DC to open the lock. Either way the
 // mine's setter becomes the door's latest entrant.
-void Door::updateMineBlast(float dt) {
-    if (_mineOpenDelay) {
-        *_mineOpenDelay -= dt;
-        if (*_mineOpenDelay < 0.0f) {
-            _mineOpenDelay.reset();
-            _lock.setLocked(false);
-            open();
-        }
+void Door::receiveMineSignal(const std::shared_ptr<Creature> &caller, const MineSignal &signal) {
+    if (signal.opensDoor) {
+        // The door counts as having opened itself.
+        _lock.setLocked(false);
+        open(*this);
+        onOpen(id());
+        return;
     }
-    auto blast = _trap.updateMineBlast(dt, kMineBlastRankDivisor, _lock.unlockDC(_game));
+    if (!signal.blast) {
+        triggerTrap(caller, signal.force);
+        return;
+    }
+    const auto blast = _trap.mineBlast(caller, signal.blastBonus, _lock.unlockDC(_game));
     if (!blast) {
         return;
     }
     if (blast->opens) {
         // The door opens a moment later; it is told at once that its setter unlocked it.
-        _mineOpenDelay = kMineOpenDelay;
+        MineSignal opening;
+        opening.opensDoor = true;
+        opening.queue(*this, *this, kMineOpenDelayMilliseconds);
         _lock.signalUnlocked(*this, blast->setter);
     }
     _trap.reportMineBlast(_game, *blast);

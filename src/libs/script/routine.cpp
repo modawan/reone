@@ -42,10 +42,10 @@ Variable Routine::invoke(const std::vector<Variable> &args, ExecutionContext &ct
 Variable Routine::onException(const std::string &msg, const std::exception &ex) const {
     switch (_returnType) {
     case VariableType::Action:
-        error(msg, LogChannel::Script);
+        error(msg, LogChannel::ScriptActions);
         throw ex;
     default:
-        warn(msg, LogChannel::Script);
+        warn(msg, LogChannel::ScriptActions);
         return _defaultReturnValue;
     }
 }

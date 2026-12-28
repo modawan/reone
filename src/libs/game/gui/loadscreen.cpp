@@ -22,10 +22,8 @@
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/resources.h"
+#include "reone/resource/strings.h"
 
-using namespace reone::audio;
-
-using namespace reone::graphics;
 using namespace reone::gui;
 using namespace reone::resource;
 
@@ -40,65 +38,91 @@ void LoadingScreen::preload(IGUI &gui) {
     }
 }
 
-void LoadingScreen::onGUILoaded() {
-    if (!_game.isTSL()) {
-        loadBackground(BackgroundType::Load);
-    }
+// The label over the bar reads Loading, or Saving while a save is written.
+static constexpr int kStrRefLoading = 42493;
+static constexpr int kStrRefSaving = 42528;
 
+void LoadingScreen::onGUILoaded() {
     bindControls();
+
+    loadBackground(BackgroundType::Load);
 
     _controls.LBL_HINT->setTextMessage("");
     // The bar counts the progress in hundredths, whatever maximum the layout
     // gives it.
     _controls.PB_PROGRESS->setMaxValue(100);
+    // The screen shows only the picture set for the load, and none until then.
+    _gui->rootControl().setBorderFill(_shownImage);
+    // The bar starts empty, whatever the layout holds.
+    _controls.PB_PROGRESS->setCurValue(0);
     _loadScreens = getRequiredTwoDA(_services.resource.twoDas, "loadscreens");
 }
 
-void LoadingScreen::setModuleImage(const std::string &moduleName) {
-    static constexpr char kImageColumn[] = "bmpresref";
-    static constexpr char kDefaultRow[] = "default";
-    // No module name gives no picture.
-    if (moduleName.empty()) {
-        _gui->rootControl().setBorderFill("");
-        return;
-    }
-    std::string image;
-    const int row = _loadScreens->indexByLabel(moduleName);
-    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, kImageColumn) : std::nullopt) {
-        image = *named;
-    } else if (const std::string own = "load_" + moduleName;
-               _services.resource.resources.find(ResourceId(own, ResType::Tga)) ||
-               _services.resource.resources.find(ResourceId(own, ResType::Tpc))) {
-        image = own;
-    } else {
-        image = _loadScreens->getString(_loadScreens->indexByLabel(kDefaultRow), kImageColumn);
-    }
-    _gui->rootControl().setBorderFill(image);
+bool LoadingScreen::hasImage(const std::string &resRef) const {
+    return _services.resource.resources.locate(ResourceId(resRef, ResType::Tga)) ||
+           _services.resource.resources.locate(ResourceId(resRef, ResType::Tpc));
 }
 
-// The music of the loading-screen table's row named by the module; failing
-// that, load_<module> when that MP3 exists; else the default row's. No module
-// name gives no music.
-std::string LoadingScreen::musicResRef(const std::string &moduleName) const {
-    static constexpr char kMusicColumn[] = "musicresref";
+// The column of the loading-screen table's row named by the module; failing
+// that, load_<module> when the module has its own; else the default row's. No
+// module name, or a screen not yet loaded, gives nothing.
+std::string LoadingScreen::moduleEntry(const std::string &moduleName, const char *column,
+                                       const std::function<bool(const std::string &)> &hasOwn) const {
     static constexpr char kDefaultRow[] = "default";
-    if (moduleName.empty()) {
+    if (moduleName.empty() || !_loadScreens) {
         return "";
     }
     const int row = _loadScreens->indexByLabel(moduleName);
-    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, kMusicColumn) : std::nullopt) {
+    if (auto named = row != -1 ? _loadScreens->getStringOpt(row, column) : std::nullopt) {
         return *named;
     }
-    if (const std::string own = "load_" + moduleName;
-        _services.resource.audioClips.hasMp3(own)) {
+    if (const std::string own = "load_" + moduleName; hasOwn(own)) {
         return own;
     }
     const int defaultRow = _loadScreens->indexByLabel(kDefaultRow);
-    return defaultRow != -1 ? _loadScreens->getStringOpt(defaultRow, kMusicColumn).value_or("") : "";
+    return defaultRow != -1 ? _loadScreens->getStringOpt(defaultRow, column).value_or("") : "";
 }
 
-void LoadingScreen::setProgress(int progress) {
-    _controls.PB_PROGRESS->setCurValue(progress);
+std::string LoadingScreen::moduleImage(const std::string &moduleName) const {
+    return moduleEntry(moduleName, "bmpresref", [this](const std::string &resRef) {
+        return hasImage(resRef);
+    });
+}
+
+std::string LoadingScreen::musicResRef(const std::string &moduleName) const {
+    return moduleEntry(moduleName, "musicresref", [this](const std::string &resRef) {
+        return _services.resource.audioClips.hasMp3(resRef);
+    });
+}
+
+void LoadingScreen::clearImage() {
+    _shownImage.clear();
+    _gui->rootControl().setBorderFill(_shownImage);
+}
+
+// The controls take what the game has set as it changes.
+void LoadingScreen::render() {
+    if (_game.loadScreenImage() != _shownImage) {
+        _shownImage = _game.loadScreenImage();
+        // A picture that is not held leaves the one shown.
+        if (hasImage(_shownImage)) {
+            _gui->rootControl().setBorderFill(_shownImage);
+        }
+    }
+    if (_game.loadScreenProgress() != _shownProgress) {
+        _shownProgress = _game.loadScreenProgress();
+        _controls.PB_PROGRESS->setCurValue(_shownProgress);
+    }
+    if (_game.loadScreenHint() != _shownHint) {
+        _shownHint = _game.loadScreenHint();
+        _controls.LBL_HINT->setTextMessage(_shownHint);
+    }
+    if (_game.loadScreenSaving() != _shownSaving) {
+        _shownSaving = _game.loadScreenSaving();
+        _controls.LBL_LOADING->setTextMessage(
+            _services.resource.strings.getText(_shownSaving ? kStrRefSaving : kStrRefLoading));
+    }
+    GameGUI::render();
 }
 
 } // namespace game

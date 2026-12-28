@@ -45,13 +45,12 @@ public:
         _resRef = guiResRef(inGame ? "optionsingame" : "optionsmain");
     }
 
+    /** The front page comes up: an option takes the keyboard, the one under the pointer or else the first. */
+    void focusFrontPage();
     bool handle(const input::Event &event) override;
     void update(float dt) override;
-    void render() override;
     /** Leaving the options writes them to the configuration. */
     void clearSelection() override;
-    /** An open page has its own title and buttons where the in-game menu's navigation and footer are. */
-    bool coversInGameMenu() const override;
 
 private:
     struct Controls {
@@ -60,8 +59,6 @@ private:
         std::shared_ptr<gui::Button> BTN_GAMEPLAY;
         std::shared_ptr<gui::Button> BTN_GRAPHICS;
         std::shared_ptr<gui::Button> BTN_SOUND;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TITLE;
         std::shared_ptr<gui::ListBox> LB_DESC;
     };
@@ -72,12 +69,6 @@ private:
         std::shared_ptr<gui::Button> BTN_LOADGAME;
         std::shared_ptr<gui::Button> BTN_QUIT;
         std::shared_ptr<gui::Button> BTN_SAVEGAME;
-    };
-
-    /** An open page, and what leaving it by Close or Escape does. */
-    struct Page {
-        gui::IGUI *gui {nullptr};
-        std::function<void()> leave;
     };
 
     /** The autopause options page, opened from BTN_AUTOPAUSE. */
@@ -97,8 +88,6 @@ private:
     struct FeedbackControls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
-        std::shared_ptr<gui::Label> LBL_BAR1;
-        std::shared_ptr<gui::Label> LBL_BAR2;
         std::shared_ptr<gui::Label> LBL_TITLE;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::ListBox> LB_OPTIONS;
@@ -113,8 +102,10 @@ private:
 
     /**
      * The gameplay options page, opened from BTN_GAMEPLAY. The difficulty
-     * level, mouse look and combat movement are handled, and BTN_MOUSE opens
-     * the mouse settings; the other options are drawn as laid out.
+     * level, companions levelling up, mouse look, autosave, the reversed
+     * minigame axis, combat movement and TSL's reversed in-game axis are
+     * handled, and BTN_MOUSE opens the mouse settings; the other options are
+     * drawn as laid out.
      */
     struct GameplayControls {
         std::shared_ptr<gui::Button> BTN_BACK;
@@ -122,23 +113,30 @@ private:
         std::shared_ptr<gui::Button> BTN_DIFFICULTY;
         std::shared_ptr<gui::Button> BTN_DIFFLEFT;
         std::shared_ptr<gui::Button> BTN_DIFFRIGHT;
+        std::shared_ptr<gui::ToggleButton> CB_AUTOSAVE;
         std::shared_ptr<gui::Button> BTN_MOUSE;
         std::shared_ptr<gui::ToggleButton> CB_DISABLEMOVE;
         std::shared_ptr<gui::ToggleButton> CB_INVERTCAM;
+        std::shared_ptr<gui::ToggleButton> CB_LEVELUP;
+        std::shared_ptr<gui::ToggleButton> CB_REVERSE;
+        /** TSL only. */
+        std::shared_ptr<gui::ToggleButton> CB_REVERSE_INGAME;
         std::shared_ptr<gui::Label> LBL_TITLE;
         std::shared_ptr<gui::ListBox> LB_DESC;
     };
 
     /**
-     * The graphics options page, opened from BTN_GRAPHICS. Shadows and grass
-     * are handled; the brightness slider is shown but cannot be moved, and
-     * the other controls are drawn as laid out.
+     * The graphics options page, opened from BTN_GRAPHICS. The brightness,
+     * shadows and grass are handled, and TSL's Force Speed where the layout
+     * has it; the other controls are drawn as laid out.
      */
     struct GraphicsControls {
         std::shared_ptr<gui::Button> BTN_ADVANCED;
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
         std::shared_ptr<gui::Button> BTN_RESOLUTION;
+        /** TSL only, and only in some of its layouts. */
+        std::shared_ptr<gui::ToggleButton> CB_FORCESPEED;
         std::shared_ptr<gui::ToggleButton> CB_GRASS;
         std::shared_ptr<gui::ToggleButton> CB_SHADOWS;
         std::shared_ptr<gui::ListBox> LB_DESC;
@@ -147,8 +145,9 @@ private:
 
     /**
      * The screen resolution list, opened from the graphics page's
-     * BTN_RESOLUTION: the display modes the game can start in. OK keeps the
-     * chosen one for the next start; Cancel and Escape leave the list.
+     * BTN_RESOLUTION: the display modes the game can start in. A click on a
+     * row, Return or OK keeps the chosen one for the next start; Cancel and
+     * Escape leave the list.
      */
     struct ResolutionControls {
         std::shared_ptr<gui::Button> BTN_CANCEL;
@@ -159,7 +158,7 @@ private:
     /**
      * The advanced graphics options page, opened from the graphics page's
      * BTN_ADVANCED, with an Interface Size slider below its own rows. Its
-     * changes wait for OK (BTN_BACK); Cancel and Escape drop them. OK applies
+     * changes wait for OK (BTN_BACK) or Escape; Cancel drops them. OK applies
      * Anti-aliasing, Soft Shadows and V-Sync at once, and keeps Texture
      * Quality, Anisotropy and Interface Size for the next start. Frame Buffer
      * Effects is drawn as laid out.
@@ -207,26 +206,24 @@ private:
     };
 
     /**
-     * KotOR's advanced sound options page, opened from the sound page's
-     * BTN_ADVANCED. Its changes wait for OK (BTN_BACK); Cancel and Escape
-     * drop them.
+     * The advanced sound options page, opened from the sound page's
+     * BTN_ADVANCED: the Environmental Effects switch. Its changes wait for OK
+     * (BTN_BACK) or Escape; Cancel drops them.
      */
     struct AdvancedSoundControls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_CANCEL;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
-        std::shared_ptr<gui::Button> BTN_EAX;
-        std::shared_ptr<gui::ToggleButton> CB_FORCESOFTWARE;
+        /** The layout's CB_FORCESOFTWARE. */
+        std::shared_ptr<gui::ToggleButton> CB_ENVEFFECTS;
         std::shared_ptr<gui::ListBox> LB_DESC;
     };
 
-    /**
-     * The mouse settings page, opened from the gameplay page's BTN_MOUSE.
-     * The sensitivity is handled; reversing the buttons is drawn as laid out.
-     */
+    /** The mouse settings page, opened from the gameplay page's BTN_MOUSE: the sensitivity and reversed buttons. */
     struct MouseControls {
         std::shared_ptr<gui::Button> BTN_BACK;
         std::shared_ptr<gui::Button> BTN_DEFAULT;
+        std::shared_ptr<gui::ToggleButton> CB_REVBUTTONS;
         std::shared_ptr<gui::ListBox> LB_DESC;
         std::shared_ptr<gui::Slider> SLI_MOUSESEN;
     };
@@ -236,9 +233,8 @@ private:
     InGameControls _inGameControls;
     /** The main menu's options' Close button. */
     std::shared_ptr<gui::Button> _mainMenuBack;
-
-    /** The open pages, the one taking the input last. */
-    std::vector<Page> _pages;
+    /** The front page's options, first to last. */
+    std::vector<std::shared_ptr<gui::Button>> _frontOptions;
 
     std::shared_ptr<gui::IGUI> _autoPauseGUI;
     AutoPauseControls _autoPauseControls;
@@ -269,27 +265,54 @@ private:
 
     std::shared_ptr<gui::IGUI> _advancedSoundGUI;
     AdvancedSoundControls _advancedSoundControls;
-    /** Force Software as the advanced sound page shows it, until OK keeps it. */
-    bool _forceSoftware {false};
+    /** Whether the advanced sound page has environmental effects on, until OK keeps it. */
+    bool _environmentalEffects {false};
 
     std::shared_ptr<gui::IGUI> _mouseGUI;
     MouseControls _mouseControls;
 
     void onGUILoaded() override;
+    /**
+     * A click on a checkbox, or on a row of the feedback list, sounds as a
+     * checkbox; a click on the resolution list's row, or Return on it, keeps
+     * that mode.
+     */
+    void onClick(const std::string &control) override;
+    /** Whether \p control is a checkbox, or a list of them, on the top page. */
+    bool isCheckBoxOnTopPage(const std::string &control) const;
 
     /** Bind the front page's buttons and show each one's description as it gains focus. */
     void loadFrontPage();
     /** Load an option page's layout, failing when the game has none. */
     std::shared_ptr<gui::IGUI> loadPage(const std::string &name);
-    /** Open \p gui over the top page; \p leave runs when it is left by Close or Escape. */
-    void openPage(gui::IGUI &gui, std::function<void()> leave);
-    /** Leave the top page by Close or Escape, back to the page beneath. */
-    void closePage();
+    /**
+     * Opens \p page modally with \p first holding the keyboard, lit and
+     * described, and the control under the pointer entered: other than a list,
+     * it takes the keyboard in \p first's place where it takes it on hover.
+     * \p leave and \p escape are as openModalPanel's.
+     */
+    void openFocusedPage(std::shared_ptr<gui::IGUI> page, gui::Control &first, std::function<void()> leave = {},
+                         std::function<void()> escape = {});
+    /**
+     * Left or Right steps the level the keyboard holds on the top page, as
+     * the level's arrow does: the difficulty, or an advanced graphics level.
+     *
+     * @return whether a level holds the keyboard
+     */
+    bool stepFocusedLevel(bool right);
+    /** Keep the mode the resolution list has selected for the next start, and leave the list. */
+    void keepResolution();
+    /** OK on the advanced graphics page: apply and keep its choices, and leave it. */
+    void keepAdvancedGraphics();
+    /** OK on the advanced sound page: keep its choice, and leave it. */
+    void keepAdvancedSound();
     /** Show \p strRef in a page's description box. */
     void describe(gui::ListBox &box, int strRef);
     void describe(gui::ListBox &box, const std::string &text);
-    /** Show \p strRef in a page's description box, saying the option takes effect at the next start. */
+    /** Show \p strRef in a page's description box, as the text overload does. */
     void describeForNextStart(gui::ListBox &box, int strRef);
+    /** The text, and in an English game the note that the option takes effect at the next start. */
+    void describeForNextStart(gui::ListBox &box, const std::string &text);
 
     /** Load the feedback options page and wire its rows and buttons. */
     void loadFeedbackPanel();
@@ -301,8 +324,10 @@ private:
 
     /** Load the gameplay options page and wire its buttons. */
     void loadGameplayPanel();
-    /** Open the gameplay page on the current difficulty and Mouse Look. */
+    /** Open the gameplay page on the current options, the difficulty holding the keyboard (openFocusedPage). */
     void openGameplayPanel();
+    /** Show the difficulty and each checkbox as the options have them. */
+    void showGameplayOptions();
     /** Step the difficulty level down or up, within the levels the player can pick. */
     void lowerDifficulty();
     void raiseDifficulty();
@@ -311,7 +336,7 @@ private:
 
     /** Load the autopause options page and wire its checkboxes and buttons. */
     void loadAutoPausePanel();
-    /** Open the autopause page on the current options, describing its first checkbox. */
+    /** Open the autopause page on the current options, its first checkbox holding the keyboard (openFocusedPage). */
     void openAutoPausePanel();
     /** The autopause checkbox states become the current options. */
     void keepAutoPauseOptions();
@@ -319,7 +344,7 @@ private:
 
     /** Load the graphics options page and wire its checkboxes and buttons. */
     void loadGraphicsPanel();
-    /** Open the graphics page on the current options. */
+    /** Open the graphics page on the current options, the brightness holding the keyboard (openFocusedPage). */
     void openGraphicsPanel();
     void showGraphicsOptions();
 
@@ -332,28 +357,36 @@ private:
     void loadAdvancedGraphicsPanel();
     /** Add the Interface Size label and slider below the page's last row, drawn as the graphics page's Brightness. */
     void addInterfaceSizeSlider();
-    /** Open the advanced graphics page on the current options, describing Texture Quality. */
+    /** Open the advanced graphics page on the current options, Anti-aliasing holding the keyboard (openFocusedPage). */
     void openAdvancedGraphicsPanel();
     /** Show the page's choices: each level's name between its arrows, the checkboxes and the slider. */
     void showAdvancedGraphics();
 
     /** Load the sound options page and wire its sliders and buttons. */
     void loadSoundPanel();
-    /** Open the sound page on the current volumes, describing the music volume. */
+    /** Open the sound page on the current volumes, the music volume holding the keyboard (openFocusedPage). */
     void openSoundPanel();
     void showVolumes();
 
-    /** Load KotOR's advanced sound options page and wire its controls. */
+    /** Load the advanced sound options page and wire its controls. */
     void loadAdvancedSoundPanel();
-    /** Open the advanced sound page on the current options, describing Force Software. */
+    /**
+     * Open the advanced sound page on the current options, the environmental
+     * effects holding the keyboard (openFocusedPage), or where the device renders
+     * none, described with the reason.
+     */
     void openAdvancedSoundPanel();
-    /** Show Force Software as the page holds it; while it is on, the EAX controls are disabled. */
-    void showForceSoftware();
+    /**
+     * Show the environmental effects as the page holds them. Where the device
+     * renders none, the checkbox is off and disabled.
+     */
+    void showAdvancedSound();
 
     /** Load the mouse settings page and wire its slider and buttons. */
     void loadMousePanel();
-    /** Open the mouse page on the current sensitivity, describing it. */
+    /** Open the mouse page on the current options, the sensitivity holding the keyboard (openFocusedPage). */
     void openMousePanel();
+    void showMouseOptions();
 
     /** Every toggle on an options page, and every row of its option list, is a checkbox drawn in the GUI's colours. */
     void showCheckBoxes(gui::IGUI &panel);
@@ -368,8 +401,6 @@ private:
         _controls.BTN_GAMEPLAY = findControl<gui::Button>("BTN_GAMEPLAY");
         _controls.BTN_GRAPHICS = findControl<gui::Button>("BTN_GRAPHICS");
         _controls.BTN_SOUND = findControl<gui::Button>("BTN_SOUND");
-        _controls.LBL_BAR1 = findControl<gui::Label>("LBL_BAR1");
-        _controls.LBL_BAR2 = findControl<gui::Label>("LBL_BAR2");
         _controls.LBL_TITLE = findControl<gui::Label>("LBL_TITLE");
         _controls.LB_DESC = findControl<gui::ListBox>("LB_DESC");
         if (_inGame) {

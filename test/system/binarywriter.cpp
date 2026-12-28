@@ -91,3 +91,17 @@ TEST(BinaryWriter, should_write_to_big_endian_stream) {
     auto output = std::string(bytes.data(), bytes.size());
     EXPECT_EQ(expectedOutput, output) << notEqualMessage(expectedOutput, output);
 }
+
+TEST(BinaryWriter, should_write_a_run_of_a_byte_and_nothing_for_an_empty_run) {
+    // given
+    auto bytes = ByteBuffer();
+    auto stream = MemoryOutputStream(bytes);
+    auto writer = BinaryWriter(stream, boost::endian::order::little);
+
+    // when
+    writer.write(3, 0xab);
+    writer.write(0, 0xcd);
+
+    // then
+    EXPECT_EQ((ByteBuffer {'\xab', '\xab', '\xab'}), bytes);
+}

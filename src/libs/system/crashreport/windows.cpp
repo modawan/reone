@@ -84,6 +84,30 @@ void park() {
     }
 }
 
+#if defined(_MSC_VER) && defined(TRACY_ENABLE)
+
+// Keeps dbghelp, which is single-threaded, to one caller. Tracy's client reads
+// symbols on a thread of its own, and calls these by the prefix that
+// cmake/tracy gives it.
+static SRWLOCK g_dbgHelpLock = SRWLOCK_INIT;
+
+extern "C" {
+
+// The lock is ready from the start.
+void ReoneDbgHelpInit() {}
+
+void ReoneDbgHelpLock() {
+    AcquireSRWLockExclusive(&g_dbgHelpLock);
+}
+
+void ReoneDbgHelpUnlock() {
+    ReleaseSRWLockExclusive(&g_dbgHelpLock);
+}
+
+} // extern "C"
+
+#endif
+
 // The C runtime's own filter, which installHandlers replaces.
 static LPTOP_LEVEL_EXCEPTION_FILTER g_runtimeFilter = nullptr;
 
@@ -232,6 +256,10 @@ bool setUpThread(char *) {
     std::set_terminate(onTerminate);
     ULONG guarantee = kCrashStackSize;
     return SetThreadStackGuarantee(&guarantee) != 0;
+}
+
+void tearDownThread() {
+    // The stack guarantee and the terminate handler end with the thread.
 }
 
 void installHandlers() {

@@ -28,6 +28,7 @@
 #include "reone/graphics/camera.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/font.h"
+#include "reone/graphics/textutil.h"
 #include "reone/graphics/uniforms.h"
 #include "reone/gui/di/services.h"
 #include "reone/gui/guis.h"
@@ -48,11 +49,13 @@ static constexpr float kExperienceTextDuration = 3.0f;
 static constexpr int kMaxFloatingTextEntries = 5;
 static constexpr int kMissStrRef = 1373;
 static constexpr int kExperienceStrRef = 38551;
+static constexpr int kLevelUpStrRef = 32154;
 
-static const glm::vec3 kDamageColor(0.74f, 0.11f, 0.0f);
-static const glm::vec3 kHealColor(0.28f, 0.92f, 0.11f);
-static const glm::vec3 kMissColor(1.0f);
-static const glm::vec3 kExperienceColor(0.95f, 0.0f, 0.85f);
+static constexpr glm::vec3 kDamageColor = kColorRed;
+static constexpr glm::vec3 kHealColor = kColorGreen;
+static constexpr glm::vec3 kMissColor = kColorWhite;
+static constexpr glm::vec3 kExperienceColor = kColorPurple;
+static constexpr glm::vec3 kLevelUpColor = kColorOrange;
 
 static glm::vec2 projectToScreen(
     const glm::vec3 &position,
@@ -108,9 +111,14 @@ void FloatingText::addExperience(const Object &object, int amount) {
     add(object, _game.getInterfaceText(kExperienceStrRef) + " " + std::to_string(amount), Style::Experience);
 }
 
-// Experience stays up twice as long as the other numbers.
+void FloatingText::addLevelUp(const Object &object, int level) {
+    // The label, a space and the level.
+    add(object, _game.getInterfaceText(kLevelUpStrRef) + " " + std::to_string(level), Style::LevelUp);
+}
+
+// Experience and a level reached stay up twice as long as the other numbers.
 float FloatingText::getDuration(Style style) {
-    return style == Style::Experience ? kExperienceTextDuration : kFloatingTextDuration;
+    return style == Style::Experience || style == Style::LevelUp ? kExperienceTextDuration : kFloatingTextDuration;
 }
 
 void FloatingText::add(const Object &object, std::string text, Style style) {
@@ -128,36 +136,19 @@ void FloatingText::add(const Object &object, std::string text, Style style) {
         }),
         _entries.end());
 
-    std::optional<glm::vec2> anchorOffset;
-    auto model = object.sceneNode();
-    auto camera = _game.getActiveCamera();
-    auto cameraNode = camera ? camera->cameraSceneNode() : nullptr;
-    auto graphicsCamera = cameraNode ? cameraNode->camera() : nullptr;
-    if (model && graphicsCamera) {
-        const auto &options = _game.options().graphics;
-        const glm::mat4 &projection = graphicsCamera->projection();
-        const glm::mat4 &view = graphicsCamera->view();
-        glm::vec2 originScreen = projectToScreen(
-            model->origin(),
-            view,
-            projection,
-            options.width,
-            options.height);
-        glm::vec2 reticleScreen = projectToScreen(
-            object.getSelectablePosition(),
-            view,
-            projection,
-            options.width,
-            options.height);
-        anchorOffset = reticleScreen - originScreen;
-    }
+    // The text stands at the height the object's reticle has now, which the
+    // object's animations then do not move.
+    const auto model = object.sceneNode();
+    const glm::vec3 position = model ? model->origin() : object.position();
+    const glm::vec3 anchorOffset = object.getSelectablePosition() - position;
 
     _entries.push_back({object.id(),
                         std::move(text),
                         style,
                         getDuration(style),
                         1,
-                        std::move(anchorOffset)});
+                        anchorOffset,
+                        position});
 }
 
 void FloatingText::update(float dt) {
@@ -179,6 +170,9 @@ void FloatingText::render() {
     const std::string fontResRef = _services.gui.guis.fontName("fnt_d16x16");
     if (!_font || _fontResRef != fontResRef) {
         _font = _services.resource.fonts.get(fontResRef);
+        if (!_font) {
+            _font = _services.resource.fonts.get("fnt_d16x16");
+        }
         _fontResRef = fontResRef;
     }
     if (!_font) {
@@ -203,6 +197,7 @@ void FloatingText::render() {
     const glm::vec3 cameraPosition = graphicsCamera->position();
     const float layoutScale = std::min(options.width / 800.0f, options.height / 600.0f) * options.guiScale;
     const float textScale = layoutScale * options.guiTextScale * kK1CombatTextScale;
+    // An object's texts stack a line apart.
     const float lineHeight = _font->lineAdvance(textScale);
 
     _services.graphics.uniforms.setGlobals([&options](auto &globals) {
@@ -217,83 +212,84 @@ void FloatingText::render() {
         globals.projectionInv = glm::inverse(globals.projection);
     });
 
-    _services.graphics.context.withViewport(
-        {0, 0, options.width, options.height},
+    _services.graphics.context.withDepthTestMode(
+        DepthTestMode::None,
         [this, &projection, &view, cameraForward, cameraPosition,
          &options, layoutScale, textScale, lineHeight]() {
-            _services.graphics.context.withDepthTestMode(
-                DepthTestMode::None,
+            _services.graphics.context.withDepthMask(
+                false,
                 [this, &projection, &view, cameraForward, cameraPosition,
                  &options, layoutScale, textScale, lineHeight]() {
-                    _services.graphics.context.withDepthMask(
-                        false,
+                    _services.graphics.context.withBlendMode(
+                        BlendMode::Normal,
                         [this, &projection, &view, cameraForward, cameraPosition,
                          &options, layoutScale, textScale, lineHeight]() {
-                            _services.graphics.context.withBlendMode(
-                                BlendMode::Normal,
-                                [this, &projection, &view, cameraForward, cameraPosition,
-                                 &options, layoutScale, textScale, lineHeight]() {
-                                    for (auto it = _entries.rbegin();
-                                         it != _entries.rend();
-                                         ++it) {
-                                        const Entry &entry = *it;
-                                        auto object = _game.getObjectById(entry.objectId);
-                                        if (!object) {
-                                            continue;
-                                        }
+                            for (auto it = _entries.rbegin();
+                                 it != _entries.rend();
+                                 ++it) {
+                                Entry &entry = *it;
+                                // The text goes with its object, and stays
+                                // where the object last stood once it is gone.
+                                const auto object = _game.getObjectById(entry.objectId);
+                                if (const auto model = object ? object->sceneNode() : nullptr) {
+                                    entry.position = model->origin();
+                                }
+                                const glm::vec3 position = entry.position + entry.anchorOffset;
+                                if (glm::dot(cameraForward, position) <=
+                                    glm::dot(cameraForward, cameraPosition)) {
+                                    continue;
+                                }
 
-                                        auto model = object->sceneNode();
-                                        if (!model) {
-                                            continue;
-                                        }
+                                glm::vec2 screen = projectToScreen(
+                                    position,
+                                    view,
+                                    projection,
+                                    options.width,
+                                    options.height);
 
-                                        const glm::vec3 position = model->origin();
-                                        if (glm::dot(cameraForward, position) <=
-                                            glm::dot(cameraForward, cameraPosition)) {
-                                            continue;
-                                        }
+                                glm::vec3 color;
+                                switch (entry.style) {
+                                case Style::Damage:
+                                    color = kDamageColor;
+                                    break;
+                                case Style::Heal:
+                                    color = kHealColor;
+                                    break;
+                                case Style::Experience:
+                                    color = kExperienceColor;
+                                    break;
+                                case Style::LevelUp:
+                                    color = kLevelUpColor;
+                                    break;
+                                case Style::Miss:
+                                    color = kMissColor;
+                                    break;
+                                }
 
-                                        if (!entry.anchorOffset) {
-                                            continue;
-                                        }
+                                const float x = screen.x;
+                                const float y = screen.y - kFloatingTextOffsetY * layoutScale -
+                                                (entry.stack - 0.5f) * lineHeight;
+                                float alpha = entry.remaining / getDuration(entry.style);
 
-                                        glm::vec2 screen = projectToScreen(
-                                            position,
-                                            view,
-                                            projection,
-                                            options.width,
-                                            options.height);
-
-                                        glm::vec3 color;
-                                        switch (entry.style) {
-                                        case Style::Damage:
-                                            color = kDamageColor;
-                                            break;
-                                        case Style::Heal:
-                                            color = kHealColor;
-                                            break;
-                                        case Style::Experience:
-                                            color = kExperienceColor;
-                                            break;
-                                        case Style::Miss:
-                                            color = kMissColor;
-                                            break;
-                                        }
-
-                                        float x = screen.x + entry.anchorOffset->x;
-                                        float y = screen.y + entry.anchorOffset->y -
-                                                  kFloatingTextOffsetY * layoutScale -
-                                                  (entry.stack - 0.5f) * lineHeight;
-                                        float alpha = entry.remaining / getDuration(entry.style);
-
-                                        _font->render(
-                                            entry.text,
-                                            glm::vec3(x, y, 0.0f),
-                                            glm::vec4(color, alpha),
-                                            TextGravity::CenterCenter,
-                                            textScale);
-                                    }
-                                });
+                                // Black copies on each diagonal outline the
+                                // text, drawn before it, all four together.
+                                const float outlineOffset = static_cast<float>(textOutlineOffset(textScale));
+                                _font->beginLines(glm::vec4(0.0f, 0.0f, 0.0f, alpha));
+                                for (const glm::ivec2 &corner : kTextOutlineCorners) {
+                                    _font->queueLine(
+                                        entry.text,
+                                        glm::vec3(x + corner.x * outlineOffset, y + corner.y * outlineOffset, 0.0f),
+                                        TextGravity::CenterCenter,
+                                        textScale);
+                                }
+                                _font->finishLines();
+                                _font->render(
+                                    entry.text,
+                                    glm::vec3(x, y, 0.0f),
+                                    glm::vec4(color, alpha),
+                                    TextGravity::CenterCenter,
+                                    textScale);
+                            }
                         });
                 });
         });

@@ -31,6 +31,12 @@
 
 #include "report.h"
 
+#if defined(_MSC_VER) && defined(TRACY_ENABLE)
+// In windows.cpp.
+extern "C" void ReoneDbgHelpLock();
+extern "C" void ReoneDbgHelpUnlock();
+#endif
+
 namespace reone {
 
 namespace crashreport {
@@ -42,6 +48,10 @@ using NativeFrame = boost::stacktrace::frame::native_frame_ptr_t;
 static std::atomic<bool> g_reportClaimed {false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 static thread_local bool t_ownsReport = false;
+
+// Set once installCrashReport has run. Threads started before then aren't set
+// up for it.
+static std::atomic<bool> g_installed {false};
 
 static int64_t g_startTimeNs = 0;
 static std::uintptr_t g_moduleBase = 0;
@@ -112,9 +122,19 @@ std::size_t capturedFrames() {
     return g_frameCount.load();
 }
 
+static std::string describeFrames(const boost::stacktrace::stacktrace &trace) {
+#if defined(_MSC_VER) && defined(TRACY_ENABLE)
+    struct DbgHelpLock {
+        DbgHelpLock() { ReoneDbgHelpLock(); }
+        ~DbgHelpLock() { ReoneDbgHelpUnlock(); }
+    } lock;
+#endif
+    return boost::stacktrace::to_string(trace);
+}
+
 void writeSymbolisedFrames(std::size_t frames) {
     auto trace = boost::stacktrace::stacktrace::from_dump(g_frames, frames * sizeof(NativeFrame));
-    writeToSink(boost::stacktrace::to_string(trace));
+    writeToSink(describeFrames(trace));
 }
 
 void writeRawFrames() {
@@ -123,7 +143,7 @@ void writeRawFrames() {
         return;
     }
     FixedLine header;
-    header.append("The trace couldn't be symbolised in time. Frames, with the engine loaded at 0x")
+    header.append("The trace couldn't be symbolised in time. Frames, with the executable loaded at 0x")
         .appendHex(g_moduleBase, 2 * sizeof(std::uintptr_t))
         .append(":\n");
     writeToSink(header);
@@ -216,6 +236,22 @@ static void setUpThisThread(char *crashStack) {
     t_hasCrashStack = setUpThread(crashStack);
 }
 
+ThreadSetup::ThreadSetup() {
+    if (!g_installed) {
+        return;
+    }
+    _crashStack = std::make_unique<char[]>(kCrashStackSize);
+    setUpThisThread(_crashStack.get());
+}
+
+ThreadSetup::~ThreadSetup() {
+    if (!_crashStack) {
+        return;
+    }
+    t_hasCrashStack = false;
+    tearDownThread();
+}
+
 } // namespace crashreport
 
 void installCrashReport(const Logger &logger) {
@@ -227,6 +263,18 @@ void installCrashReport(const Logger &logger) {
     // The installing thread keeps its crash stack for the life of the process.
     alignas(16) static char installingThreadStack[crashreport::kCrashStackSize];
     crashreport::setUpThisThread(installingThreadStack);
+    crashreport::g_installed = true;
+}
+
+static std::string symbolise(const boost::stacktrace::stacktrace &trace) {
+#ifdef BOOST_STACKTRACE_USE_BACKTRACE
+    // Every thread shares one libbacktrace state, which reads the debug info
+    // as it's first needed. Threads reading at once each make a copy and race
+    // to store it, so one symbolises at a time.
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock {mutex};
+#endif
+    return crashreport::describeFrames(trace);
 }
 
 std::string currentBacktrace() {
@@ -237,13 +285,13 @@ std::string currentBacktrace() {
     if (trace.empty()) {
         trace = boost::stacktrace::stacktrace(0, kMaxBacktraceFrames);
     }
-    return boost::stacktrace::to_string(trace);
+    return symbolise(trace);
 }
 
 std::string thrownFromBacktrace() {
 #ifdef R_ENABLE_THROW_SITE_TRACES
     auto trace = boost::stacktrace::stacktrace::from_current_exception();
-    return trace ? boost::stacktrace::to_string(trace) : std::string();
+    return trace ? symbolise(trace) : std::string();
 #else
     return {};
 #endif

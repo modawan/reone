@@ -18,6 +18,7 @@
 #include "reone/resource/provider/scripts.h"
 
 #include "reone/script/format/ncsreader.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::script;
@@ -27,6 +28,8 @@ namespace reone {
 namespace resource {
 
 std::shared_ptr<ScriptProgram> Scripts::doGet(const std::string &resRef, ResourceReads &reads) {
+    R_PROFILE_ZONE("read script");
+    R_PROFILE_ZONE_NAME(resRef);
     auto res = reads.find(_resources, ResourceId(resRef, ResType::Ncs));
     if (!res) {
         return nullptr;

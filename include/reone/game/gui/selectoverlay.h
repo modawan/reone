@@ -18,15 +18,18 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <map>
 #include <optional>
 
 #include "reone/graphics/font.h"
+#include "reone/graphics/imagequad.h"
 #include "reone/graphics/texture.h"
 #include "reone/gui/control.h"
 #include "reone/input/event.h"
 
 #include "../contextaction.h"
+#include "../types.h"
 
 #include "actionslot.h"
 
@@ -47,23 +50,81 @@ public:
         Game &game,
         ServicesView &services);
 
+    /** The target menu's columns. */
+    static constexpr int kNumActionSlots = 3;
+
+    /** A target menu column's controls in the HUD's layout. */
+    struct ColumnControls {
+        /** The column's frame (BTN_TARGETn). */
+        std::shared_ptr<gui::Control> frame;
+        /** The arrow to the previous entry (BTN_TARGETUPn). */
+        std::shared_ptr<gui::Control> previous;
+        /** The arrow to the next entry (BTN_TARGETDOWNn). */
+        std::shared_ptr<gui::Control> next;
+        /** The entry's icon (LBL_TARGETn). */
+        std::shared_ptr<gui::Control> icon;
+    };
+
+    /** The HUD's controls the target menu takes its look and bounds from. */
+    struct LayoutControls {
+        /** Its edges bound where the hover reticle may show (LBL_ARROW_MARGIN). */
+        std::shared_ptr<gui::Control> arrowMargin;
+        /** The name's width, font, scale and colour (LBL_NAME). */
+        std::shared_ptr<gui::Control> name;
+        /** The art behind the name (LBL_NAMEBG). */
+        std::shared_ptr<gui::Control> nameBackground;
+        /** The health bar's size and the gaps around it (PB_HEALTH). */
+        std::shared_ptr<gui::Control> healthBar;
+        /** Its fill backs the health bar (LBL_HEALTHBG). */
+        std::shared_ptr<gui::Control> healthBackground;
+        /** The menu stands below its bottom (LBL_MENUBG). */
+        std::shared_ptr<gui::Control> menuBackground;
+        /** The menu stands above its top (TB_PAUSE). */
+        std::shared_ptr<gui::Control> pauseButton;
+    };
+
     /**
-     * \p arrowMargin is the HUD control whose edges bound where the hover
-     * reticle may show.
+     * The target menu takes its look and bounds from \p controls. Its
+     * columns stand as \p columns do in the HUD's layout; without all of
+     * them, as 35-unit frames 3 apart.
      */
-    void init(std::shared_ptr<gui::Control> arrowMargin);
+    void init(const LayoutControls &controls, const std::array<ColumnControls, kNumActionSlots> &columns = {});
 
     bool handle(const input::Event &event);
     /** Drop the pointer's hover of a target menu column, as when it moves off the menu. */
     void clearHover();
+    /** The combat reticle swells again on the selected target the next time it shows. */
+    void restartCombatSwell() { _combatSwell.reset(); }
+    /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
+    void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
+    /** What tells whether one of the HUD's own controls takes the pointer at a screen point, before the menu. */
+    void setHudHoldsPointer(std::function<bool(int, int)> holds) { _hudHoldsPointer = std::move(holds); }
+    /** Take the entry column \p index shows, as a click on its icon does. */
+    void useColumn(int index);
+    /**
+     * Step column \p index to its next entry, as its down arrow does but for
+     * the autopause, the tutorial and the end of the choice of a party
+     * member to use an item on.
+     */
+    void stepColumn(int index);
     void update(float dt);
     /** Draw the reticles and the target menu, whose icons all grey while \p leaderDown. */
     void render(bool leaderDown);
+    /**
+     * The part of the target menu at the screen point: the action columns,
+     * the target's name or health bar, or none. The columns count as one
+     * block, the gaps between them and the strip up to the health bar
+     * included; so do the name and health bar, with the gap between them.
+     */
+    TargetMenuPart partAt(float x, float y) const;
+    /**
+     * Whether one of the target menu's controls lies at the screen point: a
+     * column, or the target's name or health bar. The gaps of the columns'
+     * block are none.
+     */
+    bool controlAt(float x, float y) const;
 
 private:
-    /** The target menu's columns. */
-    static constexpr int kNumActionSlots = 3;
-
     enum class ActionBand {
         None,
         Previous,
@@ -80,10 +141,17 @@ private:
         None
     };
 
+    /** A column's parts in layout units, from the columns' top left: left, top, width, height. */
+    struct ColumnLayout {
+        glm::ivec4 frame {0};
+        glm::ivec4 previous {0};
+        glm::ivec4 next {0};
+        glm::ivec4 icon {0};
+    };
+
     Game &_game;
     ServicesView &_services;
 
-    std::shared_ptr<graphics::Font> _font;
     std::shared_ptr<graphics::Texture> _friendlyReticle;
     std::shared_ptr<graphics::Texture> _friendlyReticle2;
     std::shared_ptr<graphics::Texture> _hostileReticle;
@@ -93,8 +161,16 @@ private:
     std::shared_ptr<graphics::Texture> _hilightedScroll;
     std::shared_ptr<graphics::Texture> _actionArrow;
     std::shared_ptr<graphics::Texture> _hilightedActionArrow;
+    std::shared_ptr<graphics::Texture> _friendBar;
+    std::shared_ptr<graphics::Texture> _enemyBar;
+    std::shared_ptr<graphics::Texture> _poisonBar;
     /** The HUD control whose edges bound where the hover reticle shows. */
     std::shared_ptr<gui::Control> _arrowMargin;
+    /** The HUD control whose fill backs the health bar. */
+    std::shared_ptr<gui::Control> _healthBackground;
+    std::array<ColumnLayout, kNumActionSlots> _columns;
+    /** The columns' width and height in layout units. */
+    glm::ivec2 _columnsSize {0};
     std::shared_ptr<Object> _hilightedObject;
     std::shared_ptr<Object> _selectedObject;
     std::vector<ActionSlot> _actionSlots;
@@ -102,9 +178,20 @@ private:
     glm::vec3 _selectedScreenCoords {0.0f};
     /** Where the action menu of the selected object stands on screen. */
     glm::vec3 _menuScreenCoords {0.0f};
+    /** Where the pointer was when it was last judged on the menu or off it. */
+    glm::ivec2 _menuPointer {-1};
+    /**
+     * Whether the pointer is on the menu, judged when the pointer moves,
+     * presses or turns the wheel; a menu moving under a still pointer is not
+     * taken to be pointed at.
+     */
+    bool _pointerOnMenu {false};
     /** The object the action menu last stood over. */
     uint32_t _menuObjectId {0};
-    /** How much longer the action menu stays where it is after the pointer left it. */
+    /**
+     * How much longer the action menu stays where it is after the pointer
+     * left it; it runs out every frame, whatever is selected.
+     */
     float _menuHoldSeconds {0.0f};
     int _reticleHeight {0};
     /** The hover reticle's size in pixels, by the object's distance from the leader. */
@@ -126,27 +213,120 @@ private:
      */
     std::map<SelectionGroup, std::array<std::optional<EntryIdentity>, kNumActionSlots>> _selections;
     ActionMenuFeedback _feedback;
+    std::function<void()> _clearAll;
+    std::function<bool(int, int)> _hudHoldsPointer;
     /** The wheel's turns over a slot, gathered into whole steps. */
     input::WheelSteps _wheelSteps;
     /** The slot the wheel's turns were gathered over. */
     int _wheelSlot {-1};
+    /** The HUD's controls the menu takes its look and bounds from (LayoutControls). */
+    std::shared_ptr<gui::Control> _nameControl;
+    std::shared_ptr<gui::Control> _nameBackgroundControl;
+    std::shared_ptr<gui::Control> _healthBarControl;
+    std::shared_ptr<gui::Control> _menuBackgroundControl;
+    std::shared_ptr<gui::Control> _pauseButtonControl;
+    std::shared_ptr<graphics::Texture> _combatReticle;
+    std::shared_ptr<graphics::Texture> _friendlyArrow;
+    std::shared_ptr<graphics::Texture> _hostileArrow;
+    /** The columns' top in the layout, in layout units; none without the layout's columns. */
+    std::optional<int> _columnsTop;
+    /** Whether the selected target is behind the camera. */
+    bool _selectedBehind {false};
+    /** The selected reticle's size in pixels, by the target's distance from the leader. */
+    int _selectedReticleSize {0};
+    /**
+     * The seconds left of the combat reticle's swell on a new hostile target
+     * in combat; none until it starts for the target.
+     */
+    std::optional<float> _combatSwell;
+    /** The target the combat reticle last swelled for. */
+    uint32_t _swellTargetId {0};
+    /** How far the menu is moved to stand inside its bounds. */
+    glm::vec2 _menuOffset {0.0f};
+    /** Whether the menu holds its place this frame, the pointer on it or just off it. */
+    bool _menuHeld {false};
+    /** The title bar's text this frame; empty for no bar (refreshTitle). */
+    std::string _title;
+    /** The title bar's text broken into the lines it is drawn in (refreshTitle). */
+    std::vector<std::string> _titleLines;
 
     bool handleMouseMotion(const input::MouseMotionEvent &event);
+    /** The part of the menu the pointer reaches at the screen point: none where a HUD control takes it. */
+    TargetMenuPart pointedPartAt(int x, int y) const;
+    /** Judges whether the pointer, at \p pointer, is on the menu. */
+    void pointMenuAt(const glm::ivec2 &pointer);
+    /** Hovers the column at the screen point, if any; whether there is one. */
+    bool hoverAt(float x, float y);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseWheel(const input::MouseWheelEvent &event);
 
     void renderReticle(graphics::Texture &texture, const glm::vec3 &screenCoords, float width, float height, float alpha);
-    void updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view, float dt);
+    /**
+     * Places the selected object's action menu. While the pointer is on the
+     * menu, and for half a second after it leaves (_menuHoldSeconds), the
+     * menu stays where it is; for another object only while the pointer is
+     * on it.
+     */
+    void updateMenuScreenCoords(const Object &object, const glm::mat4 &projection, const glm::mat4 &view);
     void renderTitleBar();
+    /**
+     * What the title bar says: the object's feedback, the menu's error, the
+     * entry of the column under the pointer, or its name; empty for no bar.
+     */
+    std::string titleText() const;
+    /** The name of the entry the column under the pointer shows; empty when it is on none. */
+    std::string hoveredEntryName() const;
+    /** The font of the layout's name, in the variant the GUI shows; none without one. */
+    graphics::Font *titleFont() const;
+    /** The scale of the title bar's text, the layout name's. */
+    float titleFontScale() const;
+    /** Where the title bar stands on screen: left, top, width and height. */
+    glm::vec4 titleBarRect() const;
+    /** Where the health bar stands on screen, at its full width: left, top, width and height. */
+    glm::vec4 healthBarRect() const;
     /** The name the title bar gives \p object. */
     std::string nameLabel(const Object &object) const;
     void renderHealthBar();
     void renderActionBar(bool leaderDown);
 
     void renderActionFrame(int index);
-    void renderActionArrows(int index);
-    void renderActionArrow(int index, bool previous);
+    /** Draws every column's arrows, those of one art together. */
+    void renderActionArrows();
+    /**
+     * Where column \p index's arrow to its previous or next entry goes, on
+     * whole pixels, and how its art is mapped.
+     */
+    graphics::ImageQuad actionArrowQuad(int index, bool previous) const;
     void renderActionIcon(int index, bool leaderDown);
+
+    void layOutColumns(const std::array<ColumnControls, kNumActionSlots> &columns);
+    /** Where a part of a column stands on screen: left, top, width, height. */
+    glm::vec4 getColumnScreenRect(const glm::ivec4 &part) const;
+    /**
+     * Where a part of a column is drawn: its screen rectangle on whole
+     * pixels, the menu's origin rounded once and the part's edges from it.
+     */
+    glm::ivec4 getColumnPixelRect(const glm::ivec4 &part) const;
+    /** Where column \p index stands on screen: its frame, arrows and icon together. */
+    glm::vec4 getColumnScreenBounds(int index) const;
+    /** The part of column \p index under the point, None between its parts. */
+    ActionBand getColumnBand(int index, float x, float y) const;
+    /** Whether the target menu's columns are shown, and so take the pointer. */
+    bool columnsShown() const;
+    /** The width of the target's name on screen: the layout's name. */
+    float titleWidth() const;
+    /** The title's lines, broken to the name's width. */
+    std::vector<std::string> titleLines(const std::string &title) const;
+    /** Works out the title bar's text and its lines for the frame (_title, _titleLines). */
+    void refreshTitle();
+    /** Where the menu may stand on screen: left, top, width and height. */
+    glm::vec4 menuBounds() const;
+    /** The menu's name, health bar and columns together, where they stand before _menuOffset moves them. */
+    glm::vec4 menuBlockRect() const;
+    /** Moves the menu inside its bounds, or for a target behind the camera to the side of them it lies on. */
+    void placeMenu();
+    /** Draws the selected target's reticle, or an arrow at the margin's edge pointing toward the target. */
+    void renderSelectedReticle();
 
     bool getActionScreenCoords(int index, float &x, float &y) const;
     float layoutScale() const;

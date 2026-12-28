@@ -113,24 +113,7 @@ void TriggerSceneNode::render(IRenderPass &pass) {
     material.type = MaterialType::Walkmesh;
     material.faceCulling = FaceCullMode::None;
     material.polygonMode = PolygonMode::Line;
-    pass.draw(*_mesh, material, _absTransform, _absTransformInv);
-}
-
-bool TriggerSceneNode::isIn(const glm::vec2 &pt) const {
-    static glm::vec3 down(0.0f, 0.0f, -1.0f);
-
-    auto pointObjSpace = glm::vec3(_absTransformInv * glm::vec4(pt, 1000.0f, 1.0f));
-    auto intersection = glm::vec2(0.0f);
-    float distance = 0.0f;
-
-    for (auto &face : _mesh->faces()) {
-        auto verts = _mesh->faceVertexCoords(face);
-        if (glm::intersectRayTriangle(pointObjSpace, down, verts[0], verts[1], verts[2], intersection, distance)) {
-            return true;
-        }
-    }
-
-    return false;
+    pass.draw(*_mesh, material, absoluteTransform(), absoluteTransformInverse());
 }
 
 } // namespace scene

@@ -52,3 +52,19 @@ TEST(MemoryInputStream, should_read_from_byte_buffer) {
     EXPECT_EQ(expectedContents, contents) << notEqualMessage(expectedContents, contents);
     EXPECT_EQ(-1, readByteResult2);
 }
+
+TEST(MemoryInputStream, should_read_nothing_from_a_position_past_the_end) {
+    // given
+    auto bytes = ByteBuffer {'a', 'b', 'c', 'd'};
+    auto stream = MemoryInputStream(bytes);
+    auto buf = ByteBuffer(4, '-');
+
+    // when
+    stream.seek(6, SeekOrigin::Begin);
+    int read = stream.read(&buf[0], 4);
+
+    // then
+    EXPECT_EQ(0, read);
+    EXPECT_EQ((ByteBuffer {'-', '-', '-', '-'}), buf);
+    EXPECT_EQ(6ll, stream.position());
+}

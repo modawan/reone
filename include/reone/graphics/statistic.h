@@ -25,27 +25,40 @@ class IStatistic {
 public:
     virtual ~IStatistic() = default;
 
-    virtual void resetDrawCalls() = 0;
+    /** Starts the counts of a frame over. */
+    virtual void reset() = 0;
     virtual void incrementDrawCalls() = 0;
+    virtual void addParticles(int count) = 0;
     virtual int numDrawCalls() const = 0;
+    virtual int numParticles() const = 0;
 };
 
 class Statistic : public IStatistic, boost::noncopyable {
 public:
-    void resetDrawCalls() override {
+    void reset() override {
         _numDrawCalls = 0;
+        _numParticles = 0;
     }
 
     void incrementDrawCalls() override {
         ++_numDrawCalls;
     }
 
+    void addParticles(int count) override {
+        _numParticles += count;
+    }
+
     int numDrawCalls() const override {
         return _numDrawCalls;
     }
 
+    int numParticles() const override {
+        return _numParticles;
+    }
+
 private:
     int _numDrawCalls {0};
+    int _numParticles {0};
 };
 
 } // namespace graphics

@@ -29,6 +29,15 @@ namespace game {
 class Game;
 struct ServicesView;
 
+/** The interface string that marks an equipped item's list row. */
+constexpr int kEquippedItemStrRef = 32346;
+
+/** A list row's name for an equipped item: its name, then \p mark in brackets. */
+std::string markEquipped(const std::string &name, const std::string &mark);
+
+/** The name an item's list row shows: TSL hides the actions in it. */
+std::string listedItemName(const Item &item, const Game &game);
+
 /**
  * The text the inventory and equipment screens show for an item: its
  * property lines, built from interface strings and the item property tables,

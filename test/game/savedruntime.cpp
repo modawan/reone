@@ -540,7 +540,6 @@ TEST(SavedAction, restored_use_feat_obeys_exact_target_and_actor_liveness) {
     ASSERT_EQ(1u, game.combat().roundCount());
 
     game.destroyRuntimeObjectGraph(retiringActor);
-    game.combat().update(0.0f);
 
     EXPECT_TRUE(actorRetirement->isCancelled());
     EXPECT_TRUE(actorRetirement->isCompleted());

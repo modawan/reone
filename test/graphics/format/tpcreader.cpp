@@ -70,6 +70,62 @@ static void writeTpcHeader(BinaryWriter &writer, uint32_t dataSize, uint16_t wid
     writer.write(128 - 14, 0);
 }
 
+// A one pixel file whose header gives the mean alpha.
+static std::shared_ptr<Texture> readTpcWithAlphaMean(float mean, uint8_t encoding, const std::vector<uint8_t> &pixel) {
+    ByteBuffer bytes;
+    {
+        MemoryOutputStream stream(bytes);
+        BinaryWriter writer(stream);
+        writer.writeUint32(0);
+        writer.writeFloat(mean);
+        writer.writeUint16(1);
+        writer.writeUint16(1);
+        writer.writeByte(encoding);
+        writer.writeByte(1);
+        writer.write(128 - 14, 0);
+        for (auto channel : pixel) {
+            writer.writeByte(channel);
+        }
+    }
+    auto tpc = MemoryInputStream(bytes);
+    auto reader = TpcReader(tpc, "some_texture", TextureUsage::Default);
+    reader.load();
+    return reader.texture();
+}
+
+TEST(TpcReader, should_keep_the_mean_alpha_the_file_gives) {
+    auto texture = readTpcWithAlphaMean(0.25f, 4, {255, 255, 255, 255});
+
+    EXPECT_FLOAT_EQ(0.25f, texture->alphaMean());
+}
+
+TEST(TpcReader, should_work_the_mean_alpha_out_from_the_pixels_of_a_file_that_gives_none) {
+    auto texture = readTpcWithAlphaMean(-1.0f, 4, {255, 255, 255, 51});
+
+    EXPECT_FLOAT_EQ(0.2f, texture->alphaMean());
+}
+
+TEST(TpcReader, should_take_a_compressed_file_that_gives_no_mean_alpha_as_solid) {
+    ByteBuffer bytes;
+    {
+        MemoryOutputStream stream(bytes);
+        BinaryWriter writer(stream);
+        writer.writeUint32(16); // one compressed block
+        writer.writeFloat(-1.0f);
+        writer.writeUint16(4);
+        writer.writeUint16(4);
+        writer.writeByte(4);
+        writer.writeByte(1);
+        writer.write(128 - 14, 0);
+        writer.write(16, 0);
+    }
+    auto tpc = MemoryInputStream(bytes);
+    auto reader = TpcReader(tpc, "some_texture", TextureUsage::Default);
+    reader.load();
+
+    EXPECT_FLOAT_EQ(1.0f, reader.texture()->alphaMean());
+}
+
 static std::shared_ptr<Texture> readTpc(ByteBuffer &bytes) {
     auto tpc = MemoryInputStream(bytes);
     auto reader = TpcReader(tpc, "some_texture", TextureUsage::Default);
@@ -123,7 +179,8 @@ TEST(TpcReader, should_drop_a_mip_chain_longer_than_the_file) {
 TEST(TpcReader, should_keep_a_mip_chain_for_every_cube_face) {
     // given
     // An uncompressed grayscale 2x2 cube map: six faces, each a 2x2 base and
-    // its 1x1 level, the face index in every byte.
+    // its 1x1 level, the face index in every byte, and a TXI naming it a
+    // cube map.
     ByteBuffer bytes;
     MemoryOutputStream stream(bytes);
     BinaryWriter writer(stream);
@@ -132,6 +189,7 @@ TEST(TpcReader, should_keep_a_mip_chain_for_every_cube_face) {
         writer.write(4, static_cast<uint8_t>(face));
         writer.write(1, static_cast<uint8_t>(face));
     }
+    writer.writeString("cube 1\n");
 
     // when
     auto texture = readTpc(bytes);

@@ -20,15 +20,16 @@
 #include <functional>
 #include <optional>
 
+#include "reone/scene/hook.h"
+#include "reone/scene/shownmodel.h"
+
 #include "../effect.h"
 
 namespace reone {
 
 namespace scene {
-class ISceneGraph;
 class ModelSceneNode;
 class MeshSceneNode;
-class SceneNode;
 } // namespace scene
 
 namespace audio {
@@ -101,56 +102,56 @@ public:
      */
     static void showLatestShell(Object &holder);
     /**
-     * A rebuilt body takes back what the visual shows on it: its models come
-     * off the old body and go back to the same nodes of the new one, carrying
-     * on where they were. A model whose node the new body lacks is not shown.
-     * detachFromBody takes them off the old body before it is rebuilt.
+     * \p body, the rebuilt body of \p holder, takes back what the visuals on
+     * the holder, kept or shown once, show on it: their models go to the same
+     * nodes as before, carrying on where they were, and a beam that hit runs
+     * to the new body. A model whose node the new body lacks is not shown.
      */
-    void detachFromBody();
-    /** Puts the models taken off by detachFromBody on \p body, the rebuilt body of \p object. */
-    void reattachToBody(Object &object, scene::ModelSceneNode &body);
+    static void reattachToBody(Object &holder, scene::ModelSceneNode &body);
 
 private:
     /**
-     * A model attached to one of the target's nodes: it plays its impact
+     * A model on one of the target's nodes or at a point: it plays its impact
      * animation, then its duration animation while the application is kept,
      * and its cessation animation, where it has one, when a kept application
      * ends. When it is not kept, or once it has ended, the models stay a
      * while after the first impact or cessation ends and then go together.
      */
     struct NodeModel {
-        std::shared_ptr<scene::ModelSceneNode> model;
-        /** The body the model attaches to; none when it stands at a point in the world. */
-        std::shared_ptr<scene::ModelSceneNode> owner;
-        /** The site the model attaches to on its owner. */
+        /** At a point in the world, hanging from its hook, or at its hook's place with a turn of its own. */
+        enum class Placement {
+            AtPoint,
+            Hanging,
+            Following
+        };
+
+        scene::ShownModel model;
+        /** The site the model takes. */
         VisualSite site {VisualSite::Root};
-        /** The node the model hangs from; none at a point in the world, or when the body lacks the site's node. */
-        scene::SceneNode *hook {nullptr};
-        bool followsPositionOnly {false};
+        Placement placement {Placement::AtPoint};
+        /** The hook it follows, if it follows one. */
+        scene::Hook followed;
         float impactRemaining {0.0f};
     };
 
-    /** The nodes a beam runs between, and the models that hold them. */
+    /** The hooks a beam runs between, each gone when its end has no model with one. */
     struct BeamEnds {
-        std::shared_ptr<scene::ModelSceneNode> sourceModel;
-        scene::SceneNode *sourceNode {nullptr};
-        std::shared_ptr<scene::ModelSceneNode> targetModel;
-        scene::SceneNode *targetNode {nullptr};
+        scene::Hook source;
+        scene::Hook target;
 
-        bool complete() const { return sourceNode && targetNode; }
+        bool complete() const { return source && target; }
     };
 
     std::optional<glm::vec3> _location;
     ServicesView &_services;
 
-    std::shared_ptr<scene::ModelSceneNode> _node;
+    scene::ShownModel _beamModel;
     std::vector<NodeModel> _nodeModels;
-    /** A missed beam ends at a point: a stand-in model there, and the node of it the beam reaches. */
-    std::shared_ptr<scene::ModelSceneNode> _beamEnd;
-    std::string _beamEndNode;
-    std::shared_ptr<scene::ModelSceneNode> _attached;
-    std::shared_ptr<scene::ModelSceneNode> _attachedOwner;
-    scene::SceneNode *_hookNode {nullptr};
+    /** A missed beam ends at a point, at a stand-in model there. */
+    bool _missedBeam {false};
+    scene::ShownModel _beamEnd;
+    /** The model the running program hangs from a hook. */
+    scene::ShownModel _attached;
     std::optional<int> _attachmentProgram;
     std::weak_ptr<Area> _releaseArea;
     std::weak_ptr<Camera> _viewAngleCamera;
@@ -163,8 +164,6 @@ private:
     std::shared_ptr<graphics::Texture> _shellTexture;
     std::shared_ptr<audio::AudioSource> _durationSound;
     std::vector<scene::MeshSceneNode *> _beamMeshes;
-    std::shared_ptr<scene::ModelSceneNode> _beamSourceOwner;
-    std::shared_ptr<scene::ModelSceneNode> _beamTargetOwner;
     bool _beam {false};
     /** Whether the application is kept on the object, rather than shown once. */
     bool _kept {false};
@@ -194,17 +193,17 @@ private:
 
     EffectApplicationResult present(Object &object, EffectInstance &instance);
     EffectApplicationResult present(Object &object, EffectInstance &instance, const VisualEffectDesc &desc);
-    void attachNodeModels(Object &object, const std::shared_ptr<scene::ModelSceneNode> &body,
-                          const VisualEffectDesc &desc, bool restoring);
-    void startNodeModel(scene::ISceneGraph &graph, std::shared_ptr<graphics::Model> model,
-                        std::optional<std::reference_wrapper<scene::SceneNode>> hook, VisualSite site, bool orientationOff,
-                        std::shared_ptr<scene::ModelSceneNode> owner, const glm::vec3 &position, bool restoring);
+    void attachNodeModels(Object &object, scene::ModelSceneNode &body, const VisualEffectDesc &desc, bool restoring);
+    /** Starts the animation of a node model just shown, and keeps it. */
+    void startNodeModel(NodeModel nodeModel, bool restoring);
     /**
      * How long the node models of an application that is not kept show: until
      * the first impact ends, and the unload hold after it.
      */
     float nodeModelsPresentationLength() const;
     void updateNodeModels(float dt);
+    /** Puts the models this visual shows on the body of \p object back on \p body, once that is rebuilt. */
+    void reattachModels(Object &object, scene::ModelSceneNode &body);
     /** Takes every node model off its node or the scene. */
     void removeNodeModels();
     /**
@@ -215,6 +214,8 @@ private:
      */
     std::optional<float> startNodeModelCessation();
     BeamEnds resolveBeamEnds(Object &object, const EffectInstance &instance);
+    /** Puts the beam at its source and turns it to its target; it is not drawn when either end is gone. */
+    void aimBeam(const BeamEnds &ends);
     bool startProgram(int program, Object &object, const EffectInstance &instance);
     /** Ending a shell shows the latest shell left on \p holder, if given. */
     void stopProgram(std::optional<std::reference_wrapper<Object>> holder = std::nullopt);

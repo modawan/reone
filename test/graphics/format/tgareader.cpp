@@ -57,3 +57,24 @@ TEST(TgaReader, should_load_tga) {
     auto pixels = reinterpret_cast<unsigned char *>(texture->layers()[0].pixels->data());
     EXPECT_EQ(255, pixels[0]);
 }
+
+TEST(TgaReader, should_work_the_mean_alpha_out_from_the_pixels) {
+    auto tgaBytes = StringBuilder()
+                        .append("\x00", 1)             // id length
+                        .append("\x00", 1)             // unknown
+                        .append("\x02", 1)             // data type
+                        .append('\x00', 9)             // unknown
+                        .append("\x02\x00", 2)         // width
+                        .append("\x01\x00", 2)         // height
+                        .append("\x20", 1)             // bits per pixel
+                        .append("\x08", 1)             // descriptor
+                        .append("\xff\xff\xff\xff", 4) // a solid pixel
+                        .append("\xff\xff\xff\x33", 4) // a faint one
+                        .string();
+    auto tga = MemoryInputStream(tgaBytes);
+    auto reader = TgaReader(tga, "some_texture", TextureUsage::Default);
+
+    reader.load();
+
+    EXPECT_FLOAT_EQ(0.6f, reader.texture()->alphaMean());
+}

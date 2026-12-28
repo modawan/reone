@@ -31,10 +31,20 @@ void Framebuffer::init() {
         return;
     }
     checkMainThread();
+    // The graphics context remembers which framebuffers it left bound and
+    // skips binding them again. Attaching binds this one, so the bindings
+    // there were go back afterwards: leaving 0 bound made the next blit
+    // from the remembered read framebuffer read the window instead, for a
+    // frame, whenever a render target was made.
+    GLint drawBinding = 0;
+    GLint readBinding = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawBinding);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readBinding);
     glGenFramebuffers(1, &_nameGL);
     glBindFramebuffer(GL_FRAMEBUFFER, _nameGL);
     configure();
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(drawBinding));
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, static_cast<GLuint>(readBinding));
     _inited = true;
 }
 

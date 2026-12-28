@@ -74,7 +74,7 @@ std::shared_ptr<Model> makeTrackModel(bool withAnimation = true, bool withHook =
         orientations.add(2.0f, yaw(0.0f));
         orientations.add(4.0f, yaw(90.0f));
         animRoot->addChild(animHook);
-        animations.push_back(std::make_shared<Animation>("track", kTrackLength, 0.0f, "trk_root", animRoot, std::vector<Animation::Event>()));
+        animations.push_back(newClip("track", kTrackLength, 0.0f, "trk_root", animRoot, std::vector<Animation::Event>()));
     }
     return std::make_shared<Model>("trk_test", 0, root, animations, "", 1.0f);
 }
@@ -128,12 +128,21 @@ struct SwoopRaceFixture : testing::Test {
         auto track = buildMinigameTrack(*makeTrackModel(), kPlacement);
         ASSERT_TRUE(track.has_value());
         session.load(makeSwoopSpec(numLoops), std::move(*track), {}, {});
-        session.setPlayerSpeed(100.0f);
-        session.setPlayerMaxSpeed(100.0f);
         session.start();
+        session.motion().setSpeed(100.0f);
+        session.motion().setMaxSpeed(100.0f);
     }
 
     const MinigameActor &bike() const { return *session.player(); }
+
+    // Rides on for \p seconds in updates of a tenth of a second. One update
+    // runs at most a quarter of a second of the race.
+    void ride(float seconds) {
+        const int frames = static_cast<int>(seconds * 10.0f + 0.5f);
+        for (int i = 0; i < frames; ++i) {
+            session.update(0.1f, MinigameInput());
+        }
+    }
 
     // Whether a track with no loops left has played to its end.
     bool trackEnded() const { return bike().trackTime >= bike().track.length(); }
@@ -195,13 +204,13 @@ TEST_F(SwoopRaceFixture, the_bike_starts_on_the_first_track_key_not_the_rest_pos
 TEST_F(SwoopRaceFixture, the_bike_rides_the_track_at_speed_over_one_hundred) {
     startOnTrack(0);
 
-    session.update(3.0f, MinigameInput());
-    EXPECT_NEAR(session.playerSpeed(), 100.0f, kEpsilon);
+    ride(3.0f);
+    EXPECT_NEAR(session.motion().speed(), 100.0f, kEpsilon);
     EXPECT_NEAR(bike().trackTime, 3.0f, kEpsilon);
     expectNear(hookWorld(glm::vec3(25.0f, 90.0f, 0.0f)), bike().position);
     expectNear(yawForward(45.0f), forwardOf(bike().hook));
 
-    session.update(0.5f, MinigameInput());
+    ride(0.5f);
     EXPECT_NEAR(bike().trackTime, 3.5f, kEpsilon);
     expectNear(hookWorld(glm::vec3(37.5f, 90.0f, 0.0f)), bike().position);
     EXPECT_FALSE(trackEnded());
@@ -210,14 +219,14 @@ TEST_F(SwoopRaceFixture, the_bike_rides_the_track_at_speed_over_one_hundred) {
 TEST_F(SwoopRaceFixture, the_bike_stops_at_the_end_of_a_track_without_loops) {
     startOnTrack(0);
 
-    session.update(3.0f, MinigameInput());
-    session.update(1.5f, MinigameInput());
+    ride(3.0f);
+    ride(1.5f);
 
     EXPECT_TRUE(trackEnded());
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
     expectNear(hookWorld(glm::vec3(50.0f, 90.0f, 0.0f)), bike().position);
 
-    session.update(5.0f, MinigameInput());
+    ride(5.0f);
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
     expectNear(hookWorld(glm::vec3(50.0f, 90.0f, 0.0f)), bike().position);
 }
@@ -225,8 +234,8 @@ TEST_F(SwoopRaceFixture, the_bike_stops_at_the_end_of_a_track_without_loops) {
 TEST_F(SwoopRaceFixture, a_track_with_negative_loops_wraps_forever) {
     startOnTrack(-1);
 
-    session.update(3.0f, MinigameInput());
-    session.update(2.0f, MinigameInput());
+    ride(3.0f);
+    ride(2.0f);
 
     EXPECT_FALSE(trackEnded());
     EXPECT_NEAR(bike().trackTime, 1.0f, kEpsilon);
@@ -236,38 +245,38 @@ TEST_F(SwoopRaceFixture, a_track_with_negative_loops_wraps_forever) {
 TEST_F(SwoopRaceFixture, a_track_with_two_loops_plays_twice_then_stops) {
     startOnTrack(2);
 
-    session.update(3.0f, MinigameInput());
-    session.update(2.0f, MinigameInput()); // into the second play
+    ride(3.0f);
+    ride(2.0f); // into the second play
     EXPECT_FALSE(trackEnded());
     EXPECT_NEAR(bike().trackTime, 1.0f, kEpsilon);
 
-    session.update(3.5f, MinigameInput()); // past the end of the second play
+    ride(3.5f); // past the end of the second play
     EXPECT_TRUE(trackEnded());
     EXPECT_FLOAT_EQ(bike().trackTime, kTrackLength);
 }
 
 TEST_F(SwoopRaceFixture, the_bike_strafes_along_the_hook_x_axis) {
     startOnTrack(0);
-    session.setTunnelPos(glm::vec3(50.0f, 0.0f, 0.0f));
-    session.setTunnelNeg(glm::vec3(-50.0f, 0.0f, 0.0f));
-    session.update(3.0f, MinigameInput());
-    session.update(1.5f, MinigameInput()); // at the end, the hook turned 90 degrees
+    session.motion().setTunnelPositive(glm::vec3(50.0f, 0.0f, 0.0f));
+    session.motion().setTunnelNegative(glm::vec3(-50.0f, 0.0f, 0.0f));
+    ride(3.0f);
+    ride(1.5f); // at the end, the hook turned 90 degrees
 
     MinigameInput right;
     right.steer = 1.0f;
     session.update(0.1f, right);
 
-    ASSERT_GT(session.offset().x, 0.0f);
+    ASSERT_GT(session.motion().offset().x, 0.0f);
     // The hook's X axis now points along world +Y.
-    expectNear(translationOf(bike().hook) + glm::vec3(0.0f, session.offset().x, 0.0f), bike().position);
+    expectNear(translationOf(bike().hook) + glm::vec3(0.0f, session.motion().offset().x, 0.0f), bike().position);
 }
 
 TEST_F(SwoopRaceFixture, without_an_animated_track_the_bike_holds_the_hook_at_rest) {
     auto track = buildMinigameTrack(*makeTrackModel(false), kPlacement);
     ASSERT_TRUE(track.has_value());
     session.load(makeSwoopSpec(0), std::move(*track), {}, {});
-    session.setPlayerSpeed(100.0f);
-    session.setPlayerMaxSpeed(100.0f);
+    session.motion().setSpeed(100.0f);
+    session.motion().setMaxSpeed(100.0f);
 
     session.update(3.0f, MinigameInput());
 
@@ -313,26 +322,17 @@ TEST_F(SwoopConsoleFixture, startswooprace_needs_a_module_with_a_swoop_race) {
     EXPECT_EQ(game->minigameSession(), nullptr);
 }
 
-// The clip for a lean: the nearest roll, whose steps are not even. The values
-// are the thresholds of the retail bikes' rolls (K1 v_superbike, TSL v_supertrike01).
-TEST(MinigameBank, the_clip_is_the_one_with_the_nearest_roll) {
-    for (bool tsl : {false, true}) {
-        EXPECT_EQ(minigameBankAnimation(0.0f, tsl), "Ready_01");
-        EXPECT_EQ(minigameBankAnimation(0.015f, tsl), "Ready_01");
-        EXPECT_EQ(minigameBankAnimation(0.035f, tsl), "BankR_01");
-        EXPECT_EQ(minigameBankAnimation(-0.035f, tsl), "BankL_01");
-        EXPECT_EQ(minigameBankAnimation(1.0f, tsl), "BankR_10");
-        EXPECT_EQ(minigameBankAnimation(-1.0f, tsl), "BankL_10");
-        EXPECT_EQ(minigameBankAnimation(3.0f, tsl), "BankR_10");
-        // Even steps would give 8 here; the clips bunch up toward the end.
-        EXPECT_EQ(minigameBankAnimation(0.75f, tsl), "BankR_07");
-        EXPECT_EQ(minigameBankAnimation(0.80f, tsl), "BankR_08");
-        EXPECT_EQ(minigameBankAnimation(0.95f, tsl), "BankR_09");
-        EXPECT_EQ(minigameBankAnimation(0.98f, tsl), "BankR_10");
-        EXPECT_EQ(minigameBankAnimation(-0.30f, tsl), "BankL_03");
-        EXPECT_EQ(minigameBankAnimation(-0.31f, tsl), "BankL_04");
-    }
-    // The two bikes' first clips differ a little: 0.025 of a full lean is 0.29 degrees.
-    EXPECT_EQ(minigameBankAnimation(0.025f, false), "BankR_01");
-    EXPECT_EQ(minigameBankAnimation(0.025f, true), "Ready_01");
+// The clip for a lean. The steps from one to the next are not even.
+TEST(MinigameBank, the_clip_is_the_last_the_lean_has_reached) {
+    EXPECT_EQ(minigameBankAnimation(0.0f), "Ready_01");
+    EXPECT_EQ(minigameBankAnimation(0.08f), "Ready_01");
+    EXPECT_EQ(minigameBankAnimation(-0.08f), "Ready_01");
+    EXPECT_EQ(minigameBankAnimation(0.09f), "BankR_01");
+    EXPECT_EQ(minigameBankAnimation(-0.09f), "BankL_01");
+    EXPECT_EQ(minigameBankAnimation(0.5f), "BankR_04");
+    EXPECT_EQ(minigameBankAnimation(-0.55f), "BankL_05");
+    EXPECT_EQ(minigameBankAnimation(0.95f), "BankR_08");
+    EXPECT_EQ(minigameBankAnimation(0.99f), "BankR_09");
+    EXPECT_EQ(minigameBankAnimation(1.0f), "BankR_10");
+    EXPECT_EQ(minigameBankAnimation(-1.0f), "BankL_10");
 }

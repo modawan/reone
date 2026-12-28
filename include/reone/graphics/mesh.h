@@ -17,6 +17,9 @@
 
 #pragma once
 
+#include <cstddef>
+#include <span>
+
 #include "aabb.h"
 
 namespace reone {
@@ -205,6 +208,19 @@ public:
         int _offMaterial {-1};
     };
 
+    /** A value that each instance has its own of: \p components floats, or ints, for the shader's input at \p location. */
+    struct InstanceAttribute {
+        uint32_t location;
+        int components;
+        bool integer;
+        size_t offset;
+    };
+
+    struct InstanceLayout {
+        int stride;
+        std::vector<InstanceAttribute> attributes;
+    };
+
     struct Face {
         std::array<uint16_t, 3> vertices {0};
         std::array<uint16_t, 3> adjacentFaces {0xffff};
@@ -222,9 +238,11 @@ public:
 
     Mesh(std::vector<Vertex> vertices,
          VertexLayout vertexLayout,
-         std::vector<Face> faces) :
+         std::vector<Face> faces,
+         InstanceLayout instanceLayout = {}) :
         _vertices(std::move(vertices)),
         _vertexLayout(std::move(vertexLayout)),
+        _instanceLayout(std::move(instanceLayout)),
         _faces(std::move(faces)) {
         computeVertexDataFromVertices();
         computeFaceData();
@@ -253,11 +271,28 @@ public:
      */
     void update(const std::vector<Vertex> &vertices, const std::vector<Face> &faces);
 
+    /**
+     * Gives the mesh's vertex buffer new storage holding just \p data,
+     * packed in the mesh's vertex layout, for a mesh whose vertices are made
+     * anew for each draw. The mesh's own copy of its vertices is left as it
+     * was. Nothing holds the draws to \p data: the caller draws with
+     * drawFaces, and no more faces than \p data holds the vertices of, as
+     * draw would read past it.
+     */
+    void streamVertexData(const std::vector<float> &data);
+    /**
+     * Gives the instance buffer of a mesh with an instance layout new storage
+     * holding just \p data, laid out as that says. The caller draws with
+     * drawInstanced, and no more instances than \p data holds.
+     */
+    void streamInstanceData(std::span<const std::byte> data);
+
     void draw(IStatistic &statistic);
+    /** Draws the mesh's first \p count faces. */
+    void drawFaces(int count, IStatistic &statistic);
     void drawInstanced(int count, IStatistic &statistic);
 
     std::vector<glm::vec3> vertexCoords() const;
-    std::vector<glm::vec3> faceVertexCoords(const Face &face) const;
     glm::vec2 faceUV1(const Face &face, const glm::vec3 &baryPosition) const;
     std::optional<glm::vec2> tryFaceUV2(const Face &face, const glm::vec3 &baryPosition) const;
 
@@ -268,6 +303,7 @@ public:
 
 private:
     VertexLayout _vertexLayout;
+    InstanceLayout _instanceLayout {};
     std::vector<Face> _faces;
 
     bool _inited {false};
@@ -279,6 +315,7 @@ private:
     // OpenGL
 
     uint32_t _vboId {0};
+    uint32_t _instanceVboId {0}; /**< only with an instance layout */
     uint32_t _iboId {0};
     uint32_t _vaoId {0};
 

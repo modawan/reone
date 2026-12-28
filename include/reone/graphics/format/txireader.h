@@ -40,10 +40,14 @@ private:
 
     Texture::Features _features;
     State _state {State::None};
-    int _upperLeftCoordCount {0};
-    int _lowerRightCoordCount {0};
+    /** The lines a counted coordinate list still takes. */
+    int _coordLinesLeft {0};
+    /** The coordinate list runs to a line starting with "endlist" rather than a count. */
+    bool _coordsToEndList {false};
 
     void processLine(const std::vector<std::string> &tokens);
+    void beginCoords(State state, const std::vector<std::string> &tokens);
+    void processCoordLine(const std::vector<std::string> &tokens);
     Texture::Blending parseBlending(const std::string &s) const;
 };
 

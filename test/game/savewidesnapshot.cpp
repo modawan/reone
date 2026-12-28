@@ -1,5 +1,7 @@
 /* Copyright (c) 2026 The reone project contributors */
 
+#include <numeric>
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -129,6 +131,8 @@ RichState configureRich(Game &game, bool tsl) {
     state.selectedPlanet = 4;
     state.mapDisabled = true;
     state.regenerationDisabled = true;
+    state.itemCostMultipliers["g_i_medeqpmnt01"] = 3.0f;
+    state.baseItemCostMultipliers = {1.0f, 2.0f};
     // The party-state message lists are the game's message log.
     game.messageLog().addDialog("Carth", "We should go.");
     game.messageLog().add(5, MessageLog::Style::Normal, "Feedback");
@@ -147,12 +151,12 @@ RichState configureRich(Game &game, bool tsl) {
     game.party().giveGold(1234);
     game.party().setXP(4321);
     Party::PazaakCardCounts cards {};
-    const size_t cardCount = tsl ? Party::kK2PazaakCardCount
-                                 : Party::kK1PazaakCardCount;
-    for (size_t i = 0; i < cardCount; ++i) cards[i] = static_cast<int>(i % 4);
+    const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+    for (size_t i = 0; i < cardTypes; ++i)
+        cards[i] = static_cast<int>(i % 4);
     Party::PazaakSideDeck sideDeck;
     sideDeck.fill(-1);
-    game.party().setPazaakData(cards, sideDeck, cardCount);
+    game.party().setPazaakData(cards, sideDeck, cardTypes);
 
     result.npc = game.newCreature();
     // A companion: real NPCs come from records carrying IsPC 0.
@@ -298,19 +302,19 @@ std::shared_ptr<Gff> freshNewGamePartyTable(GameID gameId) {
         saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
 }
 
+// A party table's Pazaak lists as a save holds them: a count of each card
+// type, then a byte that is not a card.
 std::shared_ptr<Gff> savedPazaakTable(
-    size_t cardCount,
+    size_t cardTypes,
     int firstCardCount,
-    int ninthCardCount) {
+    int ninthCardCount,
+    uint32_t trailer = 0) {
     std::vector<std::shared_ptr<Gff>> cards;
-    for (size_t card = 0; card < cardCount; ++card) {
-        int count = card == 0 ? firstCardCount
-                              : card == 8 ? ninthCardCount : 0;
-        cards.push_back(
-            Gff::Builder()
-                .field(Gff::Field::newByte("PT_PAZAAKCOUNT", count))
-                .build());
+    for (size_t card = 0; card < cardTypes; ++card) {
+        int count = card == 0 ? firstCardCount : (card == 8 ? ninthCardCount : 0);
+        cards.push_back(Gff::Builder().field(Gff::Field::newInt("PT_PAZAAKCOUNT", count)).build());
     }
+    cards.push_back(Gff::Builder().field(Gff::Field::newByte("PT_PAZAAKCOUNT", trailer)).build());
     std::vector<std::shared_ptr<Gff>> sideDeck;
     for (size_t slot = 0; slot < Party::kK1PazaakSideDeckSize; ++slot) {
         sideDeck.push_back(
@@ -368,13 +372,33 @@ TEST(SaveWideSnapshot, fresh_k1_party_has_saveable_title_defaults) {
     ASSERT_TRUE(party);
     const auto &cards = party->getList("PT_PAZAAKCARDS");
     const auto &sideDeck = party->getList("PT_PAZSIDELIST");
-    ASSERT_EQ(Party::kK1PazaakCardCount, cards.size());
+    ASSERT_EQ(Party::kK1PazaakCardTypes + 1, cards.size());
     ASSERT_EQ(Party::kK1PazaakSideDeckSize, sideDeck.size());
-    for (size_t card = 0; card < cards.size(); ++card) {
+    for (size_t card = 0; card < Party::kK1PazaakCardTypes; ++card) {
         EXPECT_EQ(card < 5 ? 2 : 0, cards[card]->getInt("PT_PAZAAKCOUNT"));
     }
+    EXPECT_EQ(party->getUint("PT_CHEAT_USED"), cards.back()->getUint("PT_PAZAAKCOUNT"));
     for (const auto &slot : sideDeck) {
         EXPECT_EQ(-1, slot->getInt("PT_PAZSIDECARD"));
+    }
+}
+
+// A game started here has loaded no multipliers, and saves a neutral one for
+// each base item in either game.
+TEST(SaveWideSnapshot, fresh_k1_party_saves_a_neutral_cost_multiplier_for_each_base_item) {
+    auto party = freshNewGamePartyTable(GameID::KotOR);
+
+    ASSERT_TRUE(party);
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    const auto baseItems = testEngine().resourceModule().twoDas().get("baseitems");
+    ASSERT_TRUE(baseItems);
+    ASSERT_GT(baseItems->getRowCount(), 0);
+    ASSERT_EQ(static_cast<size_t>(baseItems->getRowCount()), multipliers.size());
+    for (const auto &multiplier : multipliers) {
+        EXPECT_EQ(1.0f, multiplier->getFloat("PT_COST_MULT_VAL"));
+        // The switches go with them in TSL alone.
+        EXPECT_FALSE(multiplier->has("PT_DISABLEMAP"));
+        EXPECT_FALSE(multiplier->has("PT_DISABLEREGEN"));
     }
 }
 
@@ -384,14 +408,30 @@ TEST(SaveWideSnapshot, fresh_k2_party_has_saveable_title_defaults) {
     ASSERT_TRUE(party);
     const auto &cards = party->getList("PT_PAZAAKCARDS");
     const auto &sideDeck = party->getList("PT_PAZSIDELIST");
-    ASSERT_EQ(Party::kK2PazaakCardCount, cards.size());
+    ASSERT_EQ(Party::kK2PazaakCardTypes + 1, cards.size());
     ASSERT_EQ(Party::kK1PazaakSideDeckSize, sideDeck.size());
-    for (size_t card = 0; card < cards.size(); ++card) {
+    for (size_t card = 0; card < Party::kK2PazaakCardTypes; ++card) {
         EXPECT_EQ(card < 5 ? 2 : 0, cards[card]->getInt("PT_PAZAAKCOUNT"));
     }
+    EXPECT_EQ(party->getUint("PT_CHEAT_USED"), cards.back()->getUint("PT_PAZAAKCOUNT"));
     for (const auto &slot : sideDeck) {
         EXPECT_EQ(-1, slot->getInt("PT_PAZSIDECARD"));
     }
+    // A neutral cost multiplier for each base item, the last carrying the map
+    // and regeneration switches, both off.
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    const auto baseItems = testEngine().resourceModule().twoDas().get("baseitems");
+    ASSERT_TRUE(baseItems);
+    ASSERT_EQ(static_cast<size_t>(baseItems->getRowCount()), multipliers.size());
+    for (const auto &multiplier : multipliers) {
+        EXPECT_EQ(1.0f, multiplier->getFloat("PT_COST_MULT_VAL"));
+    }
+    EXPECT_EQ(Gff::FieldType::Int, multipliers.back()->fieldType("PT_DISABLEMAP"));
+    EXPECT_EQ(0, multipliers.back()->getInt("PT_DISABLEMAP"));
+    EXPECT_EQ(Gff::FieldType::Int, multipliers.back()->fieldType("PT_DISABLEREGEN"));
+    EXPECT_EQ(0, multipliers.back()->getInt("PT_DISABLEREGEN"));
+    EXPECT_FALSE(party->has("PT_DISABLEMAP"));
+    EXPECT_FALSE(party->has("PT_DISABLEREGEN"));
 }
 
 TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
@@ -399,7 +439,7 @@ TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
     configureReputes(engine);
     StubConsole console;
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
-    auto party = savedPazaakTable(Party::kK1PazaakCardCount, 7, 3);
+    auto party = savedPazaakTable(Party::kK1PazaakCardTypes, 7, 3);
 
     game.party().reset();
     TestGameModule::deserializePartyTable(game, *party);
@@ -417,7 +457,7 @@ TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
     auto roundTripped = readGff(
         saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
     ASSERT_EQ(
-        Party::kK1PazaakCardCount,
+        Party::kK1PazaakCardTypes + 1,
         roundTripped->getList("PT_PAZAAKCARDS").size());
     EXPECT_EQ(
         7,
@@ -427,6 +467,75 @@ TEST(SaveWideSnapshot, restored_pazaak_state_remains_authoritative) {
         3,
         roundTripped->getList("PT_PAZAAKCARDS")[8]->getInt(
             "PT_PAZAAKCOUNT"));
+    // Every count is an integer field but the last entry's, which is a byte.
+    EXPECT_EQ(Gff::FieldType::Int,
+              roundTripped->getList("PT_PAZAAKCARDS").front()->fieldType("PT_PAZAAKCOUNT"));
+    EXPECT_EQ(Gff::FieldType::Byte,
+              roundTripped->getList("PT_PAZAAKCARDS").back()->fieldType("PT_PAZAAKCOUNT"));
+}
+
+// The entry after the counts says whether a cheat was used, as the session
+// has it rather than the loaded table, and is never a card.
+TEST(SaveWideSnapshot, pazaak_list_ends_with_the_session_cheat_flag) {
+    auto &engine = testEngine();
+    configureReputes(engine);
+    StubConsole console;
+    for (GameID gameId : {GameID::KotOR, GameID::TSL}) {
+        const bool tsl = gameId == GameID::TSL;
+        const size_t cardTypes = tsl ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+        for (uint8_t cheatUsed : {0, 1}) {
+            SCOPED_TRACE(std::string(tsl ? "TSL" : "KotOR") + " cheat " + std::to_string(cheatUsed));
+            Game game(gameId, "", engine.options(), engine.services(), console);
+            game.party().reset();
+            // A count needs more than a byte.
+            auto loaded = savedPazaakTable(cardTypes, 300, 3, cheatUsed ? 0 : 1);
+            TestGameModule::deserializePartyTable(game, *loaded);
+            ASSERT_TRUE(game.party().hasValidPazaakData());
+            EXPECT_EQ(cardTypes, game.party().pazaakCardTypes());
+            const auto &counts = game.party().pazaakCardCounts();
+            EXPECT_EQ(300 + 3, std::accumulate(counts.begin(), counts.end(), 0));
+
+            const std::string module = tsl ? "001ebo" : "end_m01aa";
+            TestGameModule::configureModuleSnapshot(game, game.newArea(), game.newCreature(), module, module);
+            auto input = metadata(tsl);
+            input.cheatUsed = cheatUsed;
+            auto saved = SaveWideSnapshotBuilder(game, input).build();
+
+            ASSERT_TRUE(saved) << saved.message;
+            auto party = readGff(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
+            const auto cards = party->getList("PT_PAZAAKCARDS");
+            ASSERT_EQ(cardTypes + 1, cards.size());
+            for (size_t card = 0; card < cardTypes; ++card) {
+                EXPECT_EQ(Gff::FieldType::Int, cards[card]->fieldType("PT_PAZAAKCOUNT"));
+            }
+            EXPECT_EQ(300, cards[0]->getInt("PT_PAZAAKCOUNT"));
+            EXPECT_EQ(3, cards[8]->getInt("PT_PAZAAKCOUNT"));
+            EXPECT_EQ(Gff::FieldType::Byte, cards.back()->fieldType("PT_PAZAAKCOUNT"));
+            EXPECT_EQ(cheatUsed, cards.back()->getUint("PT_PAZAAKCOUNT"));
+            EXPECT_EQ(cheatUsed, party->getUint("PT_CHEAT_USED"));
+        }
+    }
+}
+
+// A side deck that takes more copies of a card than the collection holds is
+// refused, whatever the entry after the counts holds.
+TEST(SaveWideSnapshot, pazaak_side_deck_beyond_the_collection_is_refused) {
+    auto &engine = testEngine();
+    StubConsole console;
+    for (GameID gameId : {GameID::KotOR, GameID::TSL}) {
+        const size_t cardTypes = gameId == GameID::TSL ? Party::kK2PazaakCardTypes : Party::kK1PazaakCardTypes;
+        for (int owned : {9, 10}) {
+            SCOPED_TRACE(std::string(gameId == GameID::TSL ? "TSL" : "KotOR") + " owning " + std::to_string(owned));
+            Game game(gameId, "", engine.options(), engine.services(), console);
+            game.party().reset();
+            auto table = savedPazaakTable(cardTypes, owned, 0, 1);
+            for (const auto &slot : table->getList("PT_PAZSIDELIST")) {
+                replaceSaveField(*slot, Gff::Field::newInt("PT_PAZSIDECARD", 0));
+            }
+            TestGameModule::deserializePartyTable(game, *table);
+            EXPECT_EQ(owned >= 10, game.party().hasValidPazaakData());
+        }
+    }
 }
 
 TEST(SaveWideSnapshot, rich_k1_round_trips_all_common_state_and_shadows) {
@@ -468,13 +577,22 @@ TEST(SaveWideSnapshot, rich_k1_round_trips_all_common_state_and_shadows) {
     EXPECT_EQ(party->getList("JNL_Entries").size(), 1);
     EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
     EXPECT_FALSE(party->has("PT_INFLUENCE"));
+    // KotOR saves the base items' cost multipliers too, but no switches with them.
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    ASSERT_EQ(2, multipliers.size());
+    EXPECT_EQ(1.0f, multipliers[0]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(2.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_FALSE(multipliers[1]->has("PT_DISABLEMAP"));
     Game loaded(GameID::KotOR, "", engine.options(), engine.services(), console);
     TestGameModule::deserializePartyTable(loaded, *party);
     EXPECT_EQ(loaded.party().persistedState().playedSeconds, 56266u);
+    EXPECT_EQ(loaded.party().persistedState().itemCostMultipliers,
+              (std::map<std::string, float> {{"g_i_medeqpmnt01", 3.0f}}));
+    EXPECT_EQ(loaded.party().persistedState().baseItemCostMultipliers, (std::vector<float> {1.0f, 2.0f}));
     ASSERT_EQ(loaded.party().persistedState().memberIds.size(), 1);
     EXPECT_EQ(loaded.party().persistedState().memberIds[0], 0);
     EXPECT_EQ(loaded.party().persistedState().leader, 0);
-    EXPECT_EQ(loaded.party().pazaakCardCount(), 19);
+    EXPECT_EQ(loaded.party().pazaakCardTypes(), Party::kK1PazaakCardTypes);
     loaded.setGlobalBoolean("stale_from_a", true);
     TestGameModule::deserializeGlobalVariables(loaded, *globals);
     EXPECT_FALSE(loaded.globalBooleans().count("stale_from_a"));
@@ -684,24 +802,70 @@ TEST(SaveWideSnapshot, rich_k2_writes_title_specific_party_pc_puppet_and_nfo) {
     rich.player->attributes().addClassLevels(soldier.get(), 1);
     rich.player->attributes().setAbilityScore(Ability::Constitution, 10);
     TestGameModule::setLevelHitDice(*rich.player, {40});
+    // A loaded table: its last cost multiplier takes the switches and the
+    // game's own pending status reports. Switches and forfeit conditions on the
+    // table itself, where an earlier save of ours put them, go.
+    auto firstMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 1.0f)).build();
+    auto raisedMultiplier = Gff::Builder().type(7).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 3.0f)).build();
+    auto lastMultiplier = Gff::Builder().type(0).field(Gff::Field::newFloat("PT_COST_MULT_VAL", 0.5f)).field(Gff::Field::newInt("PT_DISABLEMAP", 0)).field(Gff::Field::newInt("PT_DISABLEREGEN", 1)).field(Gff::Field::newByte("LEVELUPSOUND", 1)).build();
+    auto partyShadow = Gff::Builder().type(0xffffffff).field(Gff::Field::newCExoString("FutureParty", "party-shadow")).field(Gff::Field::newInt("PT_DISABLEMAP", 0)).field(Gff::Field::newInt("PT_DISABLEREGEN", 1)).field(Gff::Field::newInt("FORFEITCONDS", 9)).field(Gff::Field::newInt("FORFEITVIOL", 9)).field(Gff::Field::newList("PT_COST_MULT_LIS", {firstMultiplier, raisedMultiplier, lastMultiplier})).build();
+    game.captureSaveResourceShadow({SaveResourceKind::PartyTable, {}}, *partyShadow);
+    // The map is disabled and regeneration is not, unlike the loaded table.
+    game.party().setHealthRegenerationDisabled(false);
+    game.party().setForfeitConditions(5);
+    game.party().setLastForfeitViolation(4);
 
     auto saved = SaveWideSnapshotBuilder(game, metadata(true)).build();
 
     ASSERT_TRUE(saved) << saved.message;
     auto party = readGff(saved.snapshot->looseSlotResources.at({"partytable", ResType::Res}));
+    // The switches are in the last cost multiplier and the forfeit conditions
+    // in the side deck's last entry; neither is on the table.
+    for (const char *field : {"PT_DISABLEMAP", "PT_DISABLEREGEN", "FORFEITCONDS", "FORFEITVIOL"}) {
+        EXPECT_FALSE(party->has(field)) << field;
+    }
+    EXPECT_EQ(party->getString("FutureParty"), "party-shadow");
+    const auto multipliers = party->getList("PT_COST_MULT_LIS");
+    ASSERT_EQ(3, multipliers.size());
+    // The party's multipliers go into the loaded entries, which keep the rest.
+    EXPECT_EQ(1.0f, multipliers[0]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(2.0f, multipliers[1]->getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(7u, multipliers[1]->type());
+    const auto &lastSaved = *multipliers[2];
+    std::vector<std::string> lastLabels;
+    for (const auto &field : lastSaved.fields()) {
+        lastLabels.push_back(field.label);
+    }
+    EXPECT_EQ((std::vector<std::string> {"PT_COST_MULT_VAL", "PT_DISABLEMAP", "PT_DISABLEREGEN", "LEVELUPSOUND",
+                                         "DISPLAYSPENDING", "ITEMRECEIVED", "ITEMLOST", "JOURNAL", "LIGHTSHIFT",
+                                         "DARKSHIFT", "CREDITS", "CREDITSNET", "XP", "STEALTHXP", "SOUNDPENDING",
+                                         "NEWQUESTSOUND", "COMPLETESOUND", "DARKALIGNSOUND", "LIGHTALIGNSOUND",
+                                         "SUPPRESSED", "INFGAIN", "INFLOST", "MAXFPGAIN", "MAXFPLOST"}),
+              lastLabels);
+    EXPECT_EQ(0.5f, lastSaved.getFloat("PT_COST_MULT_VAL"));
+    EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEMAP"));
+    EXPECT_EQ(1, lastSaved.getInt("PT_DISABLEMAP"));
+    EXPECT_EQ(Gff::FieldType::Int, lastSaved.fieldType("PT_DISABLEREGEN"));
+    EXPECT_EQ(0, lastSaved.getInt("PT_DISABLEREGEN"));
+    EXPECT_EQ(0u, lastSaved.getUint("LEVELUPSOUND"));
+    EXPECT_EQ(5, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITCONDS"));
+    EXPECT_EQ(4, party->getList("PT_PAZSIDELIST").back()->getInt("FORFEITVIOL"));
     EXPECT_EQ(party->getList("PT_AVAIL_NPCS").size(), 12);
     EXPECT_EQ(party->getList("PT_PAZAAKCARDS").size(), 24);
     EXPECT_EQ(party->getList("PT_AVAIL_PUPS").size(), 3);
     EXPECT_EQ(party->getList("PT_INFLUENCE").size(), 12);
     EXPECT_EQ(party->getUint("PT_ITEM_COMPONEN"), 41u);
     EXPECT_EQ(party->getUint("PT_ITEM_CHEMICAL"), 17u);
-    EXPECT_TRUE(party->getBool("PT_DISABLEMAP"));
     EXPECT_EQ(party->getList("PT_COM_MSG_LIST").size(), 1);
     Game loaded(GameID::TSL, "", engine.options(), engine.services(), console);
     TestGameModule::deserializePartyTable(loaded, *party);
     EXPECT_EQ(loaded.party().persistedState().influence[0], 73);
     EXPECT_TRUE(loaded.party().persistedState().puppetAvailable[0]);
-    EXPECT_EQ(loaded.party().pazaakCardCount(), 24);
+    EXPECT_EQ(loaded.party().pazaakCardTypes(), Party::kK2PazaakCardTypes);
+    EXPECT_TRUE(loaded.party().isMapDisabled());
+    EXPECT_FALSE(loaded.party().isHealthRegenerationDisabled());
+    EXPECT_EQ(5, loaded.party().forfeitConditions());
+    EXPECT_EQ(4, loaded.party().lastForfeitViolation());
 
     ASSERT_TRUE(saved.snapshot->outerWorkingResources.count({"pc", ResType::Utc}));
     ASSERT_TRUE(saved.snapshot->outerWorkingResources.count({"availpup0", ResType::Utc}));
@@ -778,7 +942,7 @@ TEST(SaveWideSnapshot,
     Party::PazaakCardCounts cards {};
     Party::PazaakSideDeck sideDeck;
     sideDeck.fill(-1);
-    game.party().setPazaakData(cards, sideDeck, Party::kK2PazaakCardCount);
+    game.party().setPazaakData(cards, sideDeck, Party::kK2PazaakCardTypes);
     game.party().setActualPlayer(canonical);
     ASSERT_TRUE(game.party().addAvailableMember(8, controlled));
     game.party().clear();
@@ -815,9 +979,6 @@ TEST(SaveWideSnapshot,
     EXPECT_CALL(engine.resourceModule().twoDas(), get("appearance"))
         .WillRepeatedly(Return(makeRoundTripAppearanceTable()));
     EXPECT_CALL(engine.resourceModule().models(), get(_)).Times(AnyNumber());
-    EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits),
-                getTextureByAppearance(_))
-        .Times(AnyNumber());
     EXPECT_CALL(
         engine.resourceModule().director(),
         findSaveWorking(ResourceId("availnpc8", ResType::Utc)))

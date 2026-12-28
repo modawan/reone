@@ -41,6 +41,12 @@ public:
         _resRef = guiResRef("journal");
     }
 
+    /**
+     * The journal opens in the sort last chosen; after a quest arrived or
+     * moved on, in order received for this opening alone, unless the lists
+     * are swapped while it shows.
+     */
+    void open();
     /** Reload the quest list from the journal. */
     void refresh();
     /** The quests the player read while the journal was shown are no longer new. */
@@ -59,6 +65,9 @@ private:
         /** By planet number, the highest first. */
         Planet,
     };
+
+    /** The sort after the given one, from the last back to the first. */
+    static Sort nextSort(Sort sort);
 
     struct Controls {
         std::shared_ptr<gui::Button> BTN_EXIT;
@@ -80,30 +89,61 @@ private:
         std::shared_ptr<gui::ListBox> LB_ITEMS;
     };
 
+    struct QuestItemsControls {
+        std::shared_ptr<gui::Button> BTN_BACK;
+        std::shared_ptr<gui::Label> LBL_TITLE;
+        std::shared_ptr<gui::ListBox> LB_ITEMS;
+        std::shared_ptr<gui::ListBox> LB_ITEM_DESCRIPTION;
+    };
+
     struct Row {
         const Journal::Quest *quest;
         const resource::JRL::Category *category;
+        /** The quest's name as the journal holds it, which the name sort compares. */
         std::string name;
     };
 
     Controls _controls;
+    /** The sort shown. */
     Sort _sort {Sort::OrderReceived};
-    /** The list shows the completed quests rather than the active ones. */
+    /**
+     * The list shows the completed quests rather than the active ones, as
+     * the journal last showed (Journal::showsCompleted).
+     */
     bool _showCompleted {false};
     /** The plot ID of the quest whose entry is shown; empty for none. */
     std::string _shownQuest;
     /** The plot IDs of the quests read while the journal is shown. */
     std::vector<std::string> _readQuests;
 
+    std::shared_ptr<gui::IGUI> _questItemsGUI;
+    QuestItemsControls _questItemsControls;
+    /** The descriptions of the quest items listed, row by row. */
+    std::vector<std::string> _questItemDescriptions;
+
     void onGUILoaded() override;
     void setSort(Sort sort);
     static void sortRows(std::vector<Row> &rows, Sort sort);
-    /** Show the completed quests in place of the active ones, or the other way round. */
+    /**
+     * Show the completed quests in place of the active ones, or the other way
+     * round; later openings keep the sort shown.
+     */
     void swapQuests();
     /** Name the list shown and its sort on the title, the swap and the sort buttons. */
     void updateListControls();
 
     void refreshEntryText(const std::string &plotId);
+    /** The pointer leaving the quest list leaves the quest shown. */
+    void onSelectionChanged(const std::string &control, bool selected) override;
+    /** The quest shown is left: in TSL a new quest's row stops looking new. */
+    void leaveShownQuest();
+
+    /** Load KotOR's quest items panel with the journal, and wire its list and Back button. */
+    void loadQuestItemsPanel();
+    /** List the player's quest items, the first selected and described. */
+    void openQuestItemsPanel();
+    void showQuestItemDescription(int row);
+    void onEntered(const std::string &control) override;
 
     void bindControls() {
         _controls.BTN_EXIT = findControl<gui::Button>("BTN_EXIT");

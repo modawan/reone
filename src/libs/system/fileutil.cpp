@@ -83,8 +83,9 @@ static std::optional<std::filesystem::path> resolveComponentIgnoreCase(
             candidates += candidate.filename().string();
         }
         warn("Ambiguous case-insensitive lookup of '" + name + "' in " +
-             dir.string() + ": " + candidates + " differ only by case; using '" +
-             folded.front().filename().string() + "'");
+                 dir.string() + ": " + candidates + " differ only by case; using '" +
+                 folded.front().filename().string() + "'",
+             LogChannel::Resources);
     }
     return folded.front();
 }

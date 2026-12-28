@@ -233,6 +233,12 @@ EffectApplicationResult BeamEffect::onApply(Object &object, EffectInstance &inst
     if (!showsBeam) {
         return EffectApplicationResult::Retained;
     }
+    // A beam whose effector is gone shows nothing, and isn't restored on a
+    // load, where a record with no effector shows from its creator.
+    if (!instance.restoring && !instance.boundObjectParameter(0)) {
+        instance.skipOnLoad = true;
+        return EffectApplicationResult::Retained;
+    }
     auto visual = std::make_shared<VisualEffect>(instance.integerParameter(0), instance.integerParameter(2) != 0, object.services());
     auto child = instance.linkedChild(visual);
     child.setIntegerParameter(1, instance.integerParameter(1));
@@ -245,19 +251,10 @@ EffectApplicationResult BeamEffect::onApply(Object &object, EffectInstance &inst
     return EffectApplicationResult::Retained;
 }
 
-EffectApplicationResult BodyFuelEffect::onApply(Object &object, EffectInstance &) {
-    // The record is kept on any object; only a creature refills at the end of
-    // its round.
-    if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->setBodyFuel(true);
-    }
+EffectApplicationResult BodyFuelEffect::onApply(Object &, EffectInstance &) {
+    // A marker: the creature's round refills its Force points and casting
+    // pays in vitality while it lasts.
     return EffectApplicationResult::Retained;
-}
-
-void BodyFuelEffect::onRemove(Object &object, const EffectInstance &) {
-    if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->setBodyFuel(false);
-    }
 }
 
 EffectApplicationResult ForceBodyEffect::onApply(Object &object, EffectInstance &) {
@@ -353,7 +350,7 @@ EffectApplicationResult ForceSightEffect::onApply(Object &, EffectInstance &) {
 
 EffectApplicationResult FuryEffect::onApply(Object &object, EffectInstance &instance) {
     if (auto *creature = dyn_cast<Creature>(&object)) {
-        creature->applyFuryState(instance.spellId);
+        creature->applyFuryState(instance.spellId, instance.restoring);
     }
     return EffectApplicationResult::Retained;
 }
@@ -399,8 +396,13 @@ void LightsaberThrowEffect::onRemove(Object &object, const EffectInstance &) {
     }
 }
 
-EffectApplicationResult PsychicStaticEffect::onApply(Object &object, EffectInstance &) {
-    // The record is kept; applying it changes nothing else.
+EffectApplicationResult PsychicStaticEffect::onApply(Object &object, EffectInstance &instance) {
+    // The creature is confused for as long as the static lasts.
+    if (isa<Creature>(&object)) {
+        auto state = instance.linkedChild(std::make_shared<CreatureStateEffect>(CreatureState::Confusion));
+        state.markGeneratedForLoad();
+        object.applyEffect(std::move(state));
+    }
     return EffectApplicationResult::Retained;
 }
 

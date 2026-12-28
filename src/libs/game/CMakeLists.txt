@@ -68,6 +68,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/animations.h
     ${GAME_INCLUDE_DIR}/animationutil.h
     ${GAME_INCLUDE_DIR}/areamusicplayer.h
+    ${GAME_INCLUDE_DIR}/musictrack.h
     ${GAME_INCLUDE_DIR}/attack.h
     ${GAME_INCLUDE_DIR}/camerastyle.h
     ${GAME_INCLUDE_DIR}/camerastyles.h
@@ -189,6 +190,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/galaxymapstate.h
     ${GAME_INCLUDE_DIR}/game.h
     ${GAME_INCLUDE_DIR}/globalfade.h
+    ${GAME_INCLUDE_DIR}/helditems.h
     ${GAME_INCLUDE_DIR}/itemdescription.h
     ${GAME_INCLUDE_DIR}/presentationgui.h
     ${GAME_INCLUDE_DIR}/gui.h
@@ -204,6 +206,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/chargen/iconselection.h
     ${GAME_INCLUDE_DIR}/gui/chargen/levelup.h
     ${GAME_INCLUDE_DIR}/gui/chargen/nameentry.h
+    ${GAME_INCLUDE_DIR}/gui/chargen/panel.h
     ${GAME_INCLUDE_DIR}/gui/chargen/portraitselect.h
     ${GAME_INCLUDE_DIR}/gui/chargen/powers.h
     ${GAME_INCLUDE_DIR}/gui/chargen/quick.h
@@ -285,6 +288,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/generated/upgradeitems.h
     ${GAME_INCLUDE_DIR}/gui/generated/upgradesel.h
     ${GAME_INCLUDE_DIR}/gui/hud.h
+    ${GAME_INCLUDE_DIR}/gui/idlecycle.h
     ${GAME_INCLUDE_DIR}/gui/ingamehost.h
     ${GAME_INCLUDE_DIR}/gui/ingame.h
     ${GAME_INCLUDE_DIR}/gui/ingame/abilities.h
@@ -302,8 +306,10 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/gui/map.h
     ${GAME_INCLUDE_DIR}/gui/partyselect.h
     ${GAME_INCLUDE_DIR}/gui/pazaak.h
+    ${GAME_INCLUDE_DIR}/gui/portraitmarks.h
     ${GAME_INCLUDE_DIR}/gui/saveload.h
     ${GAME_INCLUDE_DIR}/gui/selectoverlay.h
+    ${GAME_INCLUDE_DIR}/gui/skillinfobox.h
     ${GAME_INCLUDE_DIR}/gui/sounds.h
     ${GAME_INCLUDE_DIR}/gui/statussummary.h
     ${GAME_INCLUDE_DIR}/gui/store.h
@@ -315,6 +321,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/minigame.h
     ${GAME_INCLUDE_DIR}/minigameview.h
     ${GAME_INCLUDE_DIR}/modulesnapshot.h
+    ${GAME_INCLUDE_DIR}/loadscreenhints.h
     ${GAME_INCLUDE_DIR}/saveslotpublisher.h
     ${GAME_INCLUDE_DIR}/savewidesnapshot.h
     ${GAME_INCLUDE_DIR}/object.h
@@ -348,9 +355,11 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/player.h
     ${GAME_INCLUDE_DIR}/portrait.h
     ${GAME_INCLUDE_DIR}/portraits.h
+    ${GAME_INCLUDE_DIR}/positionlog.h
     ${GAME_INCLUDE_DIR}/projectiles.h
     ${GAME_INCLUDE_DIR}/reputes.h
     ${GAME_INCLUDE_DIR}/room.h
+    ${GAME_INCLUDE_DIR}/rosterbrowse.h
     ${GAME_INCLUDE_DIR}/savedgame.h
     ${GAME_INCLUDE_DIR}/saveprovenance.h
     ${GAME_INCLUDE_DIR}/savedruntime.h
@@ -389,6 +398,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/animations.cpp
     ${GAME_SOURCE_DIR}/animationutil.cpp
     ${GAME_SOURCE_DIR}/areamusicplayer.cpp
+    ${GAME_SOURCE_DIR}/musictrack.cpp
     ${GAME_SOURCE_DIR}/attack.cpp
     ${GAME_SOURCE_DIR}/camerastyles.cpp
     ${GAME_SOURCE_DIR}/castspell.cpp
@@ -438,6 +448,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/chargen/iconselection.cpp
     ${GAME_SOURCE_DIR}/gui/chargen/levelup.cpp
     ${GAME_SOURCE_DIR}/gui/chargen/nameentry.cpp
+    ${GAME_SOURCE_DIR}/gui/chargen/panel.cpp
     ${GAME_SOURCE_DIR}/gui/chargen/portraitselect.cpp
     ${GAME_SOURCE_DIR}/gui/chargen/powers.cpp
     ${GAME_SOURCE_DIR}/gui/chargen/quick.cpp
@@ -454,6 +465,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/dialog.cpp
     ${GAME_SOURCE_DIR}/gui/galaxymap.cpp
     ${GAME_SOURCE_DIR}/gui/hud.cpp
+    ${GAME_SOURCE_DIR}/gui/idlecycle.cpp
     ${GAME_SOURCE_DIR}/gui/ingame/abilities.cpp
     ${GAME_SOURCE_DIR}/gui/ingame/character.cpp
     ${GAME_SOURCE_DIR}/gui/ingame/equip.cpp
@@ -472,8 +484,10 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gui/map.cpp
     ${GAME_SOURCE_DIR}/gui/partyselect.cpp
     ${GAME_SOURCE_DIR}/gui/pazaak.cpp
+    ${GAME_SOURCE_DIR}/gui/portraitmarks.cpp
     ${GAME_SOURCE_DIR}/gui/saveload.cpp
     ${GAME_SOURCE_DIR}/gui/selectoverlay.cpp
+    ${GAME_SOURCE_DIR}/gui/skillinfobox.cpp
     ${GAME_SOURCE_DIR}/gui/sounds.cpp
     ${GAME_SOURCE_DIR}/gui/statussummary.cpp
     ${GAME_SOURCE_DIR}/gui/store.cpp
@@ -515,11 +529,13 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/pathfinder.cpp
     ${GAME_SOURCE_DIR}/player.cpp
     ${GAME_SOURCE_DIR}/portraits.cpp
+    ${GAME_SOURCE_DIR}/positionlog.cpp
     ${GAME_SOURCE_DIR}/projectiles.cpp
     ${GAME_SOURCE_DIR}/reputes.cpp
     ${GAME_SOURCE_DIR}/saveprovenance.cpp
     ${GAME_SOURCE_DIR}/savedruntime.cpp
     ${GAME_SOURCE_DIR}/room.cpp
+    ${GAME_SOURCE_DIR}/rosterbrowse.cpp
     ${GAME_SOURCE_DIR}/script/routine/argutil.cpp
     ${GAME_SOURCE_DIR}/script/routine/impl/action.cpp
     ${GAME_SOURCE_DIR}/script/routine/impl/effect.cpp

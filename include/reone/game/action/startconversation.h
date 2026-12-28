@@ -70,9 +70,9 @@ public:
     std::optional<SavedActionRecord> saveFacingState() const override;
     /**
      * A saved StartConversation command, with whether its speaker has set off
-     * toward the partner and the companion that handed it on; none once the
-     * one talked to is gone, or when the dialog name or the private flag is
-     * not one a command carries.
+     * toward the partner and the leader whose place the player character
+     * takes; none once the one talked to is gone, or when the dialog name or
+     * the private flag is not one a command carries.
      */
     static std::shared_ptr<Action> restore(const SavedActionRecord &record, Game &game);
 
@@ -95,30 +95,44 @@ private:
     bool _dontClearAllActions;
     bool _admitted {false};
     GlobalFade::DialogTicket _fadeDialog;
-    /** The companion that handed this conversation to the player character. */
+    /**
+     * The leader whose place the player character takes as a party member
+     * hands this conversation to it.
+     */
     std::shared_ptr<Creature> _transferredFrom;
+    /**
+     * The player's input is shut off for this hand-off, until it is taken
+     * over or ends. Not saved: a load gives the input back.
+     */
+    bool _holdsPlayerInput {false};
     /** Whether the speaker has set off toward the partner. */
     bool _approaching {false};
     /**
      * The point of the walk under way, halfway from where the speaker set out
-     * to the partner's use point. Not saved: a restored approach sets out
-     * afresh unless the partner is within ten metres.
+     * to the partner's use point, or that use point when no path leads
+     * halfway. Not saved: a restored approach sets out afresh unless the
+     * partner is within ten metres.
      */
     std::optional<glm::vec3> _walkPoint;
     /** The range the walk under way closes to: the partner's use range and a metre. */
     float _walkRange {0.0f};
-    /** The walk heads for the partner's use point: no way was found to the point halfway. */
-    bool _walkingToUsePoint {false};
     /** No way to the partner at all: the request ends. */
     bool _unreachable {false};
 
     /** Brings the speaker close enough to its partner; true once it is. */
     bool approach(Creature &speaker, float dt);
-    /** A companion's conversation goes to the player character instead. */
+    /** A party member other than the player character hands its conversation to it. */
     bool handsOffToPlayer(const std::shared_ptr<Object> &actor) const;
-    void handOffToPlayer(std::shared_ptr<Action> self, Object &actor);
-    /** The player character takes its companion's place; false while the screen still fades. */
-    bool takeOverFromCompanion(Object &actor);
+    /** The party stops and the player character, revived if it is down, is given the conversation. */
+    void handOffToPlayer();
+    /**
+     * The player character takes the conversation over in the leader's place,
+     * facing the one talked to, and takes the lead; false while the screen
+     * still fades.
+     */
+    bool takeOverFromLeader(Object &actor);
+    /** Gives the player's input back if this hand-off shut it off. */
+    void releasePlayerInput();
 };
 
 } // namespace game

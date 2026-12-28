@@ -50,8 +50,8 @@ TEST(PronouncingDictionary, should_load_russian_phonemes_from_stream) {
     auto bytes = ByteBuffer();
     auto ostream = MemoryOutputStream(bytes);
     auto writer = TextWriter(ostream);
-    writer.writeLine(u8"привет p rj i0 vj e1 t");
-    writer.writeLine(u8"мир mj i1 r");
+    writer.writeLine("привет p rj i0 vj e1 t");
+    writer.writeLine("мир mj i1 r");
     auto istream = MemoryInputStream(bytes);
     auto dict = PronouncingDictionary();
 
@@ -59,7 +59,7 @@ TEST(PronouncingDictionary, should_load_russian_phonemes_from_stream) {
     dict.load(istream);
 
     // then
-    auto phonemes = dict.phonemes(u8"привет");
+    auto phonemes = dict.phonemes("привет");
     EXPECT_EQ(phonemes, (std::vector<std::string> {"p", "rj", "i0", "vj", "e1", "t"}));
 }
 
@@ -321,20 +321,20 @@ TEST(LipComposer, should_compose_lip_file_from_text_with_explicit_pauses) {
 TEST(LipComposer, should_compose_lip_file_from_russian_text) {
     // given
     auto wordToPhonemes = PronouncingDictionary::WordPhonemesMap {
-        {u8"all", {
-                      "a", "b", "c", "ch",  //
-                      "d", "e", "f", "g",   //
-                      "h", "i", "j", "k",   //
-                      "l", "m", "n", "o",   //
-                      "p", "r", "s", "sch", //
-                      "sh", "t", "u", "v",  //
-                      "y", "z", "zh"        //
-                  }}};
+        {"all", {
+                    "a", "b", "c", "ch",  //
+                    "d", "e", "f", "g",   //
+                    "h", "i", "j", "k",   //
+                    "l", "m", "n", "o",   //
+                    "p", "r", "s", "sch", //
+                    "sh", "t", "u", "v",  //
+                    "y", "z", "zh"        //
+                }}};
     auto dict = PronouncingDictionary(wordToPhonemes);
     auto composer = LipComposer(dict);
 
     // when
-    auto anim = composer.compose("name", u8"all", 1.0f);
+    auto anim = composer.compose("name", "all", 1.0f);
 
     // then
     EXPECT_TRUE(anim);

@@ -103,11 +103,15 @@ private:
     /** Planet control per planetary.2da row, for the rows the panel authors one. */
     std::map<int, std::shared_ptr<gui::Button>> _planetControls;
 
+    /** The planet preview's room, kept for every planet it shows; none when it does not load. */
+    std::shared_ptr<scene::ModelSceneNode> _planetRoom;
     std::shared_ptr<scene::ModelSceneNode> _galaxyModelNode;
     std::shared_ptr<scene::ModelSceneNode> _planetModelNode;
     /** Preview models are kept once loaded, so revisiting a planet is free. */
     std::map<std::string, std::shared_ptr<scene::ModelSceneNode>> _planetModelNodes;
     std::string _planetModelResRef;
+    /** Whether the preview plays its intro, to turn once the intro is over. */
+    bool _previewIntroPlaying {false};
 
     int _hoveredPlanet {-1};
     bool _accepting {false};
@@ -127,13 +131,15 @@ private:
     std::string planetModelResRef(int row) const;
     void refreshPlanetModel(int row);
     void showPlanetPreview(scene::ModelSceneNode &node);
-    void detachCameras(scene::ModelSceneNode &model);
+    void playPreviewTurn(scene::ModelSceneNode &node);
 
     bool isTravelDestination(int row) const;
     bool isSelectableOnMap(int row) const;
     int lockedOutReason(int row) const;
 
     void applyOpeningSelection(int initialPlanet);
+    /** With no planet chosen, chooses the first one on the map that travel is open to. */
+    void selectFirstOpenPlanetIfNone();
     int adjacentDestination(int from, int step) const;
     void selectAdjacentDestination(int step);
 

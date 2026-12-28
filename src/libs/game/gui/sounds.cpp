@@ -46,6 +46,7 @@ static constexpr int kInventoryDropSoundRow = 11;
 static constexpr int kLevelUpNotifySoundRow = 12;
 static constexpr int kQuestNewNotifySoundRow = 13;
 static constexpr int kQuestCompleteNotifySoundRow = 14;
+static constexpr int kPromptSoundRow = 15;
 static constexpr int kUpgradeSoundRow = 16;
 static constexpr int kDarkSideSoundRow = 17;
 static constexpr int kLightSideSoundRow = 18;
@@ -119,6 +120,10 @@ GUISound GUISounds::getInventoryDrop() const {
 
 GUISound GUISounds::getAlignmentShift(bool light) const {
     return {light ? kLightSideSoundRow : kDarkSideSoundRow};
+}
+
+GUISound GUISounds::getMessageBoxOpened(bool withCancel) const {
+    return {withCancel ? kPromptSoundRow : kErrorSoundRow};
 }
 
 GUISound GUISounds::getPanelAdded() const {

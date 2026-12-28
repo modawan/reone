@@ -136,6 +136,8 @@ enum class SavedSignalEventType : uint16_t {
     /** A trap was disarmed; the caller is the one who disarmed it. */
     Disarmed = 24,
     Used = 25,
+    /** A mine or trap on a door or placeable goes off; see MineSignal. The caller is who it is for. */
+    MineTriggered = 26,
     /** An item was added to or removed from a placeable's inventory. */
     InventoryDisturbed = 27,
     Locked = 28,
@@ -560,7 +562,7 @@ struct SavedRoundClock {
     SavedObjectReference engaged;
     /** The command took over the round from an earlier, finished command. */
     bool joined {false};
-    /** Two creatures take their turns in the round. */
+    /** The round's two creatures are engaged with each other. */
     bool duel {false};
     static SavedRoundClock fromGff(const resource::Gff &, const SerializedIdentityContext &);
     std::shared_ptr<resource::Gff> toGff() const;
@@ -618,7 +620,6 @@ struct SavedProjectile {
     bool clockwise {false};
     float elapsed {0.0f};
     glm::vec3 position {0.0f};
-    glm::vec3 velocity {0.0f};
     glm::vec3 acceleration {0.0f};
     float activationDelay {0.0f};
     float travelRate {0.0f};

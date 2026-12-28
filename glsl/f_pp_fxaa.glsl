@@ -402,5 +402,7 @@ void main() {
         posM.x += pixelOffsetSubpix * lengthSign;
     if (horzSpan)
         posM.y += pixelOffsetSubpix * lengthSign;
-    fragColor = vec4(textureLod(sMainTex, posM, 0.0).rgb, rgbaM.a);
+    // The colour and its alpha are filtered together, so a picture of colours
+    // multiplied by their alpha stays so along its edges.
+    fragColor = textureLod(sMainTex, posM, 0.0);
 }

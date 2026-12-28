@@ -26,35 +26,44 @@ namespace reone {
 
 namespace scene {
 
-void CameraSceneNode::onAbsoluteTransformChanged() {
-    if (_camera) {
-        _camera->setView(_absTransformInv);
+std::shared_ptr<Camera> CameraSceneNode::camera() const {
+    if (!_camera) {
+        return nullptr;
     }
+    if (const glm::mat4 place {absoluteTransform()}; _seesFrom != place) {
+        _seesFrom = place;
+        _camera->setView(glm::inverse(place));
+    }
+    return _camera;
+}
+
+void CameraSceneNode::setCamera(std::shared_ptr<Camera> camera) {
+    _camera = std::move(camera);
+    _seesFrom.reset();
 }
 
 bool CameraSceneNode::isInFrustum(const SceneNode &other) const {
-    if (!_camera) {
+    const auto camera = this->camera();
+    if (!camera) {
         return false;
     }
     if (other.isPoint()) {
-        return _camera->isInFrustum(other.origin());
+        return camera->isInFrustum(other.origin());
     } else {
-        return _camera->isInFrustum(other.aabb() * other.absoluteTransform());
+        return camera->isInFrustum(other.aabb() * other.absoluteTransform());
     }
 }
 
 void CameraSceneNode::setOrthographicProjection(float left, float right, float bottom, float top, float zNear, float zFar) {
     auto camera = std::make_unique<OrthographicCamera>();
     camera->setProjection(left, right, bottom, top, zNear, zFar);
-    camera->setView(_absTransformInv);
-    _camera = std::move(camera);
+    setCamera(std::move(camera));
 }
 
 void CameraSceneNode::setPerspectiveProjection(float fovy, float aspect, float zNear, float zFar) {
     auto camera = std::make_shared<PerspectiveCamera>();
     camera->setProjection(fovy, aspect, zNear, zFar);
-    camera->setView(_absTransformInv);
-    _camera = std::move(camera);
+    setCamera(std::move(camera));
 }
 
 } // namespace scene

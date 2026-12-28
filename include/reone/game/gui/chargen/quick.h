@@ -24,6 +24,8 @@
 #include "../../d20/attributes.h"
 #include "../../gui.h"
 
+#include "panel.h"
+
 namespace reone {
 
 namespace gui {
@@ -53,28 +55,20 @@ CreatureAttributes quickCharacterAttributes(
     const ISkills &skills,
     bool tsl);
 
-class QuickCharacterGeneration : public GameGUI {
+class QuickCharacterGeneration : public CharGenStepPanel {
 public:
+    /** The steps, in order. */
+    static constexpr int kPortraitStep = 0;
+    static constexpr int kNameStep = 1;
+    static constexpr int kPlayStep = 2;
+
     QuickCharacterGeneration(
         CharacterGeneration &charGen,
         Game &game,
         ServicesView &services) :
-        GameGUI(game, services),
-        _charGen(charGen) {
+        CharGenStepPanel(charGen, game, services, false) {
         _resRef = guiResRef("quickpnl");
     }
-
-    void goToNextStep();
-
-    int step() const { return _step; }
-
-    void setStep(int step);
-
-    /**
-     * Shows the current step as current again, its number and name pulsing,
-     * as when the panel returns from one of the steps' screens.
-     */
-    void refreshStep() { doSetStep(_step); }
 
 private:
     struct Controls {
@@ -94,9 +88,6 @@ private:
 
     Controls _controls;
 
-    CharacterGeneration &_charGen;
-    int _step {0};
-
     void onGUILoaded() override;
 
     void bindControls() {
@@ -113,8 +104,6 @@ private:
         _controls.LBL_NUM2 = findControl<gui::Label>("LBL_NUM2");
         _controls.LBL_NUM3 = findControl<gui::Label>("LBL_NUM3");
     }
-
-    void doSetStep(int step);
 };
 
 } // namespace game

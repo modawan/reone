@@ -17,6 +17,8 @@
 
 #pragma once
 
+struct SDL_Cursor;
+
 namespace reone {
 
 namespace graphics {
@@ -48,10 +50,32 @@ public:
         _statistic(statistic) {
     }
 
+    ~Cursor();
+
     void render(float scale);
 
+    /**
+     * Shows the cursor as the system's own cursor instead of drawing it, so
+     * that it moves with the mouse however long a frame takes: its image,
+     * pressed or not, at \p scale window units per texture pixel across and
+     * down, with a copy \p density times as large for a high-density
+     * display, its click point at its top left corner. Once shown, it
+     * changes image when it is pressed or released, without waiting for the
+     * cursor to be drawn.
+     *
+     * @return whether the system cursor shows the image; if it cannot, or
+     *         the image would be larger than 256 pixels a side, the cursor
+     *         is to be drawn
+     */
+    bool showAsSystemCursor(glm::vec2 scale, float density);
+    /**
+     * The system cursor no longer shows the cursor's image: a press or
+     * release leaves it as it is until the cursor is shown again.
+     */
+    void leaveSystemCursor() { _systemShown = false; }
+
     void setPosition(glm::ivec2 position) { _position = std::move(position); }
-    void setPressed(bool pressed) { _pressed = pressed; }
+    void setPressed(bool pressed);
 
 private:
     std::shared_ptr<Texture> _up;
@@ -59,6 +83,14 @@ private:
 
     glm::ivec2 _position {0};
     bool _pressed {false};
+
+    /** The system cursors of the two images, made at the scale and density last asked for. */
+    SDL_Cursor *_systemUp {nullptr};
+    SDL_Cursor *_systemDown {nullptr};
+    glm::vec2 _systemScale {0.0f};
+    float _systemDensity {0.0f};
+    /** Whether the system cursor shows this cursor's image. */
+    bool _systemShown {false};
 
     // Services
 
@@ -69,7 +101,13 @@ private:
     IStatistic &_statistic;
 
     // END Services
+
+    void releaseSystemCursors();
+    void selectSystemCursor();
 };
+
+/** The system cursor shows the system's own default image. */
+void showDefaultSystemCursor();
 
 } // namespace graphics
 

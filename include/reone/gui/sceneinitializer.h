@@ -17,6 +17,15 @@
 
 #pragma once
 
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
 #include "reone/graphics/options.h"
 
 namespace reone {
@@ -30,6 +39,12 @@ class Textures;
 
 } // namespace graphics
 
+namespace resource {
+
+class IModels;
+
+} // namespace resource
+
 namespace scene {
 
 class ModelSceneNode;
@@ -38,6 +53,17 @@ class ISceneGraph;
 } // namespace scene
 
 namespace gui {
+
+/** A 3D GUI view sees this many degrees between these clip planes. */
+constexpr float kGUIViewAngle = 22.726f;
+constexpr float kGUIViewClipNear = 0.1f;
+constexpr float kGUIViewClipFar = 10000.0f;
+
+/**
+ * A new node of the room a 3D GUI view's model stands in, for
+ * SceneInitializer::room; none when the room does not load.
+ */
+std::shared_ptr<scene::ModelSceneNode> newGUIRoom(scene::ISceneGraph &sceneGraph, resource::IModels &models);
 
 class SceneInitializer {
 public:
@@ -52,12 +78,18 @@ public:
     SceneInitializer &perspective(float verticalFov);
     SceneInitializer &prewarmEmitters();
     SceneInitializer &modelSupplier(const std::function<std::shared_ptr<scene::ModelSceneNode>(scene::ISceneGraph &)> &supplier);
-    /** A room the model stands in, shown with it in the scene. */
+    /** A room the model stands in, shown with it in the scene turned half round about the up axis. */
     SceneInitializer &room(std::shared_ptr<scene::ModelSceneNode> room);
     SceneInitializer &modelScale(float scale);
     SceneInitializer &modelOffset(glm::vec2 offset);
     SceneInitializer &cameraTransform(glm::mat4 transform);
     SceneInitializer &cameraFromModelNode(std::string nodeName);
+    /**
+     * Moves the camera by \p offset along the world axes from where its
+     * node and transform place it, keeping their orientation, every time
+     * they move.
+     */
+    SceneInitializer &cameraWorldOffset(glm::vec3 offset);
     SceneInitializer &ambientLightColor(glm::vec3 color);
 
 private:
@@ -75,6 +107,7 @@ private:
     glm::vec2 _modelOffset {0.0f};
     glm::mat4 _cameraTransform {1.0f};
     std::string _cameraNodeName;
+    glm::vec3 _cameraWorldOffset {0.0f};
     glm::vec3 _ambientLightColor {0.0f};
 };
 

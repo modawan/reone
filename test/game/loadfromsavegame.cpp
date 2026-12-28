@@ -44,6 +44,12 @@ namespace {
  */
 struct LoadFromSaveGameFixture : TestWithParam<GameID> {
     void SetUp() override {
+        // These tests are about what a load tells its scripts, not what it
+        // draws. The engine fixture is shared, so the render setting is put
+        // back the way it was found.
+        sceneRenderWas = engine.options().graphics.sceneRender;
+        engine.options().graphics.sceneRender = false;
+
         // testEngine() initializes itself once and is shared by the whole
         // binary: re-initializing it here would tear down mocks other suites
         // have already taught, and this default must never outlive what it
@@ -119,12 +125,17 @@ struct LoadFromSaveGameFixture : TestWithParam<GameID> {
         TestGameModule::configureSaveOrchestration(*game, std::move(seams));
     }
 
+    void TearDown() override {
+        engine.options().graphics.sceneRender = sceneRenderWas;
+    }
+
     static NiceMock<scene::MockSceneGraph> &sharedSceneGraph() {
         static NiceMock<scene::MockSceneGraph> graph;
         return graph;
     }
 
     TestEngine &engine {testEngine()};
+    bool sceneRenderWas {true};
     StubConsole console;
     std::unique_ptr<Game> game;
     std::unique_ptr<Routines> routines;

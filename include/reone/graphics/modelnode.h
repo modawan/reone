@@ -34,10 +34,9 @@ public:
     using KeyframeTrackMap = std::unordered_map<ControllerType, KeyframeTrack<Value>>;
 
     struct Skin {
-        std::vector<uint32_t> boneSerial;     /**< node index per bone in depth-first order */
-        std::vector<uint16_t> boneNodeNumber; /**< node number per bone */
-        std::vector<float> boneMap;           /**< bone index per node in depth-first order */
-        std::vector<glm::mat4> boneMatrices;  /**< each matrix is inverse of bone transform in this node space */
+        std::vector<uint32_t> boneSerial;    /**< node index per bone in depth-first order (ModelNode::index) */
+        std::vector<float> boneMap;          /**< bone index per node in depth-first order */
+        std::vector<glm::mat4> boneMatrices; /**< each matrix is inverse of bone transform in this node space */
     };
 
     struct UVAnimation {
@@ -79,6 +78,8 @@ public:
         bool render {false};
         bool shadow {false};
         bool backgroundGeometry {false};
+        /** Left out when the model is drawn as a hologram (TSL). */
+        bool hiddenInHolograms {false};
 
         // END Flags
 
@@ -156,6 +157,7 @@ public:
         bool loop {false};
         bool p2p {false};
         bool p2pBezier {false};
+        bool affectedByWind {false};
     };
 
     struct Reference {
@@ -177,13 +179,21 @@ public:
 
     bool isAnimated() const { return _animated; }
 
+    /** The number by which animations find the node. Nodes of a model can share one. */
     uint16_t number() const { return _number; }
+    /**
+     * Where the node comes among its model's, counted from 0 depth first, so
+     * a node comes after its parent. No other node of the model has it. The
+     * model gives it.
+     */
+    uint32_t index() const { return _index; }
     const std::string &name() const { return _name; }
     uint16_t flags() const { return _flags; }
     const ModelNode *parent() const { return _parent; }
     const std::vector<std::shared_ptr<ModelNode>> &children() const { return _children; }
 
     void setFlags(uint16_t flags) { _flags = flags; }
+    void setIndex(uint32_t index) { _index = index; }
 
     // Transformations
 
@@ -201,6 +211,8 @@ public:
     bool isLight() const { return static_cast<bool>(_light); }
     bool isEmitter() const { return static_cast<bool>(_emitter); }
     bool isReference() const { return static_cast<bool>(_reference); }
+    /** Whether it is a bone, a hook or the like: neither a mesh, a light nor an emitter. */
+    bool isDummy() const { return !_mesh && !_light && !_emitter; }
     bool isSkinMesh() const { return _mesh && _mesh->skin; }
     bool isDanglymesh() const { return _mesh && _mesh->danglymesh; }
     bool isAABBMesh() const { return _mesh && _mesh->aabbTree; }
@@ -220,30 +232,26 @@ public:
 
     // Keyframe Tracks
 
-    inline bool positionAtTime(float time, glm::vec3 &position) const {
-        return vectorValueAtTime(ControllerTypes::position, time, position);
-    }
-
-    inline bool orientationAtTime(float time, glm::quat &orientation) const {
-        return quaternionValueAt(ControllerTypes::orientation, time, orientation);
-    }
-
-    inline bool scaleAtTime(float time, float &scale) const {
-        return floatValueAtTime(ControllerTypes::scale, time, scale);
-    }
-
     bool floatValueAtTime(ControllerType type, float time, float &value) const;
     bool vectorValueAtTime(ControllerType type, float time, glm::vec3 &value) const;
-    bool quaternionValueAt(ControllerType type, float time, glm::quat &value) const;
+
+    /** Adds a track, unless the node has one of such values for the controller. */
+    void addTrack(ControllerType type, KeyframeTrack<float> track) { _floatTracks.emplace(type, std::move(track)); }
+    void addTrack(ControllerType type, KeyframeTrack<glm::vec3> track) { _vectorTracks.emplace(type, std::move(track)); }
+    void addTrack(ControllerType type, KeyframeTrack<glm::quat> track) { _quaternionTracks.emplace(type, std::move(track)); }
 
     KeyframeTrackMap<float> &floatTracks() { return _floatTracks; }
     KeyframeTrackMap<glm::vec3> &vectorTracks() { return _vectorTracks; }
     KeyframeTrackMap<glm::quat> &quaternionTracks() { return _quaternionTracks; }
+    const KeyframeTrackMap<float> &floatTracks() const { return _floatTracks; }
+    const KeyframeTrackMap<glm::vec3> &vectorTracks() const { return _vectorTracks; }
+    const KeyframeTrackMap<glm::quat> &quaternionTracks() const { return _quaternionTracks; }
 
     // END Keyframe Tracks
 
 private:
     uint16_t _number;
+    uint32_t _index {0};
     std::string _name;
     ModelNode *_parent;
     bool _animated;

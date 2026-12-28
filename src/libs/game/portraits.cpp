@@ -19,11 +19,9 @@
 
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
-#include "reone/resource/provider/textures.h"
 
 #include "reone/game/portrait.h"
 
-using namespace reone::graphics;
 using namespace reone::resource;
 
 namespace reone {
@@ -55,26 +53,34 @@ void Portraits::init() {
     }
 }
 
-std::shared_ptr<Texture> Portraits::getTextureByIndex(int index) const {
-    std::shared_ptr<Texture> result;
-    if (index >= 0 && index < static_cast<int>(_portraits.size())) {
-        result = getPortraitTexture(_portraits[index]);
+/** The sex column of portraits.2da. */
+static constexpr int kMalePortraitSex = 0;
+static constexpr int kFemalePortraitSex = 1;
+
+std::vector<int> playerPortraitRows(const std::vector<Portrait> &portraits, Gender gender, bool portraitList) {
+    std::vector<int> rows;
+    int sex = gender == Gender::Female ? kFemalePortraitSex : kMalePortraitSex;
+    for (int row = 0; row < static_cast<int>(portraits.size()); ++row) {
+        const int forPC = portraits[row].forPC;
+        const bool offered = portraitList ? forPC == 1 : forPC != 0;
+        if (offered && portraits[row].sex == sex) {
+            rows.push_back(row);
+        }
     }
-    return result;
+    return rows;
 }
 
-std::shared_ptr<Texture> Portraits::getTextureByAppearance(int appearance) const {
-    for (auto &portrait : _portraits) {
-        if (portrait.appearanceNumber == appearance ||
-            portrait.appearanceS == appearance ||
-            portrait.appearanceL == appearance)
-            return getPortraitTexture(portrait);
+int portraitAppearance(const Portrait &portrait, ClassType clazz) {
+    switch (clazz) {
+    case ClassType::Soldier:
+    case ClassType::JediGuardian:
+        return portrait.appearanceL;
+    case ClassType::Scoundrel:
+    case ClassType::JediConsular:
+        return portrait.appearanceS;
+    default:
+        return portrait.appearanceNumber;
     }
-    return nullptr;
-}
-
-std::shared_ptr<Texture> Portraits::getPortraitTexture(const Portrait &portrait) const {
-    return _textures.get(portrait.resRef, TextureUsage::GUI);
 }
 
 } // namespace game

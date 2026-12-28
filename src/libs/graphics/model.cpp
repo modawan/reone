@@ -57,6 +57,8 @@ Model::Model(
 }
 
 void Model::fillLookups(const std::shared_ptr<ModelNode> &node) {
+    node->setIndex(static_cast<uint32_t>(_nodes.size()));
+    _nodes.push_back(node);
     _nodeByNumber[node->number()] = node;
     _nodeByName[node->name()] = node;
 

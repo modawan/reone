@@ -87,14 +87,6 @@ bool ModelNode::vectorValueAtTime(ControllerType type, float time, glm::vec3 &va
     return track.valueAtTime(time, value);
 }
 
-bool ModelNode::quaternionValueAt(ControllerType type, float time, glm::quat &value) const {
-    if (_quaternionTracks.count(type) == 0) {
-        return false;
-    }
-    const auto &track = _quaternionTracks.at(type);
-    return track.valueAtTime(time, value);
-}
-
 } // namespace graphics
 
 } // namespace reone

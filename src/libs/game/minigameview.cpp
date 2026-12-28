@@ -26,7 +26,6 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
-#include "reone/graphics/modelnode.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/animproperties.h"
 #include "reone/scene/types.h"
@@ -40,87 +39,86 @@ namespace game {
 
 namespace {
 
-void collectAnimatedNodes(const ModelNode &node, std::set<std::string> &out) {
-    auto &mutableNode = const_cast<ModelNode &>(node);
-    if (!mutableNode.vectorTracks().empty() ||
-        !mutableNode.quaternionTracks().empty() ||
-        !mutableNode.floatTracks().empty()) {
-        out.insert(node.name());
+// The part of a full lean from which on each of BankL_01..10 and BankR_01..10 is
+// shown.
+constexpr std::array<float, kMinigameBankFrames> kBankLean {0.084f, 0.168f, 0.284f, 0.4f, 0.54f, 0.68f, 0.8f, 0.92f, 0.96f, 1.0f};
+
+} // namespace
+
+void stopMinigameAnimations(ModelSceneNode &model) {
+    std::vector<std::string> names;
+    for (const auto &channel : model.animationChannels()) {
+        names.push_back(channel.anim->name());
     }
-    for (const auto &child : node.children()) {
-        collectAnimatedNodes(*child, out);
+    for (const auto &name : names) {
+        model.removeAnimation(name);
     }
 }
 
-} // namespace
-
-namespace {
-
-// The roll of BankL_01..10 and BankR_01..10 on each game's bike, in degrees:
-// the angle of the bike's lean node (dummy04) from level, averaged over the
-// keys of the clip. Read from the clips of the retail bikes (K1 v_superbike,
-// TSL v_supertrike01); the left and right clips agree to 0.02 degrees, and so
-// the left ones are averaged with the right ones. The steps are 0.5 to 1.5
-// degrees and shrink toward the last clips.
-constexpr std::array<float, kMinigameBankFrames> kKotorBankRoll {0.50f, 1.52f, 2.76f, 4.28f, 5.81f, 7.34f, 8.68f, 9.83f, 10.85f, 11.68f};
-constexpr std::array<float, kMinigameBankFrames> kTslBankRoll {0.70f, 1.56f, 2.78f, 4.30f, 5.84f, 7.36f, 8.69f, 9.84f, 10.81f, 11.65f};
-
-} // namespace
-
-std::string minigameBankAnimation(float lean, bool tsl) {
-    const auto &rolls = tsl ? kTslBankRoll : kKotorBankRoll;
-    // A full lean is the roll of the last clip.
-    float roll = std::clamp(std::fabs(lean), 0.0f, 1.0f) * rolls.back();
-    // The nearest of level (roll 0) and the ten clips.
-    int frame = 0;
-    float previous = 0.0f;
-    for (int i = 0; i < kMinigameBankFrames; ++i) {
-        if (roll < (previous + rolls[i]) * 0.5f) {
-            break;
-        }
-        frame = i + 1;
-        previous = rolls[i];
-    }
+std::string minigameBankAnimation(float lean) {
+    const auto frame = std::upper_bound(kBankLean.begin(), kBankLean.end(), std::fabs(lean)) - kBankLean.begin();
     if (frame == 0) {
         return kMinigameLevelAnimation;
     }
     return boost::str(boost::format("%s_%02d") % (lean < 0.0f ? "BankL" : "BankR") % frame);
 }
 
-const std::set<std::string> &MinigameAnimator::nodeSet(const Animation &anim) {
+const std::set<uint16_t> &MinigameAnimator::nodeSet(const Animation &anim) {
     auto it = _nodeSets.find(&anim);
     if (it != _nodeSets.end()) {
         return it->second;
     }
-    std::set<std::string> nodes;
-    if (anim.rootNode()) {
-        collectAnimatedNodes(*anim.rootNode(), nodes);
+    std::set<uint16_t> nodes;
+    for (const auto &node : anim.tree().nodes()) {
+        if (node.numTracks > 0) {
+            nodes.insert(node.number);
+        }
     }
     return _nodeSets.emplace(&anim, std::move(nodes)).first->second;
 }
 
-void MinigameAnimator::start(ModelSceneNode &model, Animation &anim, bool looping) {
-    const auto &nodes = nodeSet(anim);
+void MinigameAnimator::start(ModelSceneNode &model, const std::shared_ptr<Animation> &anim, bool looping, bool overlay) {
+    const auto &nodes = nodeSet(*anim);
     std::vector<std::string> replaced;
+    bool hidden = false;
     for (const auto &channel : model.animationChannels()) {
-        if (!channel.anim) {
+        if (!channel.anim || channel.anim == anim) {
             continue;
         }
-        bool same = channel.anim == &anim;
-        if ((same && !looping) || (!same && nodeSet(*channel.anim) == nodes)) {
+        const bool overlays = channel.properties.flags & AnimationFlags::overlay;
+        const bool loops = channel.properties.flags & AnimationFlags::loop;
+        if (!overlay && !overlays) {
+            replaced.push_back(channel.anim->name());
+            continue;
+        }
+        if (nodeSet(*channel.anim) != nodes) {
+            continue;
+        }
+        // The scripts ask for a loop again right after, which takes a clip
+        // played once off after a frame at most.
+        if (channel.isLayer() && ((overlays && !overlay) || (loops && !looping))) {
+            hidden = true;
+        } else {
             replaced.push_back(channel.anim->name());
         }
     }
     for (const auto &name : replaced) {
         model.removeAnimation(name);
     }
-    int flags = AnimationFlags::overlay | AnimationFlags::layer;
+    if (hidden) {
+        return;
+    }
+    int flags = AnimationFlags::layer;
+    if (overlay) {
+        flags |= AnimationFlags::overlay;
+    }
     if (looping) {
         flags |= AnimationFlags::loop;
     }
     model.playAnimation(anim, nullptr, AnimationProperties::fromFlags(flags));
     if (!looping) {
-        _oneShotRemaining[&model] = anim.length();
+        // The layer is the first channel, and may have been running.
+        _oneShots[&model] = {anim->name(), anim->length() - model.animationChannels().front().time};
     }
 }
 
@@ -139,41 +137,66 @@ std::shared_ptr<graphics::Animation> findAnimation(const ModelSceneNode &model, 
 
 bool MinigameAnimator::play(ModelSceneNode &model, const std::string &requested, bool looping, bool queue, bool overlay) {
     if (requested.empty()) {
-        return false;
+        forget(model);
+        stopMinigameAnimations(model);
+        return true;
     }
     auto anim = findAnimation(model, requested);
     if (!anim) {
         return false;
     }
     const std::string &name = anim->name();
-    if (looping && model.isAnimationPlaying(name)) {
+    const auto &channels = model.animationChannels();
+    // A layer comes before the pose, which may be of the same animation.
+    auto channel = std::find_if(channels.begin(), channels.end(), [&anim](const auto &other) { return other.anim == anim; });
+    const bool loops = channel != channels.end() && (channel->properties.flags & AnimationFlags::loop);
+    const bool overlays = channel != channels.end() && (channel->properties.flags & AnimationFlags::overlay);
+    if (looping && loops && overlay == overlays) {
         return true;
     }
-    if (queue) {
-        auto running = _oneShotRemaining.find(&model);
-        if (running != _oneShotRemaining.end() && running->second > 0.0f) {
-            _pending.push_back({&model, name, looping, running->second});
-            return true;
-        }
+    auto playing = oneShot(model);
+    const bool running = playing && playing->name == name && channel != channels.end() && !loops;
+    if (running && !looping) {
+        return true;
     }
-    start(model, *anim, looping);
+    // Played now or later, it does not wait from before as well.
+    removePending(model, name);
+    const bool waits = std::any_of(_pending.begin(), _pending.end(), [&model](const Pending &p) { return p.model == &model; });
+    if (queue && (waits || (playing && !running))) {
+        _pending.push_back({.model = &model, .name = name, .looping = looping, .overlay = overlay});
+        return true;
+    }
+    start(model, anim, looping, overlay);
     return true;
 }
 
-void MinigameAnimator::remove(ModelSceneNode &model, const std::string &requested) {
-    auto anim = findAnimation(model, requested);
-    const std::string name = anim ? anim->name() : requested;
-    model.removeAnimation(name);
+const MinigameAnimator::OneShot *MinigameAnimator::oneShot(const ModelSceneNode &model) const {
+    auto playing = _oneShots.find(&model);
+    return playing != _oneShots.end() && playing->second.remaining > 0.0f ? &playing->second : nullptr;
+}
+
+void MinigameAnimator::removePending(const ModelSceneNode &model, const std::string &name) {
     _pending.erase(std::remove_if(_pending.begin(), _pending.end(), [&](const Pending &p) {
                        return p.model == &model && p.name == name;
                    }),
                    _pending.end());
 }
 
+void MinigameAnimator::remove(ModelSceneNode &model, const std::string &requested) {
+    auto anim = findAnimation(model, requested);
+    const std::string name = anim ? anim->name() : requested;
+    model.removeAnimation(name);
+    removePending(model, name);
+    // What waits for it need not wait on.
+    if (auto playing = oneShot(model); playing && playing->name == name) {
+        _oneShots.erase(&model);
+    }
+}
+
 bool MinigameAnimator::pose(ModelSceneNode &model, const std::string &requested, const std::string &previous) {
     auto anim = findAnimation(model, requested);
     if (anim) {
-        model.playAnimation(*anim, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::overlay));
+        model.playAnimation(anim, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop | AnimationFlags::overlay));
     }
     if (!previous.empty()) {
         auto old = findAnimation(model, previous);
@@ -185,28 +208,33 @@ bool MinigameAnimator::pose(ModelSceneNode &model, const std::string &requested,
 }
 
 void MinigameAnimator::update(float dt) {
-    for (auto &entry : _oneShotRemaining) {
-        entry.second = std::max(0.0f, entry.second - dt);
+    for (auto &entry : _oneShots) {
+        entry.second.remaining = std::max(0.0f, entry.second.remaining - dt);
     }
-    std::vector<Pending> due;
-    for (auto it = _pending.begin(); it != _pending.end();) {
-        it->delay -= dt;
-        if (it->delay <= 0.0f) {
-            due.push_back(*it);
-            it = _pending.erase(it);
-        } else {
-            ++it;
+    // Those that wait for a model start in turn, each once the one before it has
+    // ended. A loop does not end, and nothing comes after it.
+    std::set<const ModelSceneNode *> looping;
+    auto pending = std::move(_pending);
+    _pending.clear();
+    for (auto &p : pending) {
+        if (looping.count(p.model) > 0) {
+            continue;
         }
-    }
-    for (auto &p : due) {
+        if (oneShot(*p.model)) {
+            _pending.push_back(std::move(p));
+            continue;
+        }
         if (auto anim = p.model->model().getAnimation(p.name)) {
-            start(*p.model, *anim, p.looping);
+            start(*p.model, anim, p.looping, p.overlay);
+        }
+        if (p.looping) {
+            looping.insert(p.model);
         }
     }
 }
 
 void MinigameAnimator::forget(const ModelSceneNode &model) {
-    _oneShotRemaining.erase(&model);
+    _oneShots.erase(&model);
     _pending.erase(std::remove_if(_pending.begin(), _pending.end(), [&](const Pending &p) {
                        return p.model == &model;
                    }),
@@ -215,7 +243,7 @@ void MinigameAnimator::forget(const ModelSceneNode &model) {
 
 void MinigameAnimator::clear() {
     _pending.clear();
-    _oneShotRemaining.clear();
+    _oneShots.clear();
     _nodeSets.clear();
 }
 

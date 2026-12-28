@@ -29,13 +29,18 @@ constexpr int kNpcPlayer = -1;
 constexpr int kEngineTypeInvalid = -1;
 constexpr float kDefaultFollowDistance = 5.0f;
 constexpr char kObjectTagPlayer[] = "player";
-constexpr int kNumClasses = 6;
+/** The tag and blueprint of the clothing a creature without a body item is dressed in. */
+constexpr char kDefaultClothingTag[] = "g_a_clothes01";
 /** The good/evil value of pure evil, the dark side's end. */
 constexpr int kMinGoodEvil = 0;
 /** The good/evil value of pure good, the light side's end. */
 constexpr int kMaxGoodEvil = 100;
 /** The good/evil value halfway between the two, neither side's. */
 constexpr int kNeutralGoodEvil = 50;
+/** The highest good/evil value on the dark side. */
+constexpr int kDarkSideMaxGoodEvil = 40;
+/** The lowest good/evil value on the light side. */
+constexpr int kLightSideMinGoodEvil = 60;
 /**
  * The tops of the dark side's good/evil bands, from the most evil up: a
  * portrait or head has a variant for each, and the TSL body's evil texture
@@ -44,16 +49,13 @@ constexpr int kNeutralGoodEvil = 50;
 constexpr int kVeryVeryVeryEvilMaxGoodEvil = 10;
 constexpr int kVeryVeryEvilMaxGoodEvil = 20;
 constexpr int kVeryEvilMaxGoodEvil = 30;
-constexpr int kEvilMaxGoodEvil = 40;
+constexpr int kEvilMaxGoodEvil = kDarkSideMaxGoodEvil;
 /**
  * The bottoms of the light side's good/evil bands, from the least good up: a
  * TSL head has a variant for each.
  */
 constexpr int kGoodMinGoodEvil = 70;
 constexpr int kVeryGoodMinGoodEvil = 90;
-
-constexpr float kSelectionDistance = 16.0f;
-constexpr float kSelectionDistance2 = kSelectionDistance * kSelectionDistance;
 
 /** The name of the Security skill, which also names its use on a lock in the log and the target menu. */
 constexpr int kSecurityStrRef = 329;
@@ -70,56 +72,91 @@ constexpr char kScenePortraitSelect[] = "portraitselect";
 constexpr char kSceneCharacter[] = "character";
 constexpr char kSceneUpgrade[] = "upgrade";
 constexpr char kSceneUpgradeLightsaber[] = "upgradelightsaber";
+constexpr char kScenePartySelect[] = "partyselect";
 
 constexpr glm::vec3 kGUIColorBase = glm::vec3(0.0f, 0.639216f, 0.952941f);
-constexpr glm::vec3 kGUIColorHilight = glm::vec3(0.980392f, 1.0f, 0.0f);
-constexpr glm::vec3 kGUIColorDisabled = glm::vec3(0.0f, 0.349020f, 0.549020f);
-/** KotOR's colour for what the player has not looked at yet: a new item or quest. */
-constexpr glm::vec3 kGUIColorNew = glm::vec3(0.95f, 0.0f, 0.85f);
+/**
+ * The GUI's hilight: the yellow KotOR's in-game screens light the active
+ * entry in, and both titles show a save made with cheats in.
+ */
+constexpr glm::vec3 kGUIColorHilight = glm::vec3(0.98f, 1.0f, 0.0f);
 
 constexpr glm::vec3 kTSLGUIColorBase = glm::vec3(0.192157f, 0.768627f, 0.647059f);
 constexpr glm::vec3 kTSLGUIColorHilight = glm::vec3(0.768627f, 0.768627f, 0.686275f);
-constexpr glm::vec3 kTSLGUIColorDisabled = glm::vec3(0.513725f, 0.513725f, 0.415686f);
 
-// The colours of a control that leads to travel or a party change: KotOR's
-// while it is open and while it is refused, and TSL's refused text.
-constexpr glm::vec3 kTravelOpenTextColor {0.0f, 0.66f, 0.98f};
-constexpr glm::vec3 kTravelOpenBorderColor {1.0f, 1.0f, 1.0f};
-constexpr glm::vec3 kTravelRefusedTextColor {0.0f, 0.33f, 0.49f};
-constexpr glm::vec3 kTravelRefusedBorderColor {0.35f, 0.35f, 0.35f};
-constexpr glm::vec3 kTSLTravelRefusedTextColor {0.4f, 0.4f, 0.3f};
-
-/** KotOR's in-game screens show plain values in blue. */
+/**
+ * KotOR's in-game screens show plain values in blue, as they do the text of a
+ * control that leads to travel or a party change while it is open.
+ */
 constexpr glm::vec3 kK1ColorBlue = glm::vec3(0.0f, 0.66f, 0.98f);
-/** KotOR: a workbench button's text with nothing to act on. */
+/**
+ * KotOR's in-game screens show disabled text in dark blue, the colour a
+ * disabled label's or button's text takes too, a workbench button's with
+ * nothing to act on, and a travel or party change control's while it is
+ * refused.
+ */
 constexpr glm::vec3 kK1ColorDisabledText = glm::vec3(0.0f, 0.33f, 0.49f);
-/** KotOR: a workbench button's frame with something to act on. */
-constexpr glm::vec3 kK1ColorEnabledIcon = glm::vec3(1.0f);
-/** KotOR: a workbench button's frame with nothing to act on. */
-constexpr glm::vec3 kK1ColorDisabledIcon = glm::vec3(0.35f);
-/** KotOR's in-game screens light the active entry in yellow. */
-constexpr glm::vec3 kK1ColorYellow = glm::vec3(0.98f, 1.0f, 0.0f);
-/** KotOR's in-game screens show raised values, and lowered costs, in green. */
-constexpr glm::vec3 kK1ColorGreen = glm::vec3(0.28f, 0.92f, 0.11f);
+/**
+ * The grey both titles give a disabled icon or button's highlight and border,
+ * as KotOR's workbench button's frame with nothing to act on and a travel or
+ * party change control's border while it is refused.
+ */
+constexpr glm::vec3 kColorDisabledIcon = glm::vec3(0.35f, 0.35f, 0.35f);
+/**
+ * The white both titles' screens give a highlight or border that stands out,
+ * as KotOR's workbench button's frame with something to act on and a travel
+ * or party change control's border while it is open.
+ */
+constexpr glm::vec3 kColorWhite = glm::vec3(1.0f, 1.0f, 1.0f);
+/**
+ * The green KotOR's in-game screens show raised values and lowered costs in,
+ * and both titles healing.
+ */
+constexpr glm::vec3 kColorGreen = glm::vec3(0.28f, 0.92f, 0.11f);
+/** The red both titles show lowered values, damage, highlighted messages, a hostile target's flash and the pazaak opponent's moves in. */
+constexpr glm::vec3 kColorRed = glm::vec3(0.74f, 0.11f, 0.0f);
+/**
+ * The purple both games show experience in, and KotOR what the player has not
+ * looked at yet, the frame of a new item or quest, and the HUD's line for a
+ * walk that cannot get round.
+ */
+constexpr glm::vec3 kColorPurple = glm::vec3(0.95f, 0.0f, 0.85f);
+/** The orange both games show a level gained and the maps' companions in, and KotOR the HUD's line for a debilitated leader. */
+constexpr glm::vec3 kColorOrange = glm::vec3(0.98f, 0.45f, 0.0f);
 
-/** The colour of lowered values on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorRed = glm::vec3(0.74f, 0.11f, 0.0f);
-/** The colour of the active entry's text on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorNewHighlight = glm::vec3(0.7f, 0.7f, 0.6f);
-/** The text colour of the entries on TSL's crafting screens. */
-constexpr glm::vec3 kTSLColorUpgradeText = glm::vec3(0.0f, 0.66f, 0.98f);
-/** The border colour of the entries on TSL's crafting screens. */
-constexpr glm::vec3 kTSLColorUpgradeBorder = glm::vec3(0.0f, 0.33f, 0.5f);
-/** The text colour of an entry that can't be chosen on TSL's crafting screens. */
-constexpr glm::vec3 kTSLColorDisabledText = glm::vec3(0.4f, 0.4f, 0.3f);
-/** TSL's interface green: frames, and the colour a message box takes when it closes. */
-constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
-/** The frame of TSL's store message boxes. */
-constexpr glm::vec3 kTSLColorDarkGold = glm::vec3(0.31f, 0.25f, 0.09f);
 /** The colour of plain values on TSL's in-game screens. */
 constexpr glm::vec3 kTSLColorNewText = glm::vec3(0.1f, 0.7f, 0.55f);
 /** The colour of raised values, and lowered costs, on TSL's in-game screens. */
-constexpr glm::vec3 kTSLColorBonus = glm::vec3(0.95f, 0.66f, 0.3f);
+constexpr glm::vec3 kTSLColorNewBonus = glm::vec3(0.95f, 0.66f, 0.3f);
+/** The colour of the active entry's text on TSL's in-game screens. */
+constexpr glm::vec3 kTSLColorNewHighlight = glm::vec3(0.7f, 0.7f, 0.6f);
+/** The text colour of the entries on TSL's crafting screens: KotOR's blue. */
+constexpr glm::vec3 kTSLColorUpgradeText = kK1ColorBlue;
+/** The border colour of the entries on TSL's crafting screens. */
+constexpr glm::vec3 kTSLColorUpgradeBorder = glm::vec3(0.0f, 0.33f, 0.5f);
+/**
+ * The colour of disabled text on TSL's in-game screens, as a crafting entry's
+ * that can't be chosen and a travel banner's while travel is refused.
+ */
+constexpr glm::vec3 kTSLColorDisabledText = glm::vec3(0.4f, 0.4f, 0.3f);
+/** TSL's interface green: frames, and the colour a message box takes when it closes. */
+constexpr glm::vec3 kTSLColorNewGreen = glm::vec3(0.05f, 0.35f, 0.27f);
+/** The text of the filters on TSL's store but the chosen one. */
+constexpr glm::vec3 kTSLColorLightGold = glm::vec3(0.64f, 0.53f, 0.18f);
+/** The frame of TSL's store message boxes. */
+constexpr glm::vec3 kTSLColorDarkGold = glm::vec3(0.31f, 0.25f, 0.09f);
+/** The colour TSL gives the text of a disabled label or button. */
+constexpr glm::vec3 kTSLColorDisabledControlText = glm::vec3(0.13f, 0.9f, 0.7f);
+/** The colour of a value raised (change > 0), lowered (< 0) or plain (0) on an in-game screen. */
+inline glm::vec3 bonusPenaltyColor(bool tsl, int change) {
+    if (change > 0) {
+        return tsl ? kTSLColorNewBonus : kColorGreen;
+    }
+    if (change < 0) {
+        return kColorRed;
+    }
+    return tsl ? kTSLColorNewText : kK1ColorBlue;
+}
 
 /** Whether an item joins a matching stack where it lands, or keeps a stack of its own. */
 enum class ItemStacking {
@@ -127,14 +164,25 @@ enum class ItemStacking {
     Own
 };
 
+/** The part of the HUD's target menu under the pointer. */
+enum class TargetMenuPart {
+    None,
+    /** The target's name or health bar, which stand for the target itself. */
+    Target,
+    /** The action columns, and the gaps between and above them. */
+    Actions
+};
+
 enum class BackgroundType {
     None,
     Menu,
-    Load,
     Computer,
     Store,
     /** The upgrade bench's panels: the menu backdrop, which TSL looks for too. */
-    Upgrade
+    Upgrade,
+    GalaxyMap,
+    Pazaak,
+    Load
 };
 
 enum class WeaponType {
@@ -176,9 +224,7 @@ enum class PhysicalAttackKind {
     MainHand = 1,
     Offhand = 2,
     CreatureWeapon = 3,
-    ExtraMainHand = 6,
     Unarmed = 7,
-    ExtraUnarmed = 8,
 };
 
 enum class DamageType {
@@ -241,6 +287,20 @@ enum class CameraType {
     Static,
     Animated,
     Dialog
+};
+
+/**
+ * Who has the player's keys: play's events take only the keys pressed in the
+ * classes whose keymap columns take them, and only play steers the leader. A
+ * script names a class by its number.
+ */
+enum class InputClass {
+    Play = 0,
+    Minigame = 1,
+    Menu = 2,
+    Dialog = 3,
+    FreeLook = 4,
+    Movie = 5
 };
 
 enum class EffectType {
@@ -1266,6 +1326,9 @@ enum class SavingThrow {
     Will = 3
 };
 
+/** The saving throw of an effect or item property that is on all of them. */
+constexpr int kAllSavingThrows = 0;
+
 /** The outcome of a saving throw, as scripts number it. */
 enum class SavingThrowResult {
     Failed = 0,
@@ -1352,6 +1415,115 @@ enum class InGameMenuTab {
     Options
 };
 
+/** No input event: a tooltip that names no key. */
+constexpr int kNoInputEvent = 0;
+
+/**
+ * The keymap.2da input events the game names. A single-key event takes its
+ * keys from the row "action<event>", a two-key one from the rows
+ * "action<event>a" and "b": the B row's key is the event's key, the A row's
+ * its alternate.
+ */
+struct InputEvents {
+    /** The single-key events: KotOR's end before TSL's. */
+    static constexpr int firstMapped = 200;
+    static constexpr int lastMappedK1 = 265;
+    static constexpr int lastMappedTSL = 269;
+    /** Target cycling, back and on. */
+    static constexpr int selectPrevious = 204;
+    static constexpr int selectNext = 205;
+    static constexpr int changeCharacter = 206;
+    /** Solo mode's query. */
+    static constexpr int soloMode = 207;
+    static constexpr int freeLook = 208;
+    /**
+     * The in-game menu's pages, in the order of the menu bar's buttons. The
+     * fifth is KotOR's messages and TSL's party selection.
+     */
+    static constexpr int equipmentPage = 209;
+    static constexpr int inventoryPage = 210;
+    static constexpr int characterPage = 211;
+    static constexpr int abilitiesPage = 212;
+    static constexpr int messagesPage = 213;
+    static constexpr int journalPage = 214;
+    static constexpr int mapPage = 215;
+    static constexpr int optionsPage = 216;
+    static constexpr int firstMenuPage = equipmentPage;
+    static constexpr int lastMenuPage = optionsPage;
+    static constexpr int quickSave = 218;
+    /** KotOR's left look-about. */
+    static constexpr int leftLookAbout = 219;
+    /** The key that opens and closes the in-game menu. */
+    static constexpr int menu = 223;
+    /** The pause key's second binding. */
+    static constexpr int pauseAlternate = 224;
+    /** Tooltips show at once while it is held. */
+    static constexpr int tooltips = 225;
+    /** The action bars' keys: the target bars' and the personal bars'. */
+    static constexpr int targetLeftAction = 226;
+    static constexpr int targetMiddleAction = 228;
+    static constexpr int targetRightAction = 230;
+    static constexpr int personalPowerAction = 232;
+    static constexpr int personalMedicalAction = 234;
+    static constexpr int personalMinesAction = 236;
+    static constexpr int personalOtherAction = 238;
+    static constexpr int defaultAction = 239;
+    static constexpr int cancelCombat = 240;
+    static constexpr int pause = 241;
+    static constexpr int flourish = 242;
+    /** Over the in-game menu, the previous page and the next. */
+    static constexpr int previousMenuPage = 243;
+    static constexpr int nextMenuPage = 244;
+    static constexpr int clearOneAction = 245;
+    /** The action bars' arrows. */
+    static constexpr int actionMenuUp = 248;
+    static constexpr int actionMenuDown = 249;
+    static constexpr int quickLoad = 263;
+    static constexpr int stealth = 264;
+    /** TSL's weapon swap. */
+    static constexpr int switchWeapons = 265;
+    /** TSL's walk. */
+    static constexpr int walk = 268;
+    /** The two-key events. */
+    static constexpr int firstTwoKey = 280;
+    /** Forward (A) and back (B). */
+    static constexpr int move = 280;
+    /** Left (A) and right (B). */
+    static constexpr int moveSideways = 281;
+    /** The camera's turn left (A) and right (B). */
+    static constexpr int cameraRotate = 284;
+    static constexpr int lastTwoKey = 286;
+};
+
+/** A control's tooltip: its tag, its string and the input event whose key it names. */
+struct ControlTooltip {
+    const char *tag;
+    int strRef;
+    int inputEvent;
+};
+
+/** The tooltips of the buttons that open the in-game menu's pages, on the menu and on the HUD. */
+constexpr std::array<ControlTooltip, 8> kPageButtonTooltipsK1 {{
+    {"BTN_EQU", 48219, InputEvents::equipmentPage},
+    {"BTN_INV", 48220, InputEvents::inventoryPage},
+    {"BTN_CHAR", 48225, InputEvents::characterPage},
+    {"BTN_MAP", 48221, InputEvents::mapPage},
+    {"BTN_ABI", 48224, InputEvents::abilitiesPage},
+    {"BTN_JOU", 48218, InputEvents::journalPage},
+    {"BTN_OPT", 48222, InputEvents::optionsPage},
+    {"BTN_MSG", 48223, InputEvents::messagesPage},
+}};
+constexpr std::array<ControlTooltip, 8> kPageButtonTooltipsTSL {{
+    {"BTN_EQU", 31387, InputEvents::equipmentPage},
+    {"BTN_INV", 48621, InputEvents::inventoryPage},
+    {"BTN_CHAR", 48782, InputEvents::characterPage},
+    {"BTN_MAP", 32181, InputEvents::mapPage},
+    {"BTN_ABI", 48623, InputEvents::abilitiesPage},
+    {"BTN_JOU", 48627, InputEvents::journalPage},
+    {"BTN_OPT", 1584, InputEvents::optionsPage},
+    {"BTN_MSG", 48625, InputEvents::messagesPage},
+}};
+
 enum class SaveLoadMode {
     Save,
     LoadFromMainMenu,
@@ -1430,7 +1602,7 @@ enum class Alignment {
 
     // TSL
 
-    /** Item limits only: a good-evil score of exactly 0 or 100. */
+    /** A good-evil score of exactly 0 or 100. */
     PureDarkSide = 4,
     PureLightSide = 5
 
@@ -1626,11 +1798,7 @@ enum class AttackBonus {
     Offhand = 2,
     /** An attack with the left creature weapon. */
     CreatureWeapon = 3,
-    /** An on-hand attack with a weapon while the on-hand attack count is below zero. */
-    ExtraOnhand = 6,
-    Unarmed = 7,
-    /** An unarmed attack while the on-hand attack count is below zero. */
-    ExtraUnarmed = 8
+    Unarmed = 7
 };
 
 enum class BodyNode {
@@ -1705,8 +1873,14 @@ struct PartySelectionContext {
     std::string exitScript;
     int forceNpc1 {-1};
     int forceNpc2 {-2};
-    /** A script opened the selection: TSL then lets the party change whatever its state. */
+    /**
+     * A script opened the selection rather than a menu: TSL then lets the
+     * party change whatever its state, and Back keeps the party only as
+     * allowCancel says.
+     */
     bool openedByScript {false};
+    /** A TSL script lets Back leave the party as it was even when forced. */
+    bool allowCancel {false};
 };
 
 /**

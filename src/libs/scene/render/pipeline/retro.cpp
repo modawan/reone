@@ -26,6 +26,7 @@
 #include "reone/graphics/uniforms.h"
 #include "reone/scene/render/pass/retro.h"
 #include "reone/system/checkutil.h"
+#include "reone/system/profilezone.h"
 #include "reone/system/threadutil.h"
 
 using namespace reone::graphics;
@@ -37,6 +38,7 @@ namespace scene {
 static constexpr float kSharpenAmount = 0.25f;
 
 void RetroRenderPipeline::init() {
+    R_PROFILE_ZONE("RetroRenderPipeline::init");
     checkThat(!_inited, "Pipeline already initialized");
     checkMainThread();
 
@@ -52,21 +54,20 @@ void RetroRenderPipeline::initRenderTargets() {
         "retro_dir_light_shadows_depth",
         TextureType::TwoDimArray,
         getTextureProperties(TextureUsage::DepthBuffer));
-    _targets.dirLightShadowsDepth->clear(_options.shadowResolution, _options.shadowResolution, PixelFormat::Depth32F, kNumShadowCascades);
+    // The shadow maps take their full size on the first shadow pass.
+    _targets.dirLightShadowsDepth->clear(1, 1, PixelFormat::Depth32F, kNumShadowCascades);
     _targets.dirLightShadowsDepth->init();
 
     _targets.pointLightShadowsDepth = std::make_shared<Texture>(
         "retro_point_light_shadows_depth",
         TextureType::CubeMap,
         getTextureProperties(TextureUsage::DepthBuffer));
-    _targets.pointLightShadowsDepth->clear(_options.shadowResolution, _options.shadowResolution, PixelFormat::Depth32F, kNumCubeFaces);
+    _targets.pointLightShadowsDepth->clear(1, 1, PixelFormat::Depth32F, kNumCubeFaces);
     _targets.pointLightShadowsDepth->init();
 
     _targets.shadows = std::make_shared<Framebuffer>();
-    // Always attach a depth buffer during initialization. Render
-    // calls glClear(GL_DEPTH_BUFFER_BIT) before a depth buffer is
-    // attached. If nothing is attached before glClear, some drivers
-    // trip and never recover.
+    // A depth buffer is attached from the start: some drivers trip over a
+    // framebuffer with nothing attached, and never recover.
     _targets.shadows->attachDepth(_targets.pointLightShadowsDepth);
     _targets.shadows->init();
 
@@ -110,13 +111,21 @@ void RetroRenderPipeline::initRenderTargets() {
     _targets.transparentRevealage->clear(_targetSize.x, _targetSize.y, PixelFormat::R16F);
     _targets.transparentRevealage->init();
 
+    _targets.transparentAdditive = std::make_unique<Texture>(
+        "retro_transparent_additive",
+        TextureType::TwoDim,
+        getTextureProperties(TextureUsage::ColorBuffer));
+    _targets.transparentAdditive->clear(_targetSize.x, _targetSize.y, PixelFormat::RGBA16F);
+    _targets.transparentAdditive->init();
+
     _targets.transparentDepth = std::make_unique<Renderbuffer>();
     _targets.transparentDepth->configure(_targetSize.x, _targetSize.y, PixelFormat::Depth24);
     _targets.transparentDepth->init();
 
     _targets.transparent = std::make_unique<Framebuffer>();
     _targets.transparent->attachColorsDepth({_targets.transparentAccum,
-                                             _targets.transparentRevealage},
+                                             _targets.transparentRevealage,
+                                             _targets.transparentAdditive},
                                             _targets.transparentDepth);
     _targets.transparent->init();
 
@@ -180,12 +189,17 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
     if (dirLightShadows || pointLightShadows) {
         _context.bindDrawFramebuffer(*_targets.shadows, {});
         _context.withViewport(glm::ivec4 {0, 0, _options.shadowResolution, _options.shadowResolution}, [this, &pass, &dirLightShadows]() {
-            _context.clearDepth();
+            // The map the pass draws into is sized and attached before it is
+            // cleared.
             if (dirLightShadows) {
+                fitShadowMap(*_targets.dirLightShadowsDepth, TextureUnits::shadowMapArray);
                 _targets.shadows->attachTexture(*_targets.dirLightShadowsDepth, Framebuffer::Attachment::Depth);
+                _context.clearDepth();
                 _passCallbacks.at(RenderPassName::DirLightShadowsPass)(pass);
             } else {
+                fitShadowMap(*_targets.pointLightShadowsDepth, TextureUnits::shadowMapCube);
                 _targets.shadows->attachTexture(*_targets.pointLightShadowsDepth, Framebuffer::Attachment::Depth);
+                _context.clearDepth();
                 _passCallbacks.at(RenderPassName::PointLightShadows)(pass);
             }
         });
@@ -230,6 +244,18 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
             screenRect, screenRect,
             0, 1);
 
+        // Blended model meshes are drawn over the opaque picture one after
+        // another, each writing its depth where it shows, so each hides
+        // what is drawn after it and blends over what was drawn before.
+        if (_passCallbacks.count(RenderPassName::OrderedBlendedGeometry) > 0) {
+            _context.bindDrawFramebuffer(*_targets.opaque, {0, 1});
+            pass.setCompositing(true);
+            _context.withBlendMode(BlendMode::Premultiplied, [this, &pass]() {
+                _passCallbacks.at(RenderPassName::OrderedBlendedGeometry)(pass);
+            });
+            pass.setCompositing(false);
+        }
+
         // Render transparent geometry
         if (_passCallbacks.count(RenderPassName::TransparentGeometry) > 0) {
             _context.blitFramebuffer(
@@ -244,7 +270,7 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
                 _context.bindDrawFramebuffer(*_targets.transparent, {});
                 _passCallbacks.at(RenderPassName::BlendedGeometryDepth)(pass);
             }
-            _context.bindDrawFramebuffer(*_targets.transparent, {0, 1});
+            _context.bindDrawFramebuffer(*_targets.transparent, {0, 1, 2});
             _context.clearColor({0.0f, 0.0f, 0.0f, 1.0f});
             _context.withBlendMode(BlendMode::OIT_Transparent, [this, &pass]() {
                 _context.withDepthMask(false, [this, &pass]() {
@@ -260,6 +286,7 @@ Texture &RetroRenderPipeline::render(const FrameEffects &effects) {
         _context.bindTexture(*_targets.opaqueHilights, TextureUnits::hilights);
         _context.bindTexture(*_targets.transparentAccum, TextureUnits::oitAccum);
         _context.bindTexture(*_targets.transparentRevealage, TextureUnits::oitRevealage);
+        _context.bindTexture(*_targets.transparentAdditive, TextureUnits::oitAdditive);
         _context.clearColorDepth();
         _meshRegistry.get(MeshName::quadNDC).draw(_statistic);
 

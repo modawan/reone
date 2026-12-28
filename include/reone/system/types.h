@@ -26,28 +26,46 @@ enum class SeekOrigin {
 };
 
 enum class LogSeverity {
+    Trace,
     Debug,
     Info,
     Warn,
     Error,
-    // A minimum severity that nothing reaches, so nothing is written.
-    None
+    // A level above every line's severity, so nothing is written.
+    Off
 };
 
+// Every log channel, as X(identifier, name, parent). A child comes right
+// after its parent and any children before it, so lists of channels show it
+// under its parent. Children go one level deep, and a child's name is its
+// parent's, a dot and its own. The identifier spells the name without the
+// dots.
+#define REONE_LOG_CHANNELS(X)                                       \
+    X(Global, "global", std::nullopt)                               \
+    X(Resources, "resources", std::nullopt)                         \
+    X(ResourcesLookups, "resources.lookups", LogChannel::Resources) \
+    X(Loading, "loading", std::nullopt)                             \
+    X(Graphics, "graphics", std::nullopt)                           \
+    X(Audio, "audio", std::nullopt)                                 \
+    X(GUI, "gui", std::nullopt)                                     \
+    X(Scene, "scene", std::nullopt)                                 \
+    X(Game, "game", std::nullopt)                                   \
+    X(GamePerception, "game.perception", LogChannel::Game)          \
+    X(GameConversation, "game.conversation", LogChannel::Game)      \
+    X(GameCombat, "game.combat", LogChannel::Game)                  \
+    X(Script, "script", std::nullopt)                               \
+    X(ScriptActions, "script.actions", LogChannel::Script)          \
+    X(Tools, "tools", std::nullopt)
+
 enum class LogChannel {
-    Global = 1,
-    Resources = 2,
-    Resources2 = 4,
-    Graphics = 8,
-    Audio = 16,
-    GUI = 32,
-    Perception = 64,
-    Conversation = 128,
-    Combat = 256,
-    Script = 512,
-    Script2 = 1024,
-    Script3 = 2048
+#define REONE_LOG_CHANNEL_ENUMERATOR(identifier, name, parent) identifier,
+    REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_ENUMERATOR)
+#undef REONE_LOG_CHANNEL_ENUMERATOR
 };
+
+#define REONE_LOG_CHANNEL_ONE(identifier, name, parent) +1
+inline constexpr std::size_t kLogChannelCount = 0 REONE_LOG_CHANNELS(REONE_LOG_CHANNEL_ONE);
+#undef REONE_LOG_CHANNEL_ONE
 
 using ByteBuffer = std::vector<char>;
 

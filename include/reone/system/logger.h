@@ -17,58 +17,86 @@
 
 #pragma once
 
-#include "checkutil.h"
+#include "logspec.h"
 #include "types.h"
 
 namespace reone {
 
 class Logger : boost::noncopyable {
 public:
-    static Logger instance;
+    /** Takes a line's channel, severity and message, on the thread that logged it. */
+    using Listener = void (*)(LogChannel channel, LogSeverity severity, const std::string &message);
 
-    Logger();
+    static Logger instance;
 
     ~Logger() {
         deinit();
     }
 
-    void init(LogSeverity minSeverity,
-              std::set<LogChannel> enabledChannels,
-              std::optional<std::string> filename);
+    /**
+     * Writes each channel's lines from the level the spec gives it: its own,
+     * or else its parent's, or else the default. A file, when given, is
+     * emptied and then appended to; without one, lines go to std::clog. Call
+     * it before other threads log, since they read what it sets up without a
+     * lock. Throws ValidationException when the logger is already initialized.
+     */
+    void init(const LogSpec &spec, std::optional<std::string> filename);
 
     /** Writes to the given stream rather than a file or the console. */
-    void init(LogSeverity minSeverity,
-              std::set<LogChannel> enabledChannels,
-              std::unique_ptr<std::ostream> stream);
+    void init(const LogSpec &spec, std::unique_ptr<std::ostream> stream);
+
+    /**
+     * Sets every channel's level from a new spec, as init does, replacing
+     * the old one whole. Other threads can log meanwhile; a line logged while
+     * it runs is checked against its channel's old level or its new one.
+     */
+    void setSpec(const LogSpec &spec);
+
+    /** The spec the levels come from, as init or setSpec last set it. */
+    LogSpec spec() const;
+
+    /**
+     * Sets the least severe level whose lines carry a backtrace after their
+     * message, error until it's called. A line logged inside a catch block
+     * carries where the exception was thrown, where the build records that,
+     * and any other line the stack it was logged from. Other threads can log
+     * meanwhile.
+     */
+    void setBacktraceSeverity(LogSeverity severity);
+
+    /**
+     * Passes every line written from here on to the listener as well, without
+     * its time or backtrace. The listener must not log. Call it before other
+     * threads log, since they read it without a lock.
+     */
+    void setListener(Listener listener) { _listener = listener; }
 
     void append(std::string message,
                 LogChannel channel,
                 LogSeverity severity);
 
-    void flush();
-
-    bool isChannelEnabled(LogChannel channel) const {
-        return _enabledChannels.count(channel) > 0;
+    /**
+     * Formats a message with boost::format and appends it, but only when the
+     * channel and severity would be written, so a line that's off builds
+     * nothing. The caller still evaluates the arguments. Throws what
+     * boost::format throws when the arguments don't match the format.
+     */
+    template <typename... Args>
+    void appendFormatted(LogChannel channel, LogSeverity severity, const char *format, const Args &...args) {
+        if (!isEnabled(channel, severity)) {
+            return;
+        }
+        boost::format message(format);
+        static_cast<void>((message % ... % args));
+        append(message.str(), channel, severity);
     }
+
+    /** Writes out every line buffered so far, from any thread. */
+    void flush();
 
     /** Whether a message of this channel and severity would be written. */
     bool isEnabled(LogChannel channel, LogSeverity severity) const {
-        return _inited && passesFilter(_minSeverity, _enabledChannels, channel, severity);
-    }
-
-    /**
-     * Whether a message clears a minimum severity and a set of enabled
-     * channels. Warnings and errors are written whatever their channel, so
-     * the channel set only filters debug and info.
-     */
-    static bool passesFilter(LogSeverity minSeverity,
-                             const std::set<LogChannel> &enabledChannels,
-                             LogChannel channel,
-                             LogSeverity severity) {
-        if (severity < minSeverity) {
-            return false;
-        }
-        return severity >= LogSeverity::Warn || enabledChannels.count(channel) > 0;
+        return _inited && severity >= _levels[static_cast<std::size_t>(channel)].load(std::memory_order_relaxed);
     }
 
     /** Whether messages are written yet; before init they are dropped. */
@@ -81,30 +109,34 @@ public:
     int64_t initTimeNs() const { return _initTimeNs; }
 
 private:
-    // Every thread that writes to a logger gets a buffer of its own in that
-    // logger. They are found by the logger's id, not its address, so a logger
-    // created where a destroyed one lived never picks up its buffers.
-    static thread_local std::unordered_map<uint64_t, std::ostringstream *> threadBuffers;
-
-    uint64_t _id;
-    LogSeverity _minSeverity {LogSeverity::Warn};
-    std::set<LogChannel> _enabledChannels;
+    // Each channel's level, parents already applied, indexed by channel.
+    // setSpec stores them and isEnabled loads them, both relaxed, since a
+    // level is read on its own and nothing else is published with it.
+    std::array<std::atomic<LogSeverity>, kLogChannelCount> _levels {};
+    // The spec the levels come from. Guarded by _specMutex, which setSpec
+    // also holds while it stores the levels, so two setSpec calls can't
+    // interleave.
+    LogSpec _spec;
+    mutable std::mutex _specMutex;
+    // setBacktraceSeverity stores it and append loads it, both relaxed, as
+    // the levels are.
+    std::atomic<LogSeverity> _backtraceSeverity {LogSeverity::Error};
+    Listener _listener {nullptr};
     std::unique_ptr<std::ostream> _stream;
     std::optional<std::string> _filename;
     bool _inited {false};
 
-    std::list<std::ostringstream> _buffers;
-
-    // Guards _buffers, which each thread adds its buffer to on its first line.
-    std::mutex _buffersMutex;
-    // Guards _stream, which every thread's flush writes to.
-    std::mutex _streamMutex;
+    // Lines from every thread go into one buffer in the order they are
+    // appended, so the file reads in that order.
+    std::ostringstream _buffer;
+    // Guards _buffer and _stream together, so a line can't land in the
+    // buffer while another thread is writing the buffer out.
+    std::mutex _mutex;
 
     int64_t _initTimeNs {0};
 
     void deinit();
-    std::ostringstream &threadBuffer();
-    void flush(std::ostringstream &buffer);
+    void writeBuffer();
 };
 
 } // namespace reone

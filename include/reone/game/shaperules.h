@@ -58,9 +58,8 @@ inline glm::vec3 project(const glm::vec3 &origin,
 
 /**
  * Whether \p position lies in the cone from \p origin toward \p target, in
- * front of \p origin. The cone's radius at a point is \p size per unit of
- * the axis length, times the distance of the point's projection on the axis
- * from the world origin, not from \p origin.
+ * front of \p origin. The cone widens from a point at \p origin to a radius
+ * of \p size at \p target.
  */
 inline bool matchCone(const glm::vec3 &position,
                       const glm::vec3 &target,
@@ -71,9 +70,10 @@ inline bool matchCone(const glm::vec3 &position,
         return false;
     }
     glm::vec3 projected = project(origin, target, position);
+    glm::vec3 along = projected - origin;
     glm::vec3 perpendicular = position - projected;
     float radius = (size / std::sqrt(glm::dot(axis, axis))) *
-                   std::sqrt(glm::dot(projected, projected));
+                   std::sqrt(glm::dot(along, along));
     return radius * radius >= glm::dot(perpendicular, perpendicular);
 }
 

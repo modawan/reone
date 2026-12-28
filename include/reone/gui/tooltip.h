@@ -59,6 +59,8 @@ public:
 
     /** Whether tooltips show at all. Turned off, no tooltip comes, but one shown stays until it goes. */
     void setEnabled(bool enabled) { _enabled = enabled; }
+    /** Sets the seconds the pointer rests on a control before its tooltip shows. */
+    void setDelay(float delay) { _delay = delay; }
     /** Sets the panel whose tooltip label shows the tooltip; none, or one without the label, shows no tooltip. */
     void setPanel(std::shared_ptr<IGUI> panel);
 
@@ -95,7 +97,7 @@ public:
 
     /** The wait runs; once it is over, the control the pointer is on shows its tooltip, if it has one. */
     void update(float dt);
-    /** Draws the tooltip shown, in its control's current text. */
+    /** Draws the tooltip shown, in its control's current text; nothing while that text is empty. */
     void render();
 
 private:
@@ -116,6 +118,7 @@ private:
     graphics::GraphicsOptions &_graphicsOpt;
 
     bool _enabled {true};
+    float _delay {kDefaultDelay};
     /** The seconds waited so far; none while no wait runs. */
     std::optional<float> _timer;
     /** No tooltip shows until the pointer leaves the control it was on at a press. */

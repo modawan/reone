@@ -31,11 +31,6 @@ struct EnvMapDerivedRequest {
     EnvMapDerivedRequest(Texture &texture) :
         texture(texture) {
     }
-
-    /** Requests are ordered, and told apart, by their texture's name. */
-    bool operator<(const EnvMapDerivedRequest &rhs) const {
-        return texture.name() < rhs.texture.name();
-    }
 };
 
 class IContext;
@@ -71,8 +66,13 @@ public:
 
     void refresh();
 
+    /**
+     * Requests are told apart by their texture's name. A request does not
+     * keep its texture: one freed before its turn is dropped, and one not
+     * held by a shared pointer is never served.
+     */
     void requestEnvMapDerived(EnvMapDerivedRequest request) {
-        _envMapDerivedRequests.insert(std::move(request));
+        _envMapDerivedRequests.emplace(request.texture.name(), request.texture.weak_from_this());
     }
 
     std::optional<int> findEnvMapDerivedLayer(const std::string &name) {
@@ -106,7 +106,8 @@ private:
     std::shared_ptr<Renderbuffer> _brdfDepthBuffer;
     std::shared_ptr<Framebuffer> _brdfFramebuffer;
 
-    std::set<EnvMapDerivedRequest> _envMapDerivedRequests;
+    /** The textures waiting for their lighting, by name, in name order. */
+    std::map<std::string, std::weak_ptr<Texture>> _envMapDerivedRequests;
     std::shared_ptr<Texture> _irradianceMapArray;
     std::shared_ptr<Renderbuffer> _irradianceDepthBuffer;
     std::shared_ptr<Framebuffer> _irradianceFramebuffer;

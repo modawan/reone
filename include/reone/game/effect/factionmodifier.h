@@ -25,7 +25,8 @@ namespace game {
 
 /**
  * Moves the object to a faction: the new faction is integer 0, and integer 1
- * keeps the old one while it lasts.
+ * keeps the object's own while it lasts. With several in force the newest
+ * decides, and the object's own faction returns with the last to end.
  */
 class FactionModifierEffect : public CopyableEffect<FactionModifierEffect> {
 public:
