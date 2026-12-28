@@ -122,7 +122,8 @@ if(MSVC)
 else()
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
         COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED;BOOST_STACKTRACE_BACKTRACE_FORCE_STATIC")
-    target_link_libraries(system PRIVATE backtrace)
+    # Crash reports use dladdr, which lives in libdl before glibc 2.34.
+    target_link_libraries(system PRIVATE backtrace ${CMAKE_DL_LIBS})
 endif()
 if(ENABLE_THROW_SITE_TRACES AND TARGET Boost::stacktrace_from_exception)
     # From Boost 1.92 on, the library's usage requirements switch the
