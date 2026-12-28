@@ -27,6 +27,7 @@
 
 #include "../../fixtures/audio.h"
 #include "../../fixtures/flac.h"
+#include "../../fixtures/vorbis.h"
 
 using namespace reone;
 using namespace reone::audio;
@@ -245,16 +246,27 @@ TEST(SoundOpener, should_decode_a_wrapped_wav_from_where_the_stream_stands_and_s
     }
 }
 
-TEST(SoundOpener, should_refuse_ogg_whatever_the_format_assumed) {
+TEST(SoundOpener, should_decode_an_ogg_stream_as_vorbis_whatever_the_format_assumed) {
     // given
-    auto ogg = std::string("OggS") + std::string(60, '\0');
+    auto vorbis = joined(vorbisPages({2, 44100}, vorbisTestSamples(2, 300)));
+    auto other = joined(oggPages({"OpusHead", "what is in it"}, 1));
     auto mp3DecoderFactory = MockMp3DecoderFactory();
     EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
 
-    // expect
     for (auto assumed : {SoundFormat::Wav, SoundFormat::Mp3}) {
-        auto sound = MemoryInputStream(ogg);
-        EXPECT_THROW(openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
+        auto sound = MemoryInputStream(vorbis);
+
+        // when
+        auto decoder = openSound(sound, assumed, WavReader::kWholeRun, mp3DecoderFactory);
+
+        // then
+        ASSERT_TRUE(static_cast<bool>(decoder));
+        auto [runs, format] = runsOf(*decoder);
+        EXPECT_EQ((SampleFormat {2, 44100, SampleType::Int16}), format);
+        EXPECT_EQ(300u * 4, joined(runs).size());
+
+        auto notVorbis = MemoryInputStream(other);
+        EXPECT_THROW(openSound(notVorbis, assumed, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
     }
 }
 
@@ -331,6 +343,18 @@ TEST(SoundOpener, should_give_a_flacs_samples_in_runs_of_the_size_asked_for) {
     // expect
     EXPECT_EQ(2ll, runCount(WavReader::kWholeRun));
     EXPECT_EQ(8ll, runCount(50));
+}
+
+TEST(SoundOpener, should_refuse_a_sound_assumed_to_be_a_flac_whose_bytes_say_nothing) {
+    // given bytes of no known kind, and a tag that any format may follow
+    auto mp3DecoderFactory = MockMp3DecoderFactory();
+    EXPECT_CALL(mp3DecoderFactory, create(_)).Times(0);
+
+    // expect
+    for (std::string bytes : {std::string(64, '\x55'), std::string("ID3\x04\x00\x00\x00\x00\x00\x00", 10) + std::string(64, '\x55')}) {
+        auto sound = MemoryInputStream(bytes);
+        EXPECT_THROW(openSound(sound, SoundFormat::Flac, WavReader::kWholeRun, mp3DecoderFactory), ValidationException);
+    }
 }
 
 TEST(SoundOpener, should_take_a_sound_that_opens_with_an_id3_tag_to_be_in_the_format_assumed) {

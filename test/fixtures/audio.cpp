@@ -47,7 +47,7 @@ MockContext::~MockContext() = default;
 // test makes of it. Each way a test comes to OpenAL says so first, so that
 // whatever order the tests run in, a device a test opens is the silent one
 // that plays by the clock and not whatever the machine has.
-static void useSilentDevices() {
+void useSilentDevices() {
 #ifdef _WIN32
     _putenv_s("ALSOFT_DRIVERS", "null");
 #else
@@ -55,22 +55,33 @@ static void useSilentDevices() {
 #endif
 }
 
-bool openTestContext(Context &context) {
+void letWorkersFinish(const JobService &jobs) {
+    for (int i = 0; i < 5000; ++i) {
+        const auto stats = jobs.stats();
+        if (stats.running == 0 && stats.pending[static_cast<int>(JobPriority::Demand)] == 0) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    FAIL() << "the workers did not finish";
+}
+
+bool openTestContext(Context &context, bool stepped) {
     useSilentDevices();
     markMainThread();
     try {
-        context.init();
+        context.init(stepped);
     } catch (const std::runtime_error &) {
         return false;
     }
     return true;
 }
 
-std::shared_ptr<AudioClip> silentClip() {
+std::shared_ptr<AudioClip> silentClip(size_t samples) {
     auto clip = std::make_shared<AudioClip>();
     AudioClip::Frame frame;
-    frame.format = SampleFormat {1, 22050, SampleType::Uint8};
-    frame.samples.assign(64, 0);
+    frame.format = SampleFormat {1, kSilentClipRate, SampleType::Uint8};
+    frame.samples.assign(samples, 0);
     clip->add(std::move(frame));
     return clip;
 }
@@ -162,9 +173,9 @@ private:
 };
 
 IncrementalClip::Source TestSound::source() {
-    return [sound = shared_from_this()]() {
+    return {[sound = shared_from_this()]() {
         return std::make_unique<Decoder>(sound);
-    };
+    }};
 }
 
 ByteBuffer TestSound::samples() const {

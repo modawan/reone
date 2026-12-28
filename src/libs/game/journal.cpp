@@ -123,7 +123,7 @@ const JRL::Entry *Journal::findEntry(const std::string &plotId, int state) {
     return nullptr;
 }
 
-bool Journal::addEntry(const std::string &plotId, int state, bool allowOverrideHigher) {
+bool Journal::addEntry(const std::string &plotId, int state, bool allowOverrideHigher, bool fromScript) {
     if (plotId.empty()) {
         return false;
     }
@@ -157,7 +157,7 @@ bool Journal::addEntry(const std::string &plotId, int state, bool allowOverrideH
     // given the state it has is announced again, with its experience. The
     // notice says the quest is finished when the entry shown ends it.
     if (category) {
-        notifyQuestChanged(category, isCompleted(plotId), entry ? entry->xpPercentage : 0.0f);
+        notifyQuestChanged(category, isCompleted(plotId), entry ? entry->xpPercentage : 0.0f, fromScript);
     }
     return true;
 }
@@ -197,7 +197,7 @@ bool Journal::takeQuestChanged() {
     return std::exchange(_questChanged, false);
 }
 
-void Journal::notifyQuestChanged(const JRL::Category *category, bool end, float xpPercentage) {
+void Journal::notifyQuestChanged(const JRL::Category *category, bool end, float xpPercentage, bool fromScript) {
     _questChanged = true;
     if (_onQuestChanged) {
         EntryChange change;
@@ -207,6 +207,7 @@ void Journal::notifyQuestChanged(const JRL::Category *category, bool end, float 
         }
         change.xpPercentage = xpPercentage;
         change.end = end;
+        change.fromScript = fromScript;
         _onQuestChanged(change);
     }
 }

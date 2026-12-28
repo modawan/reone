@@ -206,7 +206,7 @@ void Placeable::deserializeAll(
     gff.readResRef(_conversation, "Conversation");
     gff.readByte(_bodyBagId, "BodyBag");
     gff.readBool(_dieWhenEmpty, "DieWhenEmpty");
-    gff.readByte(_lightState, "LightState");
+    _lightState = static_cast<int>(gff.getUint("LightState", _lightState));
     gff.readLocString(_description, "Description", _services.resource.strings);
     gff.readResRef(_onClosed, "OnClosed");
     gff.readResRef(_onDamaged, "OnDamaged");
@@ -438,9 +438,9 @@ void Placeable::enterDestroyedState() {
     if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
         model->playAnimation(_services.game.animations.getNameById(kDestroyedAnimation));
         // A destroyed placeable's lights go out.
-        model->forEachBelow([](SceneNode &node) {
-            if (node.type() == SceneNodeType::Light) {
-                node.setEnabled(false);
+        model->forEachModel([](const ModelSceneNode &each) {
+            for (auto *light : each.lights()) {
+                light->setEnabled(false);
             }
         });
     }
@@ -555,7 +555,7 @@ int Placeable::lightState() const {
 
 void Placeable::setLightState(int state) {
     if (_lightState != state && hasLight(_services.resource.twoDas, _appearance)) {
-        _lightState = static_cast<uint8_t>(state);
+        _lightState = state;
         showLight();
     }
 }
@@ -1000,7 +1000,7 @@ void Placeable::playDialogAnimation(int id, bool looping) {
     _openStateLoop = getPlaceableClip(_services.game.animations, kDefaultAnimationId);
 }
 
-void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping) {
+void Placeable::playStuntAnimation(std::shared_ptr<graphics::Animation> animation, std::optional<float> scale, int id, bool looping) {
     // A world-space animation of an animated cutscene holds the placeable.
     if (holdsCutsceneAnimation()) {
         return;
@@ -1057,12 +1057,8 @@ glm::vec3 Placeable::nearestActionPoint(const glm::vec3 &from) const {
 
 graphics::AABB Placeable::collisionBounds() const {
     graphics::AABB bounds;
-    if (!_walkmesh) {
-        return bounds;
-    }
-    const glm::mat4 &transform = _walkmesh->absoluteTransform();
-    for (const auto &vertex : _walkmesh->walkmesh().vertices) {
-        bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+    if (_walkmesh) {
+        _walkmesh->growBounds(bounds);
     }
     return bounds;
 }

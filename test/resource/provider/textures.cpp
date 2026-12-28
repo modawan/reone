@@ -557,10 +557,10 @@ TEST_F(TexturesDecodedAhead, the_textures_the_meshes_of_a_model_name_are_asked_f
     mesh->lightmap = "light";
     child->setMesh(std::move(mesh));
     root->addChild(child);
-    Model room("room", 0, root, {}, "", 1.0f);
+    auto room = std::make_shared<Model>("room", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
 
     auto ahead = decodeAhead(view());
-    ahead->request(room, _through);
+    ahead->request(*room, _through);
     settle();
     _textures->adopt(ahead);
 
@@ -604,7 +604,7 @@ TEST_F(TexturesDecodedAhead, a_scene_shows_a_room_taken_in_without_any_texture_b
     ahead->request(*room, _through);
     settle();
     _textures->adopt(ahead);
-    ASSERT_TRUE(_textures->poll(*room, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    ASSERT_TRUE(_textures->poll(room, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
     const auto given = TextureThreadsGL::made.size();
 
     // The meshes are made by the scene, which asks for textures as it does in the game.
@@ -1095,9 +1095,9 @@ TEST_F(TexturesDecodedAhead, a_model_naming_more_textures_than_one_step_can_visi
         child->setMesh(std::move(mesh));
         root->addChild(child);
     }
-    Model room("room", 0, root, {}, "", 1.0f);
+    auto room = std::make_shared<Model>("room", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     auto ahead = decodeAhead(view());
-    ahead->request(room, _through);
+    ahead->request(*room, _through);
     settle();
     _textures->adopt(ahead);
 
@@ -1113,6 +1113,64 @@ TEST_F(TexturesDecodedAhead, a_model_naming_more_textures_than_one_step_can_visi
     EXPECT_TRUE(_readThroughGame.empty());
 }
 
+namespace {
+
+/** The root of a model with a mesh for each texture named. */
+std::shared_ptr<ModelNode> rootNaming(const std::vector<std::string> &textures) {
+    auto root = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false);
+    for (size_t i = 0; i < textures.size(); ++i) {
+        auto child = std::make_shared<ModelNode>(static_cast<uint16_t>(i + 1), "mesh", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, root.get());
+        auto mesh = std::make_shared<ModelNode::TriangleMesh>();
+        mesh->diffuseMap = textures[i];
+        child->setMesh(std::move(mesh));
+        root->addChild(child);
+    }
+    return root;
+}
+
+std::shared_ptr<Model> roomNaming(const std::vector<std::string> &textures) {
+    return std::make_shared<Model>("room", 0, rootNaming(textures), std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
+}
+
+} // namespace
+
+// What a model is left with is that model's. A step with no time looks at
+// nothing, and leaves every name to come back for.
+TEST_F(TexturesDecodedAhead, a_model_made_where_one_come_back_for_was_is_taken_in_by_its_own_names) {
+    mountGlobal({tga("wall"), tga("floor")});
+    // One place for two models, one after the other.
+    alignas(Model) std::byte place[sizeof(Model)];
+    auto at = [&place](const std::vector<std::string> &textures) {
+        return std::shared_ptr<Model>(
+            new (place) Model("room", 0, rootNaming(textures), std::vector<std::shared_ptr<Animation>>(), "", 1.0f),
+            [](Model *model) { model->~Model(); });
+    };
+    auto first = at({"wall"});
+    ASSERT_FALSE(_textures->poll(first, std::chrono::steady_clock::now()));
+    first.reset();
+    auto second = at({"floor"});
+
+    EXPECT_TRUE(_textures->poll(second, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+
+    EXPECT_EQ(1, readThroughGame("floor", ResType::Tga)) << "the texture it names is taken in";
+    EXPECT_EQ(0, readThroughGame("wall", ResType::Tga)) << "and not what the model that was there before it was left with";
+}
+
+TEST_F(TexturesDecodedAhead, a_model_read_again_under_its_name_is_taken_in_by_its_own_names) {
+    mountGlobal({tga("wall"), tga("floor")});
+    auto first = roomNaming({"wall"});
+    ASSERT_FALSE(_textures->poll(first, std::chrono::steady_clock::now()));
+    // Read again as its sources give it now, while something still shows the first.
+    auto second = roomNaming({"floor"});
+
+    EXPECT_TRUE(_textures->poll(second, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    EXPECT_EQ(1, readThroughGame("floor", ResType::Tga));
+    EXPECT_EQ(0, readThroughGame("wall", ResType::Tga)) << "the first model's list is the first model's";
+
+    EXPECT_TRUE(_textures->poll(first, std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    EXPECT_EQ(1, readThroughGame("wall", ResType::Tga));
+}
+
 TEST_F(TexturesDecodedAhead, a_model_come_back_for_is_taken_in_anew_once_the_load_it_was_part_of_has_ended_and_as_the_game_reads_it_now) {
     mountGlobal({tga("wall"), tga("floor")});
     auto root = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false);
@@ -1122,7 +1180,7 @@ TEST_F(TexturesDecodedAhead, a_model_come_back_for_is_taken_in_anew_once_the_loa
     mesh->lightmap = "floor";
     child->setMesh(std::move(mesh));
     root->addChild(child);
-    Model room("room", 0, root, {}, "", 1.0f);
+    auto room = std::make_shared<Model>("room", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
     auto ahead = decodeAhead(view());
     // The wall is decoded; the one worker is held in the middle of the floor.
     test::Gate reading;
@@ -1137,7 +1195,7 @@ TEST_F(TexturesDecodedAhead, a_model_come_back_for_is_taken_in_anew_once_the_loa
         }
         return inner->find(id);
     });
-    ahead->request(room, held);
+    ahead->request(*room, held);
     reading.wait();
     _textures->adopt(ahead);
     ASSERT_FALSE(_textures->poll(room, std::chrono::steady_clock::now() + std::chrono::seconds(10))) << "the wall is taken in, the floor come back for";

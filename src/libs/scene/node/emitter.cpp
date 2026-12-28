@@ -179,12 +179,10 @@ void EmitterSceneNode::update(float dt) {
     // A bolt stays as it was laid out until the next one.
     const auto &emitter = *_modelNode.emitter();
     if (emitter.updateMode != ModelNode::Emitter::UpdateMode::Lightning) {
+        const auto wind = placeInWind();
         for (auto &particle : _particles) {
-            updateParticle(particle, dt, emitter.affectedByWind);
+            updateParticle(particle, dt, wind);
         }
-    }
-    for (auto &child : _children) {
-        child->update(dt);
     }
 }
 
@@ -295,6 +293,7 @@ void EmitterSceneNode::prewarmContinuousParticles() {
     // intervals ago, up to the last whose age is still short of the life
     // expectancy: ceil(birthrate * lifeExpectancy) of them.
     int emissionSlots = static_cast<int>(glm::ceil(_birthrate * _lifeExpectancy));
+    const auto wind = placeInWind();
     for (int i = 0; i < emissionSlots; ++i) {
         int count = fountainSpawnCount(_birthInterval);
         for (int j = 0; j < count; ++j) {
@@ -303,7 +302,7 @@ void EmitterSceneNode::prewarmContinuousParticles() {
             // lifetime: the two agree only when birthrate times life
             // expectancy is a whole number, and elsewhere an even share
             // invents ages the authored cadence could never have produced.
-            updateParticle(_particles.back(), i * _birthInterval, emitter->affectedByWind);
+            updateParticle(_particles.back(), i * _birthInterval, wind);
         }
     }
 
@@ -314,13 +313,14 @@ void EmitterSceneNode::prewarmContinuousParticles() {
 
 void EmitterSceneNode::spawnLightningParticles() {
     // Ensure there is a reference node directly under this emitter
-    auto ref = std::find_if(_children.begin(), _children.end(), [](auto &child) { return child->type() == SceneNodeType::Dummy; });
-    if (ref == _children.end()) {
+    const auto &below = _modelNode.children();
+    const auto ref = std::ranges::find_if(below, [](const auto &node) { return node->isDummy(); });
+    if (ref == below.end()) {
         return;
     }
 
     glm::vec3 origin(randomBirthplace());
-    glm::vec3 emitterSpaceRefPos(absoluteTransformInverse() * glm::vec4((*ref)->origin(), 1.0f));
+    glm::vec3 emitterSpaceRefPos(_model.nodeTransformOnParent((*ref)->index())[3]);
     glm::vec3 refToOrigin(emitterSpaceRefPos - origin);
     float distance = glm::abs(refToOrigin.z);
     float segmentLength = distance / static_cast<float>(_lightningSubDiv + 1);
@@ -342,11 +342,12 @@ void EmitterSceneNode::spawnLightningParticles() {
 
     // A new bolt takes the place of the last.
     _particles.clear();
+    const glm::mat4 toWorld {absoluteTransform()};
     for (const auto &[start, end] : segments) {
         const glm::vec3 endToStart(end - start);
         auto &particle = _particles.emplace_back();
         particle.position = 0.5f * (start + end);
-        particle.dir = _absTransform * glm::vec4(glm::normalize(endToStart), 0.0f);
+        particle.dir = toWorld * glm::vec4(glm::normalize(endToStart), 0.0f);
         particle.size = glm::vec2(_lightningScale, glm::length(endToStart));
     }
 }
@@ -368,12 +369,23 @@ void EmitterSceneNode::rearmSingle() {
     }
 }
 
-glm::vec3 EmitterSceneNode::positionInWorld(const Particle &particle) const {
-    const auto &at = particle.position;
-    return glm::vec3(_absTransform[0] * at.x + _absTransform[1] * at.y + _absTransform[2] * at.z + _absTransform[3]);
+// Takes a place on an emitter into the world, by the emitter's transform.
+static glm::vec3 placedBy(const glm::mat4 &emitter, const glm::vec3 &at) {
+    return glm::vec3(emitter[0] * at.x + emitter[1] * at.y + emitter[2] * at.z + emitter[3]);
 }
 
-void EmitterSceneNode::updateParticle(Particle &particle, float dt, bool windy) const {
+glm::vec3 EmitterSceneNode::positionInWorld(const Particle &particle) const {
+    return placedBy(absoluteTransform(), particle.position);
+}
+
+std::optional<EmitterSceneNode::Place> EmitterSceneNode::placeInWind() const {
+    if (!_modelNode.emitter()->affectedByWind) {
+        return std::nullopt;
+    }
+    return Place {.toWorld = absoluteTransform(), .toLocal = absoluteTransformInverse()};
+}
+
+void EmitterSceneNode::updateParticle(Particle &particle, float dt, const std::optional<Place> &inWind) const {
     if (!livesForever()) {
         particle.lifetime = glm::min(particle.lifetime + dt, _lifeExpectancy);
         // One that dies is drawn once more as it last was.
@@ -387,8 +399,8 @@ void EmitterSceneNode::updateParticle(Particle &particle, float dt, bool windy) 
     }
 
     glm::vec3 wind(0.0f);
-    if (windy) {
-        wind = absoluteTransformInverse() * glm::vec4(_sceneGraph.windAt(positionInWorld(particle)), 0.0f);
+    if (inWind) {
+        wind = inWind->toLocal * glm::vec4(graph().windAt(placedBy(inWind->toWorld, particle.position)), 0.0f);
     }
     particle.position += particle.velocity * dt;
     particle.position += wind * dt;
@@ -415,7 +427,7 @@ void EmitterSceneNode::render(IRenderPass &pass) const {
     if (_particles.empty()) {
         return;
     }
-    const auto &cameraNode = _sceneGraph.camera()->get();
+    const auto &cameraNode = graph().camera()->get();
     const auto camera = cameraNode.camera();
     const auto &view = camera->view();
     const Eye eye {.origin = cameraNode.origin(),
@@ -424,15 +436,16 @@ void EmitterSceneNode::render(IRenderPass &pass) const {
     const auto &emitter = *_modelNode.emitter();
     static thread_local std::vector<ParticleInstance> instances;
     instances.clear();
+    const glm::mat4 toWorld {absoluteTransform()};
     for (const auto &particle : _particles) {
-        if (camera->isInFrustum(positionInWorld(particle))) {
-            instances.push_back(instanceOf(particle, emitter.renderMode, eye));
+        if (camera->isInFrustum(placedBy(toWorld, particle.position))) {
+            instances.push_back(instanceOf(particle, emitter.renderMode, toWorld, eye));
         }
     }
     if (instances.empty()) {
         return;
     }
-    const auto texture = _resourceSvc.textures.get(emitter.textureName, TextureUsage::Sprite);
+    const auto texture = resourceServices().textures.get(emitter.textureName, TextureUsage::Sprite);
     if (!texture) {
         return;
     }
@@ -447,9 +460,9 @@ void EmitterSceneNode::render(IRenderPass &pass) const {
                        instances);
 }
 
-ParticleInstance EmitterSceneNode::instanceOf(const Particle &particle, ModelNode::Emitter::RenderMode mode, const Eye &eye) const {
+ParticleInstance EmitterSceneNode::instanceOf(const Particle &particle, ModelNode::Emitter::RenderMode mode, const glm::mat4 &toWorld, const Eye &eye) const {
     ParticleInstance instance {
-        .position = positionInWorld(particle),
+        .position = placedBy(toWorld, particle.position),
         .frame = particle.frame,
         .size = particle.size,
         // Colour and alpha are held to 0..1, so that a key outside it, like
@@ -459,12 +472,12 @@ ParticleInstance EmitterSceneNode::instanceOf(const Particle &particle, ModelNod
     switch (mode) {
     case ModelNode::Emitter::RenderMode::BillboardToLocalZ:
         // Flat across the emitter's Z axis, its front the way the axis points.
-        instance.right = _absTransform[0];
-        instance.up = _absTransform[1];
+        instance.right = toWorld[0];
+        instance.up = toWorld[1];
         break;
     case ModelNode::Emitter::RenderMode::MotionBlur: {
         const auto basis = particleutil::buildMotionBlurBasis(
-            _absTransform,
+            toWorld,
             particle.velocity,
             eye.origin - instance.position,
             eye.right,
@@ -482,8 +495,8 @@ ParticleInstance EmitterSceneNode::instanceOf(const Particle &particle, ModelNod
         instance.up = glm::vec3(0.0f, 1.0f, 0.0f);
         break;
     case ModelNode::Emitter::RenderMode::AlignedToParticleDir:
-        instance.right = _absTransform[0];
-        instance.up = _absTransform[2];
+        instance.right = toWorld[0];
+        instance.up = toWorld[2];
         break;
     case ModelNode::Emitter::RenderMode::Linked:
         instance.right = glm::cross(glm::cross(particle.dir, eye.right), particle.dir);

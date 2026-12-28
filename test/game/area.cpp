@@ -165,7 +165,7 @@ TEST(Area, a_released_effect_goes_once_the_last_particle_of_its_emitter_has) {
     EXPECT_TRUE(scene::standingModels(*effects.scene).empty());
 }
 
-TEST(Area, get_object_by_tag_should_keep_insertion_order) {
+TEST(Area, get_tagged_object_should_keep_insertion_order) {
     TestEngine engine;
     engine.init();
     // Dying reads the effects death keeps and the body's destroy delay.
@@ -213,10 +213,47 @@ TEST(Area, get_object_by_tag_should_keep_insertion_order) {
     dead1->damage(1, nullptr);
     dead3->damage(1, nullptr);
 
-    EXPECT_EQ(alive0, area->getObjectByTag(tag, 0));
-    EXPECT_EQ(dead1, area->getObjectByTag(tag, 1));
-    EXPECT_EQ(alive2, area->getObjectByTag(tag, 2));
-    EXPECT_EQ(dead3, area->getObjectByTag(tag, 3));
+    EXPECT_EQ(alive0, area->getTaggedObject(tag, 0));
+    EXPECT_EQ(dead1, area->getTaggedObject(tag, 1));
+    EXPECT_EQ(alive2, area->getTaggedObject(tag, 2));
+    EXPECT_EQ(dead3, area->getTaggedObject(tag, 3));
+}
+
+// A tag finds the area, then the objects made after it and the items they
+// hold, in the order they were made, comparing the tag exactly.
+TEST(Area, a_tagged_object_is_a_held_item_a_placed_object_or_the_area) {
+    TestEngine engine;
+    engine.init();
+    StubConsole console;
+    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
+    NiceMock<scene::MockSceneGraph> sceneGraph;
+    ON_CALL(engine.sceneModule().graphs(), get(_))
+        .WillByDefault(ReturnRef(sceneGraph));
+    auto area = game.newArea();
+    resource::generated::ARE are;
+    are.Tag = "foo";
+    TestGameModule::loadAreaARE(*area, are);
+
+    auto chest = game.newPlaceable();
+    chest->setTag("foo");
+    auto item = game.newOwnedItem();
+    item->setTag("foo");
+    chest->addItem(item);
+    area->add(chest);
+
+    EXPECT_EQ(area, area->getTaggedObject("foo", 0));
+    EXPECT_EQ(chest, area->getTaggedObject("foo", 1));
+    EXPECT_EQ(item, area->getTaggedObject("foo", 2));
+    EXPECT_FALSE(area->getTaggedObject("foo", 3));
+    EXPECT_FALSE(area->getTaggedObject("Foo", 0));
+
+    // The empty tag finds the player character, under its own tag too.
+    auto player = game.newCreature();
+    player->setTag(kObjectTagPlayer);
+    game.party().setActualPlayer(player);
+    area->add(player);
+    EXPECT_EQ(player, area->getTaggedObject("", 0));
+    EXPECT_EQ(player, area->getTaggedObject(kObjectTagPlayer, 0));
 }
 
 // Scripts compare an area's tag: the sonic emitter on the Manaan sea floor
@@ -294,7 +331,7 @@ TEST(Area, failed_room_attachment_rolls_back_area_ownership) {
     EXPECT_EQ(item, game.getObjectById(item->id()));
     EXPECT_EQ(registrySize, engine.gameModule().objectRegistrySize(game));
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Item).empty());
-    EXPECT_FALSE(area->getObjectByTag("attachment_failure", 0));
+    EXPECT_FALSE(area->getTaggedObject("attachment_failure", 0));
     EXPECT_EQ(nullptr, item->room());
 }
 

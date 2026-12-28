@@ -92,7 +92,7 @@ void Encounter::deserializeAll(
         _name = _locName.str();
     }
 
-    gff.readBool(_active, "Active");
+    _active = static_cast<int>(gff.getUint("Active", _active));
     gff.readBool(_reset, "Reset");
     gff.readInt(_resetTime, "ResetTime");
     gff.readInt(_respawns, "Respawns");
@@ -287,9 +287,9 @@ bool Encounter::isAtLevel(const glm::vec3 &point) const {
     return !area || area->get().isAtLevelOf(point, _position.z);
 }
 
-void Encounter::setActive(bool active) {
+void Encounter::setActive(int active) {
     _active = active;
-    if (active) {
+    if (active != 0) {
         spawnIfAppropriate(script::kObjectInvalid);
     }
 }
@@ -580,7 +580,7 @@ void Encounter::updateRespawn() {
     ++state.currentSpawns;
     state.lastSpawnDay = 0;
     state.lastSpawnTime = 0;
-    _active = true;
+    _active = 1;
     spawnIfAppropriate(script::kObjectInvalid);
 }
 
@@ -634,7 +634,7 @@ void Encounter::exhaust() {
         creature._used = false;
         creature._tried = false;
     }
-    _active = false;
+    _active = 0;
     state.started = false;
 }
 
@@ -726,8 +726,9 @@ void Encounter::chooseWaveByPoints(float budget) {
 }
 
 // Spend the budget from the highest challenge rating down: single-spawn
-// creatures cost nothing, a creature alone at its rating is repeated while
-// the budget lasts, and creatures sharing a rating are drawn among at random.
+// creatures cost nothing and come once, a creature alone at its rating is
+// repeated while the budget lasts, and creatures sharing a rating are drawn
+// among at random.
 void Encounter::chooseInitialWave(std::vector<PendingSpawn> &wave, float budget) {
     const int limit = _maxCreatures - _savedRuntimeState.numberSpawned;
     float remaining = budget;
@@ -787,18 +788,15 @@ void Encounter::chooseInitialWave(std::vector<PendingSpawn> &wave, float budget)
     }
 }
 
-// Swap a chosen creature for cheaper ones worth less than it in total.
+// Swap a chosen creature for cheaper ones worth less than it in total. A
+// single-spawn creature keeps its place, or the wave could be without it.
 void Encounter::replaceWithCheaper(std::vector<PendingSpawn> &wave, size_t index) {
+    if (wave[index].singleSpawn) {
+        return;
+    }
     const float budgetPoints = creaturePoints(wave[index].challengeRating);
     if (budgetPoints == minimumCreaturePoints()) {
         return;
-    }
-    // A creature swapped out may be chosen again.
-    const auto swapped = std::find_if(_creatures.begin(), _creatures.end(), [&](const auto &creature) {
-        return creature._used && creature._cr == wave[index].challengeRating && creature._resRef == wave[index].resRef;
-    });
-    if (swapped != _creatures.end()) {
-        swapped->_used = false;
     }
     wave.erase(wave.begin() + static_cast<std::ptrdiff_t>(index));
     float budget = budgetPoints;

@@ -112,7 +112,7 @@ void Door::deserialize(
         _linkedTo = gff.getString("LinkedTo");
         _linkedToFlags = static_cast<uint8_t>(gff.getUint("LinkedToFlags", 0));
         _linkedToModule.clear();
-        gff.readResRef(_linkedToModule, "LinkedToModule");
+        gff.readString(_linkedToModule, "LinkedToModule");
         if (_game.isTSL() && gff.readString(_tag, "Tag")) {
             boost::to_lower(_tag);
         }
@@ -211,7 +211,7 @@ void Door::deserializeAll(
     _trap.deserializeArming(gff, identityContext);
     gff.readByte(_linkedToFlags, "LinkedToFlags");
     gff.readString(_linkedTo, "LinkedTo");
-    gff.readResRef(_linkedToModule, "LinkedToModule");
+    gff.readString(_linkedToModule, "LinkedToModule");
     gff.readWord(_loadScreenId, "LoadScreenID");
     gff.readLocString(_description, "Description", _services.resource.strings);
     gff.readBool(_static, "Static");
@@ -368,12 +368,7 @@ void Door::applyRestingPose() {
 }
 
 void Door::loadOutline(const Walkmesh &walkmesh) {
-    AABB bounds;
-    for (const auto &face : walkmesh.faces) {
-        for (const auto &vertex : face.indices) {
-            bounds.expand(walkmesh.vertices[vertex]);
-        }
-    }
+    const AABB bounds {walkmesh.bounds()};
     if (bounds.isDegenerate() || bounds.min().x == bounds.max().x || bounds.min().y == bounds.max().y) {
         return;
     }
@@ -531,7 +526,7 @@ std::shared_ptr<Door> Door::linkedDoor() {
         return linked;
     }
     auto linked = std::dynamic_pointer_cast<Door>(
-        spatialArea()->get().getObjectByTag(boost::to_lower_copy(_linkedTo)));
+        spatialArea()->get().getTaggedObject(boost::to_lower_copy(_linkedTo)));
     _linkedDoor = linked;
     return linked;
 }
@@ -1004,12 +999,8 @@ bool canBashDoor(const Door &door) {
 graphics::AABB Door::collisionBounds() const {
     graphics::AABB bounds;
     for (const auto &node : {_walkmeshClosed, _walkmeshOpen1, _walkmeshOpen2}) {
-        if (!node) {
-            continue;
-        }
-        const glm::mat4 &transform = node->absoluteTransform();
-        for (const auto &vertex : node->walkmesh().vertices) {
-            bounds.expand(glm::vec3(transform * glm::vec4(vertex, 1.0f)));
+        if (node) {
+            node->growBounds(bounds);
         }
     }
     return bounds;

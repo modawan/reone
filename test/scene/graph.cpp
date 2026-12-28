@@ -495,7 +495,7 @@ TEST(SceneGraph, a_mesh_whose_alpha_an_animation_lowers_leaves_its_model_drawn_b
     auto &character = fixture.addModel("character", ModelUsage::Creature, "blended", MdlClassification::character);
     auto &door = fixture.addModel("door", ModelUsage::Door, "blended", MdlClassification::door);
     fixture.scene->setBlendedModelOrder(BlendedModelOrder::CharactersFirst);
-    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->getNodeByName("character_mesh"))->setAlpha(0.5f);
+    static_cast<MeshSceneNode *>(fixture.modelNodes[0]->findPart("character_mesh"))->setAlpha(0.5f);
 
     fixture.render();
 
@@ -571,6 +571,23 @@ TEST(SceneGraph, a_model_referred_to_between_skinned_meshes_is_drawn_between_the
 
     EXPECT_EQ((std::vector<const Mesh *> {meshes[0], &gun, meshes[1], meshes[2]}),
               meshesOf(fixture.drawnBy(RenderPassName::OrderedBlendedGeometry)));
+}
+
+TEST(SceneGraph, a_model_referred_to_by_a_node_whose_name_comes_again_stands_at_that_node) {
+    PassFixture fixture;
+    fixture.addReferredModel("gun", "blended");
+    auto root = graphics::makeNode(0, "root_node", true, nullptr);
+    const glm::vec3 place(1.0f, 2.0f, 3.0f);
+    auto mount = std::make_shared<ModelNode>(1, "mount", place, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, root.get());
+    mount->setReference(std::make_shared<ModelNode::Reference>(ModelNode::Reference {.modelName = "gun"}));
+    root->addChild(mount);
+    graphics::makeNode(2, "mount", true, root.get());
+
+    auto turret = fixture.scene->newModel(std::make_shared<Model>("turret", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Placeable);
+
+    const auto guns = hungModels(*turret);
+    ASSERT_EQ(1u, guns.size());
+    EXPECT_EQ(place, guns.front()->origin());
 }
 
 TEST(SceneGraph, under_force_sight_blended_models_are_drawn_the_rest_and_effects_first_then_characters_then_doors) {
@@ -666,16 +683,16 @@ namespace {
 // and one from the body itself.
 struct HungModelsFixture : PassFixture {
     std::vector<const Mesh *> body {addModelOfMeshes("body", ModelUsage::Creature, "opaque", {false, false, true})};
-    const Mesh &first {hang("first", modelNodes[0]->getNodeByName("body_dummy"))};
-    const Mesh &second {hang("second", modelNodes[0]->getNodeByName("body_dummy"))};
-    const Mesh &onMesh {hang("on_mesh", modelNodes[0]->getNodeByName("body_mesh0"))};
-    const Mesh &onBody {hang("on_body", nullptr)};
+    const Mesh &first {hang("first", "body_dummy")};
+    const Mesh &second {hang("second", "body_dummy")};
+    const Mesh &onMesh {hang("on_mesh", "body_mesh0")};
+    const Mesh &onBody {hang("on_body")};
 
-    const Mesh &hang(const std::string &name, ModelNodeSceneNode *node) {
+    const Mesh &hang(const std::string &name, const std::string &at = "") {
         auto &mesh = addModel(name, ModelUsage::Placeable, "opaque");
         scene->removeRoot(*modelNodes.back());
-        if (node) {
-            modelNodes[0]->hang(*node, modelNodes.back());
+        if (!at.empty()) {
+            modelNodes[0]->hang(at, modelNodes.back());
         } else {
             modelNodes[0]->hang(modelNodes.back());
         }
@@ -696,12 +713,31 @@ TEST(SceneGraph, models_that_hang_from_a_node_are_drawn_after_its_own_meshes_in_
 
 TEST(SceneGraph, models_that_hang_from_a_node_are_hidden_with_it) {
     HungModelsFixture fixture;
-    fixture.modelNodes[0]->getNodeByName("body_dummy")->setEnabled(false);
+    auto &body = *fixture.modelNodes[0];
+    body.showNode(body.model().getNodeByName("body_dummy")->index(), false);
 
     fixture.render();
 
     // The skinned mesh hangs from the body, whatever node holds it in the file.
     EXPECT_EQ((std::vector<const Mesh *> {fixture.body[2], &fixture.onBody}),
+              meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)));
+}
+
+TEST(SceneGraph, a_node_hidden_by_itself_stays_so_when_the_one_above_it_is_shown_again) {
+    HungModelsFixture fixture;
+    auto &body = *fixture.modelNodes[0];
+    const uint32_t dummy = body.model().getNodeByName("body_dummy")->index();
+    const std::array both {dummy, body.model().getNodeByName("body_mesh0")->index()};
+    body.showNodes(both, false);
+    const auto &late = fixture.hang("late", "body_dummy");
+
+    fixture.render();
+    EXPECT_EQ((std::vector<const Mesh *> {fixture.body[2], &fixture.onBody}),
+              meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)));
+
+    body.showNode(dummy, true);
+    fixture.render();
+    EXPECT_EQ((std::vector<const Mesh *> {fixture.body[1], &fixture.first, &fixture.second, &late, fixture.body[2], &fixture.onBody}),
               meshesOf(fixture.drawnBy(RenderPassName::OpaqueGeometry)));
 }
 
@@ -766,7 +802,7 @@ TEST(SceneGraph, a_model_goes_as_it_leaves_the_scene_unless_something_holds_it) 
 
     fixture.scene->clear();
     EXPECT_TRUE(cleared.expired());
-    EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->getNodeByName("mesh_node")->type()));
+    EXPECT_EQ(static_cast<int>(SceneNodeType::Mesh), static_cast<int>(kept->findPart("mesh_node")->type()));
 }
 
 TEST(SceneGraph, a_light_goes_out_as_its_model_leaves_the_scene) {
@@ -914,7 +950,7 @@ TEST(SceneGraph, a_camera_is_held_while_the_scene_is_seen_through_it) {
 TEST(SceneGraph, a_light_on_a_model_that_hangs_from_one_out_of_view_shines) {
     GraphFixture fixture;
     auto body = fixture.newModel("body");
-    body->getNodeByName("light_node")->setEnabled(false);
+    body->findPart("light_node")->setEnabled(false);
     // Behind the camera, which looks along -z, and within reach of a light
     // with no radius.
     body->setLocalTransform(glm::translate(glm::vec3(0.0f, 0.0f, 20.0f)));
@@ -977,39 +1013,70 @@ TEST(SceneGraph, shadow_cascades_span_the_distances_of_ordinary_play_however_far
     EXPECT_FLOAT_EQ(337.5f, globals.shadowCascadeFarPlanes[3]);
 }
 
+TEST(SceneGraph, a_shadow_cascade_covers_its_part_of_the_view_from_side_to_side) {
+    GraphFixture fixture;
+    fixture.addShadowLight(glm::vec3(100.0f, 200.0f, 500.0f));
+    constexpr float kNear = 0.1f;
+    const float fovy = glm::radians(65.0f);
+    const float aspect = 16.0f / 9.0f;
+    auto camera = fixture.scene->newCamera();
+    camera->setPerspectiveProjection(fovy, aspect, kNear, 2500.0f);
+    fixture.scene->setActiveCamera(camera);
+    fixture.scene->update(0.0f);
+
+    const auto &globals = fixture.renderGlobals();
+
+    float near = kNear;
+    for (int cascade = 0; cascade < kNumShadowCascades; ++cascade) {
+        const float far = globals.shadowCascadeFarPlanes[cascade];
+        const glm::mat4 toView = glm::inverse(glm::perspective(fovy, aspect, near, far));
+        AABB covered;
+        for (const glm::vec3 &corner : AABB(glm::vec3(-1.0f), glm::vec3(1.0f)).corners()) {
+            const glm::vec4 seen = toView * glm::vec4(corner, 1.0f);
+            covered.expand(glm::vec3(globals.shadowLightSpace[cascade] * (seen / seen.w)));
+        }
+        EXPECT_LT(glm::distance(glm::vec2(-1.0f), glm::vec2(covered.min())), 1e-4f) << "cascade " << cascade;
+        EXPECT_LT(glm::distance(glm::vec2(1.0f), glm::vec2(covered.max())), 1e-4f) << "cascade " << cascade;
+        // What stands between the light and the view casts into it too.
+        EXPECT_GT(covered.min().z, -1.0f) << "cascade " << cascade;
+        EXPECT_LT(covered.max().z, 1.0f) << "cascade " << cascade;
+        near = far;
+    }
+}
+
 TEST(SceneGraph, a_nodes_inverse_transform_stays_current_as_it_or_an_ancestor_moves_or_it_is_detached) {
     GraphFixture fixture;
     auto body = fixture.newModel("body");
     auto head = fixture.newModel("head");
     body->attach("root_node", head);
-    auto &bodyMesh = *body->getNodeByName("mesh_node");
-    auto &headMesh = *head->getNodeByName("mesh_node");
-    auto isInverse = [](const SceneNode &node) {
-        return node.absoluteTransformInverse() == glm::inverse(node.absoluteTransform());
-    };
-    // Each move comes after a read, so the read after it tests the cache.
-    EXPECT_TRUE(isInverse(bodyMesh));
-    EXPECT_TRUE(isInverse(headMesh));
+    auto &bodyMesh = *body->findPart("mesh_node");
+    auto &headMesh = *head->findPart("mesh_node");
+    const auto expectInverse = [](const auto &node) { expectAt(glm::mat4(1.0f), node.absoluteTransformInverse() * node.absoluteTransform()); };
+    // Each move follows a read, so a stale inverse shows in the next one.
+    expectInverse(*body);
+    expectInverse(bodyMesh);
+    expectInverse(headMesh);
 
     body->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)));
-    EXPECT_TRUE(isInverse(bodyMesh));
-    EXPECT_TRUE(isInverse(headMesh));
+    expectInverse(bodyMesh);
+    expectInverse(headMesh);
 
     body->setWorldOffset(glm::vec3(0.0f, 0.0f, 0.5f));
-    EXPECT_TRUE(isInverse(bodyMesh));
-    EXPECT_TRUE(isInverse(headMesh));
+    expectInverse(bodyMesh);
+    expectInverse(headMesh);
 
     head->setLocalTransform(glm::rotate(glm::mat4(1.0f), 1.0f, glm::vec3(0.0f, 0.0f, 1.0f)));
-    EXPECT_TRUE(isInverse(headMesh));
+    expectInverse(headMesh);
 
-    bodyMesh.setLocalTransform(glm::scale(glm::mat4(1.0f), glm::vec3(2.0f)));
-    EXPECT_TRUE(isInverse(bodyMesh));
+    holdNode(*body, "mesh_node", {.size = 2.0f});
+    expectInverse(bodyMesh);
 
     body->setLocalTransform(glm::translate(glm::mat4(1.0f), glm::vec3(-4.0f, 0.0f, 1.0f)));
-    EXPECT_TRUE(isInverse(headMesh));
+    expectInverse(*body);
+    expectInverse(headMesh);
 
     body->detach(*head);
-    EXPECT_TRUE(isInverse(headMesh));
+    expectInverse(headMesh);
 }
 
 TEST(SceneGraph, a_moved_camera_looks_from_where_it_is) {

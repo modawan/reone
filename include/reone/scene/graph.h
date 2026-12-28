@@ -60,6 +60,7 @@ class EmitterSceneNode;
 class GrassSceneNode;
 class LightSceneNode;
 class MeshSceneNode;
+class ModelNodeSceneNode;
 
 struct Collision;
 struct GrassProperties;
@@ -209,6 +210,8 @@ public:
      */
     virtual bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const = 0;
     virtual bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const = 0;
+    /** As testWalk, passing over the walkmeshes of every user in \p excluded. */
+    virtual bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const = 0;
     /**
      * Where the line first meets what stops a camera: a face of a room
      * model's AABB mesh, in any room, shown or not, of a camera surface
@@ -361,7 +364,8 @@ public:
     virtual std::shared_ptr<WalkmeshSceneNode> newWalkmesh(std::shared_ptr<graphics::Walkmesh> walkmesh) = 0;
     virtual std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) = 0;
     virtual std::shared_ptr<SoundSceneNode> newSound() = 0;
-    virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) = 0;
+    /** Grass on the ground of \p aabbNode, which stands at \p place in the world. */
+    virtual std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place) = 0;
 
     // END Factory methods
 };
@@ -518,6 +522,7 @@ public:
     uint32_t walkmeshRevision() const override { return _walkmeshRevision; }
     bool testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, const std::string &excludedHook, Collision &outCollision) const override;
     bool testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const override;
+    bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const override;
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
     std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(std::set<uint32_t> surfaces) override { _cameraSurfaces = std::move(surfaces); }
@@ -551,7 +556,7 @@ public:
     std::shared_ptr<TriggerSceneNode> newTrigger(std::vector<glm::vec3> geometry) override;
     std::shared_ptr<SoundSceneNode> newSound() override;
 
-    std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode) override;
+    std::shared_ptr<GrassSceneNode> newGrass(GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place) override;
 
     // END Factory methods
 
@@ -739,11 +744,14 @@ private:
 
     void refresh();
     /**
-     * Collects the meshes, lights and emitters under a node. Under a model
-     * that is culled but rendered, only its lights are collected. A light is
-     * collected when \p roomTest, if any, passes at its position.
+     * Collects the meshes, lights and emitters of a model and of those that
+     * hang from it. Of a model that is culled but rendered, only its lights
+     * are collected. A light is collected when \p roomTest, if any, passes at
+     * its position.
      */
-    void refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromModel(ModelSceneNode &model, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomTest, bool lightsOnly);
+    void refreshFromMesh(MeshSceneNode &mesh);
 
     /** Moves the walkmesh revision on when a walkmesh root has come, gone, been switched or moved. */
     void updateWalkmeshRevision();

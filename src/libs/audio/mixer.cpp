@@ -47,6 +47,9 @@ void AudioMixer::render() {
     const glm::vec3 listener {_context.listenerPosition()};
     for (auto it = _sources.begin(); it != _sources.end();) {
         auto &source = it->source;
+        if (_options.stepped) {
+            source->service();
+        }
         source->render();
         if (!source->isPlaying() || !updateRange(*it, listener)) {
             release(*it);
@@ -309,7 +312,7 @@ void AudioMixer::renderFade() {
     if (!_fadeStart) {
         return;
     }
-    const auto elapsed = std::chrono::steady_clock::now() - *_fadeStart;
+    const auto elapsed = _clock() - *_fadeStart;
     const float fraction = std::clamp(
         std::chrono::duration<float>(elapsed).count() / std::chrono::duration<float>(kMuteFadeTime).count(),
         0.0f, 1.0f);
@@ -489,7 +492,7 @@ void AudioMixer::setMuted(bool muted) {
         return;
     }
     _muted = muted;
-    _fadeStart = std::chrono::steady_clock::now();
+    _fadeStart = _clock();
 }
 
 void AudioMixer::setVolume(AudioType type, int volume) {
@@ -557,6 +560,10 @@ std::shared_ptr<AudioSource> AudioMixer::play(std::shared_ptr<AudioClip> clip,
 
 AudioMixer::~AudioMixer() {
     _feed->stop();
+    // Stepped sounds are not the feed's to end.
+    if (_options.stepped) {
+        stopAll();
+    }
 }
 
 std::shared_ptr<AudioSource> AudioMixer::playIncremental(std::shared_ptr<IncrementalClip> clip,
@@ -612,9 +619,12 @@ std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
     const bool inRange = !position || !distances ||
                          AudioSource::isWithinRange(*position, distances->cutoffDistance, _context.listenerPosition());
     const float startGain = gainByType(type, gain, positional, group);
+    // The feed refills a sound by the system's clock, which stepped sounds
+    // outrun. Those are refilled as they are rendered.
+    const auto feed = _options.stepped ? nullptr : _feed;
     auto source = clip      ? std::make_shared<AudioSource>(std::move(clip), startGain, loop, std::move(position))
                   : pending ? std::make_shared<AudioSource>(std::move(pending), startGain, loop, std::move(position))
-                            : std::make_shared<AudioSource>(std::move(incremental), _feed, startGain, loop, std::move(position));
+                            : std::make_shared<AudioSource>(std::move(incremental), feed, startGain, loop, std::move(position));
 
     ActiveSource active {source, type, group};
     active.gain = gain;

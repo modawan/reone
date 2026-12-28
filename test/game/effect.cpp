@@ -23,6 +23,7 @@
 #include "reone/game/effect/damageimmunityincrease.h"
 #include "reone/game/effect/damagereduction.h"
 #include "reone/game/effect/damageresistance.h"
+#include "reone/game/effect/damageshield.h"
 #include "reone/game/effect/immunity.h"
 #include "reone/game/effect/invisibility.h"
 #include "reone/game/effect/seeinvisible.h"
@@ -1011,6 +1012,26 @@ TEST(EffectInstance, retirement_should_reset_effect_identity_ownership) {
     EXPECT_EQ(game.nextEffectId(), 1);
     EXPECT_EQ(game.effectIdCount(), 0);
     EXPECT_EQ(game.allocateEffectId(), 1);
+}
+
+TEST(DamageShield, hurts_the_attacker_with_damage_of_its_type) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
+    TestGameModule::setActiveModuleArea(game, game.newArea());
+    auto defender = game.newCreature();
+    auto attacker = game.newCreature();
+    defender->applyEffect(
+        std::make_shared<DamageShieldEffect>(6, 0, DamageType::Fire),
+        DurationType::Permanent);
+    attacker->applyEffect(
+        std::make_shared<DamageResistanceEffect>(DamageType::Fire, 2, 0),
+        DurationType::Permanent);
+    attacker->setCurrentHitPoints(20);
+
+    defender->resolveDamageShields(*attacker);
+
+    EXPECT_EQ(16, attacker->currentHitPoints());
 }
 
 } // namespace

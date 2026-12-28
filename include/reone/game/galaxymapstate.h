@@ -33,7 +33,9 @@ namespace game {
  *
  * The two titles size this differently. K1 takes its planet list from content,
  * so rows above 15 are valid whenever planetary.2da defines them. K2 always
- * carries exactly 16 rows, whatever the table says.
+ * carries exactly 16 rows, whatever the table says. Each row keeps the
+ * availability and selectability last set, as the value given; any but 0
+ * counts as set.
  *
  * Availability and selectability are independent: a planet can be shown on the
  * map while remaining an invalid travel destination. Selection follows
@@ -60,10 +62,12 @@ public:
     int rowCount() const { return static_cast<int>(_available.size()); }
     bool isValidRow(int row) const { return row >= 0 && row < rowCount(); }
 
-    void setAvailable(int row, bool value);
-    bool available(int row) const;
-    void setSelectable(int row, bool value);
-    bool selectable(int row) const;
+    void setAvailable(int row, int value);
+    /** The availability last set for the row; 0 for one the map doesn't have. */
+    int available(int row) const;
+    void setSelectable(int row, int value);
+    /** The selectability last set for the row; 0 for one the map doesn't have. */
+    int selectable(int row) const;
 
     int selectedPlanet() const { return _selected; }
 
@@ -86,8 +90,8 @@ public:
     void loadFromPartyTable(const resource::Gff &ptGff);
 
 private:
-    std::vector<bool> _available;
-    std::vector<bool> _selectable;
+    std::vector<int> _available;
+    std::vector<int> _selectable;
     int _selected {-1};
 };
 

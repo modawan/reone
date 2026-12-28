@@ -15,6 +15,8 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <limits>
+
 #include <gtest/gtest.h>
 
 #include "reone/script/executioncontext.h"
@@ -42,6 +44,44 @@ TEST(VirtualMachine, should_run_script_program__degenerate) {
 
     // then
     EXPECT_EQ(0, result);
+}
+
+TEST(VirtualMachine, complements_an_integer) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(5));
+    program->add(Instruction(InstructionType::COMPI));
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = machine.run();
+
+    // then
+    EXPECT_EQ(-6, result);
+}
+
+TEST(VirtualMachine, integer_sums_and_shifts_wrap_round) {
+    // given
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTI(std::numeric_limits<int>::max()));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction::newCONSTI(std::numeric_limits<int>::min()));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction(InstructionType::SHRIGHTII));
+    program->add(Instruction::newCONSTI(1));
+    program->add(Instruction::newCONSTI(33));
+    program->add(Instruction(InstructionType::SHLEFTII));
+    auto machine = VirtualMachine(program, std::make_unique<ExecutionContext>());
+
+    // when
+    machine.run();
+
+    // then
+    ASSERT_EQ(3, machine.getStackSize());
+    EXPECT_EQ(std::numeric_limits<int>::min(), machine.getStackVariable(0).intValue);
+    EXPECT_EQ(std::numeric_limits<int>::min() / 2, machine.getStackVariable(1).intValue);
+    EXPECT_EQ(2, machine.getStackVariable(2).intValue);
 }
 
 TEST(VirtualMachine, should_run_script_program__boolean_logic) {
@@ -72,8 +112,8 @@ TEST(VirtualMachine, should_run_script_program__boolean_logic) {
     // when
     auto result = machine.run();
 
-    // then
-    EXPECT_EQ(1, result);
+    // then: it leaves six values, so it answers nothing
+    EXPECT_EQ(0, result);
     EXPECT_EQ(6, machine.getStackSize());
     EXPECT_EQ(0, machine.getStackVariable(0).intValue);
     EXPECT_EQ(0, machine.getStackVariable(1).intValue);
@@ -210,6 +250,47 @@ TEST(VirtualMachine, should_compare_strings_without_the_case_of_a_to_z) {
 
     // then
     EXPECT_EQ(2, result);
+}
+
+TEST(VirtualMachine, should_compare_floats_exactly_and_divide_by_the_divisor_given) {
+    // given
+    constexpr int kLeast = std::numeric_limits<int>::min();
+    auto program = std::make_shared<ScriptProgram>("some_program");
+    program->add(Instruction::newCONSTF(1.0f));
+    program->add(Instruction::newCONSTF(1.000001f));
+    program->add(Instruction(InstructionType::EQUALFF)); // 0
+    program->add(Instruction::newCONSTF(1.0f));
+    program->add(Instruction::newCONSTF(1.000001f));
+    program->add(Instruction(InstructionType::NEQUALFF)); // 0, 1
+    program->add(Instruction::newCONSTF(4.0f));
+    program->add(Instruction::newCONSTF(-2.0f));
+    program->add(Instruction(InstructionType::DIVFF));
+    program->add(Instruction::newCONSTF(-2.0f));
+    program->add(Instruction(InstructionType::EQUALFF)); // 0, 1, 1
+    program->add(Instruction::newCONSTI(kLeast));
+    program->add(Instruction::newCONSTI(-1));
+    program->add(Instruction(InstructionType::DIVII));
+    program->add(Instruction::newCONSTI(kLeast));
+    program->add(Instruction(InstructionType::EQUALII)); // 0, 1, 1, 1
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII));
+    program->add(Instruction(InstructionType::ADDII)); // 3
+
+    auto byZero = std::make_shared<ScriptProgram>("some_program");
+    byZero->add(Instruction::newCONSTI(1));
+    byZero->add(Instruction::newCONSTI(0));
+    byZero->add(Instruction(InstructionType::DIVII));
+    byZero->add(Instruction::newCONSTI(2));
+    auto byZeroMachine = VirtualMachine(byZero, std::make_unique<ExecutionContext>());
+
+    // when
+    auto result = VirtualMachine(program, std::make_unique<ExecutionContext>()).run();
+    byZeroMachine.run();
+
+    // then
+    EXPECT_EQ(3, result);
+    // The division halts the script: nothing is pushed after it.
+    EXPECT_EQ(0, byZeroMachine.getStackSize());
 }
 
 TEST(VirtualMachine, should_run_script_program__loop) {
@@ -458,6 +539,65 @@ TEST(VirtualMachine, should_run_script_program__action_with_store_state) {
     EXPECT_EQ(5, actionContext->savedState->locals[0].intValue);
 }
 
+// A script can jump past a variable's declaration and then count on that variable: its stack is one value short.
+TEST(VirtualMachine, should_run_a_script_whose_stack_is_too_short) {
+    // given
+    auto storing = std::make_shared<ScriptProgram>("some_program");
+    storing->add(Instruction::newCONSTI(7));
+    storing->add(Instruction::newSTORE_STATE(0, 12));
+    storing->add(Instruction::newJMP(13));
+    storing->add(Instruction::newACTION(1, 1));
+    storing->add(Instruction(InstructionType::RETN));
+    storing->add(Instruction::newACTION(0, 1));
+
+    auto routine = std::make_shared<MockRoutine>(
+        "SomeAction",
+        VariableType::Void,
+        Variable(),
+        std::vector<VariableType> {VariableType::Action});
+    auto routines = MockRoutines();
+    EXPECT_CALL(routines, get(0))
+        .WillOnce(ReturnRef(*routine));
+    auto context = std::make_unique<ExecutionContext>();
+    context->routines = &routines;
+
+    auto copying = std::make_shared<ScriptProgram>("some_program");
+    copying->add(Instruction::newCONSTI(1));
+    copying->add(Instruction::newCPTOPSP(-8, 4));
+    copying->add(Instruction::newCONSTI(2));
+    auto copyingMachine = VirtualMachine(copying, std::make_unique<ExecutionContext>());
+
+    auto dropping = std::make_shared<ScriptProgram>("some_program");
+    dropping->add(Instruction::newCONSTI(2));
+    dropping->add(Instruction::newMOVSP(-8));
+    dropping->add(Instruction::newCONSTI(1));
+
+    auto counting = std::make_shared<ScriptProgram>("some_program");
+    counting->add(Instruction::newCONSTF(1.5f));
+    counting->add(Instruction::newINCISP(-4));
+    auto countingMachine = VirtualMachine(counting, std::make_unique<ExecutionContext>());
+
+    // when
+    VirtualMachine(storing, std::move(context)).run();
+    copyingMachine.run();
+    auto dropped = VirtualMachine(dropping, std::make_unique<ExecutionContext>()).run();
+    countingMachine.run();
+
+    // then
+    // A stored command keeps the values there are.
+    ASSERT_EQ(1ll, routine->invokeInvocations().size());
+    auto &locals = std::get<0>(routine->invokeInvocations()[0])[0].context->savedState->locals;
+    ASSERT_EQ(1, locals.size());
+    EXPECT_EQ(7, locals[0].intValue);
+    // Reading a value that isn't there halts the script: nothing is pushed after it.
+    EXPECT_EQ(1, copyingMachine.getStackSize());
+    // Dropping more values than there are drops those, and the script goes on.
+    EXPECT_EQ(1, dropped);
+    // A count that lands on something other than an integer leaves it alone.
+    EXPECT_EQ(VariableType::Float, countingMachine.getStackVariable(0).type);
+    EXPECT_EQ(1.5f, countingMachine.getStackVariable(0).floatValue);
+}
+
 // A stored command (DelayCommand, AssignCommand, ActionDoCommand) runs later as a new top-level run with its own
 // instruction budget. Sharing the count of the run that stored it ended every command a run stored after spending
 // most of its budget, and a chain of commands that store themselves again once the chain had run the budget in all.
@@ -581,11 +721,11 @@ TEST(VirtualMachine, should_run_script_program__vector_math) {
     program->add(Instruction::newCONSTF(1.0f));        // 4095.0, 1.0
     program->add(Instruction::newCONSTF(2.0f));        // 4095.0, 1.0, 2.0
     program->add(Instruction::newCONSTF(3.0f));        // 4095.0, 1.0, 2.0, 3.0
-    program->add(Instruction(InstructionType::DIVFV)); // [4095.0, 2047.5, 1365.0]
-    program->add(Instruction::newCONSTF(0.5f));        // [4095.0, 2047.5, 1365.0], 0.5
-    program->add(Instruction(InstructionType::DIVVF)); // [8190.0, 4095.0, 2730.0]
-    program->add(Instruction(InstructionType::ADDFF)); // 8190.0, 6825.0
-    program->add(Instruction(InstructionType::ADDFF)); // 15015.0
+    program->add(Instruction(InstructionType::DIVFV)); // [1.0, 2.0, 3.0] / 4095.0
+    program->add(Instruction::newCONSTF(0.5f));        // [1.0, 2.0, 3.0] / 4095.0, 0.5
+    program->add(Instruction(InstructionType::DIVVF)); // [2.0, 4.0, 6.0] / 4095.0
+    program->add(Instruction(InstructionType::ADDFF)); // 2.0 / 4095.0, 10.0 / 4095.0
+    program->add(Instruction(InstructionType::ADDFF)); // 12.0 / 4095.0
 
     auto context = std::make_unique<ExecutionContext>();
     auto machine = VirtualMachine(program, std::move(context));
@@ -596,7 +736,7 @@ TEST(VirtualMachine, should_run_script_program__vector_math) {
     // then
     EXPECT_EQ(0, result);
     EXPECT_EQ(1, machine.getStackSize());
-    EXPECT_NEAR(15015.0f, machine.getStackVariable(0).floatValue, 1e-5);
+    EXPECT_NEAR(12.0f / 4095.0f, machine.getStackVariable(0).floatValue, 1e-7);
 }
 
 TEST(VirtualMachine, should_run_script_program__structs) {

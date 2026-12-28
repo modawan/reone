@@ -1160,9 +1160,10 @@ void Game::initJournalNotifications() {
         _statusSummary.submitQuestSound(change.end);
         // A quest's experience is rounded to the nearest point and kept within
         // int range; anything below one point, NaN included, gives nothing.
+        // In KotOR a quest a script sets gives it with no status summary line.
         const float xp = _journal.plotXP(change.plotIndex) * change.xpPercentage + 0.5f;
         if (xp >= 1.0f) {
-            _party.awardXP(experienceInRange(xp), XPSource::Plot);
+            _party.awardXP(experienceInRange(xp), !isTSL() && change.fromScript ? XPSource::Script : XPSource::Plot);
         }
         // Messages' feedback names the quest.
         _messageLog.add(MessageLog::kFeedbackMessageType, MessageLog::Style::Normal,
@@ -1178,7 +1179,7 @@ void Game::registerConsoleCommand(std::string name, std::string description, Con
         "professionaltools", "killroom", "setability", "setskill",
         "addfeat", "removefeat", "addspell", "removespell",
         "castspellatobject", "opendoor", "closedoor",
-        "giveitem", "heal", "invulnerability", "whereami"};
+        "giveitem", "heal", "invulnerability", "whereami", "dancedancemalak"};
     bool marksCheatUsed = cheatCommands.count(name) != 0;
     _console.registerCommand(
         name, description,
@@ -1222,6 +1223,9 @@ void Game::initConsole() {
     registerConsoleCommand("heal", "fully heal and revive the party leader", &Game::consoleHeal);
     registerConsoleCommand("invulnerability", "toggle god mode for the party", &Game::consoleInvulnerability);
     registerConsoleCommand("whereami", "print the module and the party leader's position", &Game::consoleWhereAmI);
+    if (!isTSL()) {
+        registerConsoleCommand("dancedancemalak", "turn on the cheat that GetCheatCode(0) answers", &Game::consoleDanceDanceMalak);
+    }
     registerConsoleCommand("explain", "list the sources holding a resource, the one in use first: explain <resref.ext>", &Game::consoleExplain);
     registerConsoleCommand("logsev", "print the log levels, or replace them from a spec: logsev [info,script=debug]", &Game::consoleLogSeverity);
     registerConsoleCommand("showaabb", "toggle rendering AABB", &Game::consoleShowAABB);
@@ -2478,6 +2482,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
     std::shared_ptr<const resource::SaveWorkingState> workingState) {
     const auto start = std::chrono::steady_clock::now();
     auto prepared = validateDestination(
+        name,
         _services.resource.director.prepareModuleLoad(name, std::move(workingState)),
         initialSaveRestore);
     debug(LogChannel::Loading, "Module '%s' prepared in %d ms", prepared.name, toMillis(std::chrono::steady_clock::now() - start));
@@ -2485,6 +2490,7 @@ Game::PreparedDestinationModule Game::prepareDestinationModule(
 }
 
 Game::PreparedDestinationModule Game::validateDestination(
+    const std::string &name,
     std::unique_ptr<resource::PreparedModuleLoad> resources,
     bool initialSaveRestore) {
     PreparedDestinationModule prepared;
@@ -2496,6 +2502,8 @@ Game::PreparedDestinationModule Game::validateDestination(
     prepared.are = prepared.resources->areaAre();
     prepared.git = prepared.resources->areaGit();
     prepared.name = prepared.resources->moduleName();
+    // Spaces around the name or an extension after it are no part of it.
+    prepared.requestedName = boost::iequals(name, prepared.name) ? name : prepared.name;
     // GIT.UseTemplates is the world-representation discriminator.
     // Mod_IsSaveGame describes the surrounding IFO but cannot turn a
     // template GIT into an authoritative instance graph (or vice versa).
@@ -3111,12 +3119,12 @@ bool Game::runLoadStage(ModuleLoad &load, std::optional<std::chrono::steady_cloc
             }
             if (until) {
                 auto model = models.poll(room->name);
-                if (!model || (*model && !textures.poll(**model, *until))) {
+                if (!model || (*model && !textures.poll(*model, *until))) {
                     ++room;
                     continue;
                 }
             } else if (auto model = models.get(room->name)) {
-                textures.load(*model);
+                textures.load(model);
             }
             room = load.rooms.erase(room);
             showLoadProgress(load.name, _loadScreenProgress);
@@ -3231,10 +3239,11 @@ bool Game::leaveSourceModule(ModuleLoad &load) {
         // rooms' models: what is queued is called off and what was read is
         // given back, so the two readings never share the budget. A job
         // already reading keeps what it holds until it ends.
+        const std::string requestedName = prepared.requestedName;
         prepared = {};
         try {
             prepared = prepareDestinationModule(
-                name, initialSaveRestore, sourceWorkingState);
+                requestedName, initialSaveRestore, sourceWorkingState);
         } catch (const std::exception &e) {
             error("Failed preparing snapshotted module '" + name +
                       "': " + e.what(),
@@ -3340,6 +3349,7 @@ void Game::buildDestination(ModuleLoad &load) {
     }
 
     publishDestinationModule(name, *ifo, restoringSavedWorld);
+    _module->setRequestedName(prepared.requestedName);
     _fadeArrival = _globalFade.beginArrival();
     _fadeArrivalModule = _module;
     auto destination = _module;
@@ -4321,7 +4331,7 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         availableNpcs.size(), isTSL() ? Party::kK2NpcCount : Party::kK1NpcCount);
     for (size_t npc = 0; npc < npcCount; ++npc) {
         state.npcAvailable[npc] = availableNpcs[npc]->getBool("PT_NPC_AVAIL");
-        state.npcSelectable[npc] = availableNpcs[npc]->getBool("PT_NPC_SELECT", true);
+        state.npcSelectable[npc] = static_cast<int>(availableNpcs[npc]->getUint("PT_NPC_SELECT", 1));
     }
 
     const auto influences = ptGff.getList("PT_INFLUENCE");
@@ -4336,7 +4346,7 @@ Game::PartyTable Game::parsePartyTable(const resource::Gff &ptGff) const {
         state.puppetAvailable[puppet] =
             availablePuppets[puppet]->getBool("PT_PUP_AVAIL");
         state.puppetSelectable[puppet] =
-            availablePuppets[puppet]->getBool("PT_PUP_SELECT", true);
+            static_cast<int>(availablePuppets[puppet]->getUint("PT_PUP_SELECT", 1));
     }
 
     state.aiState = ptGff.getInt("PT_AISTATE");
@@ -4659,6 +4669,12 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
             addMember(*savedMember);
         }
     }
+    // The leader joins first, but the companions keep the order they were saved in.
+    std::vector<int> joinOrder;
+    for (const auto &savedMember : savedMembers) {
+        joinOrder.push_back(savedMember->getInt("PT_MEMBER_ID", -1));
+    }
+    _party.setJoinOrder(joinOrder);
 }
 
 // A saved sort the journal's screen offers is taken; without one, the sort
@@ -5538,7 +5554,9 @@ int Game::scaleDamageForDifficulty(
 
     const DifficultyOption &difficulty =
         _services.game.difficultyOptions.get(_options.game.clientDifficulty);
-    return std::max(1, static_cast<int>(static_cast<float>(damage) * difficulty.damageMultiplier));
+    const float scaled = static_cast<float>(damage) * difficulty.damageMultiplier;
+    static constexpr int kMaxDamage = std::numeric_limits<int>::max();
+    return scaled < static_cast<float>(kMaxDamage) ? std::max(1, static_cast<int>(scaled)) : kMaxDamage;
 }
 
 // The difficulty settings that shift TSL trap DCs.
@@ -7215,7 +7233,7 @@ bool Game::continueTransition() {
         if (!resources) {
             return true;
         }
-        prepared = validateDestination(std::move(resources), /*initialSaveRestore=*/false);
+        prepared = validateDestination(_transition->module, std::move(resources), /*initialSaveRestore=*/false);
     } catch (const std::exception &e) {
         error("Failed preparing module '" + _transition->module + "': " + e.what(), LogChannel::Loading);
         dropScheduledTransition();
@@ -9721,7 +9739,7 @@ void Game::sendAttack(Creature &attacker, const std::shared_ptr<Object> &target,
     }
     // TSL ignores attacks on Nihilus while his local boolean 52 is set.
     if (isTSL()) {
-        auto nihilus = _module->area()->getObjectByTag(kNihilusTag);
+        auto nihilus = _module->area()->getTaggedObject(kNihilusTag);
         if (nihilus && nihilus == target && nihilus->getLocalBoolean(kNihilusUnassailableBoolean)) {
             return;
         }
@@ -11116,8 +11134,8 @@ std::shared_ptr<Creature> Game::spawnPuppet(int puppet, const glm::vec3 &positio
     if (!creature || !area) {
         return nullptr;
     }
-    creature->setPuppet(true);
-    // A spawned puppet drops its actions, commandable or not.
+    // A spawned puppet drops its actions, commandable or not. It counts as a
+    // puppet only once it joins the party.
     creature->clearAllActions(true, true);
     creature->setPosition(area->partySpawnPosition(position, *creature));
     creature->setFacing(facing);
@@ -12952,6 +12970,12 @@ void Game::consoleInvulnerability(const ConsoleArgs &args) {
         }
     }
     _console.printLine(invulnerable ? "invulnerability on" : "invulnerability off");
+}
+
+void Game::consoleDanceDanceMalak(const ConsoleArgs &args) {
+    consoleCheckUsage(args, 0, 0, "");
+    _danceDanceMalak = true;
+    _console.printLine("dancedancemalak on");
 }
 
 void Game::consoleWhereAmI(const ConsoleArgs &args) {

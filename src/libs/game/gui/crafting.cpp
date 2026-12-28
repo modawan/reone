@@ -50,6 +50,7 @@
 #include "reone/resource/strings.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/graphs.h"
+#include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/model.h"
 
@@ -1579,7 +1580,7 @@ void ItemUpgradePanel::refresh3D() {
     auto &graph = _services.scene.graphs.get(view.sceneName);
     auto &light = *view.light;
     const auto suffix = hookSuffix(*_item, tsl);
-    const std::string cameraHook = light.getNodeByName("camerahook" + suffix) ? "camerahook" + suffix : "camerahook";
+    const std::string cameraHook = light.findHook("camerahook" + suffix) ? "camerahook" + suffix : "camerahook";
     auto &camera = graph.camera()->get();
     light.hang(cameraHook, camera.shared_from_this());
     shown.setSceneName(view.sceneName);
@@ -1610,7 +1611,7 @@ void ItemUpgradePanel::refresh3D() {
         }
     }
     const std::string rotateHook = "rotatehook" + suffix;
-    if (light.getNodeByName(rotateHook)) {
+    if (light.findHook(rotateHook)) {
         light.attach(rotateHook, _itemModel);
         light.playAnimation("rotate", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     } else {

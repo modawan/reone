@@ -30,13 +30,16 @@ class IMp3DecoderFactory;
 /** What a sound is taken to be where its bytes do not say. */
 enum class SoundFormat {
     Mp3,
-    Wav
+    Wav,
+    Flac,
+    Ogg
 };
 
 /**
  * A decoder for the sound \p sound holds from where it stands, chosen by what
- * its first bytes say it is: a WAV, the games' wrapped WAV, a FLAC or an MP3.
- * Where they say nothing clear, it is taken to be \p assumed.
+ * its first bytes say it is: a WAV, the games' wrapped WAV, a FLAC, an Ogg
+ * stream, of which Vorbis is decoded, or an MP3. Where they say nothing
+ * clear, it is taken to be \p assumed.
  *
  * No more than its first 482 bytes are looked at to choose, and the stream is
  * then put back where it stood. Making the decoder may read on from there, as
@@ -45,9 +48,10 @@ enum class SoundFormat {
  * and the stream must outlive it.
  *
  * @param runSize the most one run holds, in bytes: of a WAV's PCM or IMA
- *        ADPCM data, as WavReader takes it, and of a FLAC's decoded samples,
- *        as openFlac takes it. WavReader::kWholeRun for no limit: a WAV's
- *        whole sound in one run, a FLAC's a block at a time
+ *        ADPCM data, as WavReader takes it, and of the decoded samples of a
+ *        FLAC or of Vorbis, as openFlac and openVorbis take it.
+ *        WavReader::kWholeRun for no limit: a WAV's whole sound in one
+ *        run, the others a block at a time
  * @return the decoder; null for a WAV with no data chunk
  * @throws ValidationException when the bytes are of a kind no decoder here reads
  */

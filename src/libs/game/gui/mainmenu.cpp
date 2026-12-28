@@ -34,6 +34,7 @@
 #include "reone/game/types.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/model.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/gui/guis.h"
 #include "reone/gui/sceneinitializer.h"
 #include "reone/resource/2da.h"
@@ -332,18 +333,18 @@ void MainMenu::refreshScene() {
     // child of that name comes first. A model without one leaves the camera
     // where the scene put it.
     if (auto camera = sceneGraph.camera()) {
-        ModelNodeSceneNode *hook {nullptr};
+        std::shared_ptr<const graphics::ModelNode> hook;
         for (const auto &child : model->rootNode()->children()) {
             if (child->name() == "camerahook") {
-                hook = environment->getNodeByNumber(child->number());
+                hook = child;
                 break;
             }
         }
         if (!hook) {
-            hook = environment->getNodeByName("camerahook");
+            hook = model->getNodeByName("camerahook");
         }
         if (hook) {
-            environment->hang(*hook, camera->get().shared_from_this());
+            environment->hang(hook->index(), camera->get().shared_from_this());
         }
     }
     environment->playAnimation(kViewAnimation, nullptr, viewAnimationProperties());

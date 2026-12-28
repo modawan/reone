@@ -141,10 +141,11 @@ private:
 };
 
 /**
- * The SUBSCREEN_ID_* constant of nwscript.nss for an in-game menu tab:
- * equipment 1, inventory 2, character 3, abilities 4, map 5, journal 6,
- * options 7, messages 8. None and the party selection have no sub-screen id
- * and give SUBSCREEN_ID_NONE (0).
+ * The sub-screen id scripts are answered for an in-game menu tab, one more
+ * than its place in the menu: equipment 1, inventory 2, character 3,
+ * abilities 4, messages 5, journal 6, map 7, options 8. Map, options and
+ * messages differ from their SUBSCREEN_ID_* constants in nwscript.nss. None
+ * and the party selection have no sub-screen id and give 0.
  */
 int subScreenId(InGameMenuTab tab);
 

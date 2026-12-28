@@ -79,6 +79,7 @@ public:
     MOCK_METHOD(uint32_t, walkmeshRevision, (), (const override));
     MOCK_METHOD(bool, testSceneHit, (const glm::vec3 &, const glm::vec3 &, const std::vector<const IUser *> &, const std::string &, Collision &), (const override));
     MOCK_METHOD(bool, testWalk, (const glm::vec3 &, const glm::vec3 &, const IUser *, Collision &), (const override));
+    MOCK_METHOD(bool, testWalkExcluding, (const glm::vec3 &, const glm::vec3 &, const std::vector<const IUser *> &, Collision &), (const override));
     MOCK_METHOD(bool, testCameraLine, (const glm::vec3 &, const glm::vec3 &, Collision &), (const override));
     MOCK_METHOD(std::optional<glm::vec3>, findDrawnRoomPoint, (const glm::vec3 &, const glm::vec3 &), (const override));
     MOCK_METHOD(std::shared_ptr<WalkmeshSceneNode>, findRoomWalkmesh, (const glm::vec3 &), (const override));
@@ -117,7 +118,7 @@ public:
     MOCK_METHOD(std::shared_ptr<WalkmeshSceneNode>, newWalkmesh, (std::shared_ptr<graphics::Walkmesh> walkmesh), (override));
     MOCK_METHOD(std::shared_ptr<TriggerSceneNode>, newTrigger, (std::vector<glm::vec3> geometry), (override));
     MOCK_METHOD(std::shared_ptr<SoundSceneNode>, newSound, (), (override));
-    MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode), (override));
+    MOCK_METHOD(std::shared_ptr<GrassSceneNode>, newGrass, (GrassProperties properties, graphics::ModelNode &aabbNode, const glm::mat4 &place), (override));
 
     MOCK_METHOD(std::shared_ptr<graphics::Camera>, camera, (), (const override));
     MOCK_METHOD(const glm::vec3 &, ambientLightColor, (), (const override));
@@ -150,6 +151,27 @@ std::shared_ptr<graphics::ModelNode> addEmitterNode(graphics::ModelNode &parent,
  * facing -x, kept on the CPU only, for a line to meet.
  */
 std::shared_ptr<graphics::ModelNode> addSquareNode(graphics::ModelNode &parent, uint16_t number, const std::string &name = "square");
+
+/** Where a node of a model stands on its parent. */
+struct Stance {
+    glm::vec3 place {0.0f};
+    glm::quat turn {1.0f, 0.0f, 0.0f, 0.0f};
+    float size {1.0f};
+
+    glm::mat4 transform() const { return glm::translate(place) * glm::mat4_cast(turn) * glm::scale(glm::vec3(size)); }
+};
+
+/** A clip that holds nodes of a model in a stance each: one at its root, and each of the rest below the one before it. */
+std::shared_ptr<graphics::Animation> makeStanceClip(const std::string &name, const std::vector<std::pair<const graphics::ModelNode *, Stance>> &chain);
+
+/** How many degrees to the left of north something at a transform faces, along its Y axis. */
+float degreesFaced(const glm::mat4 &transform);
+
+/** Expects two transforms to be the same but for rounding. */
+void expectAt(const glm::mat4 &expected, const glm::mat4 &actual, const std::string &what = "");
+
+/** Has a clip hold a node of a model in a stance from now on, in place of what the model played. */
+void holdNode(ModelSceneNode &model, const std::string &name, const Stance &stance);
 
 /** Whether \p block takes none of the random numbers that the game rolls by. */
 bool leavesDiceAlone(const std::function<void()> &block);
@@ -258,12 +280,27 @@ inline std::vector<const ModelSceneNode *> standingModels(const ISceneGraph &sce
     return models;
 }
 
-/** The number of nodes of a type below a node. */
-inline size_t countBelow(const SceneNode &node, SceneNodeType type) {
-    size_t count = 0;
-    node.forEachBelow([&count, type](const SceneNode &below) { count += below.type() == type ? 1 : 0; });
-    return count;
-}
+/** A node of a model by its name, as the model is posed when it is asked. */
+class NamedNode {
+public:
+    NamedNode(const ModelSceneNode &model, const std::string &name) :
+        _model(model),
+        _node(model.model().getNodeByName(name)) {
+    }
+
+    explicit operator bool() const { return _node != nullptr; }
+
+    glm::mat4 localTransform() const { return _model.nodeTransformOnParent(_node->index()); }
+    /** Whether the part at the node is shown, as far as the model's nodes go. */
+    bool isShown() const;
+
+private:
+    const ModelSceneNode &_model;
+    std::shared_ptr<graphics::ModelNode> _node;
+};
+
+/** The models that hang from a model, but not those that hang from them. */
+std::vector<const ModelSceneNode *> hungModels(const ModelSceneNode &model);
 
 /** A scene graph over mocked graphics, audio and resources, for a test of what is in a scene. */
 struct TestScene : boost::noncopyable {

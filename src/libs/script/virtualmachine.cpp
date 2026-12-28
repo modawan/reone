@@ -17,8 +17,11 @@
 
 #include "reone/script/virtualmachine.h"
 
+#include <cstring>
+
 #include <boost/algorithm/string.hpp>
 
+#include "reone/script/enginetype.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/instrutil.h"
 #include "reone/script/program.h"
@@ -37,19 +40,93 @@ static constexpr int kStartInstructionOffset = 13;
 // A run stops before its next instruction once it has run this many,
 // counting those of the runs it started.
 static constexpr int kMaxInstructionsPerRun = 131071;
-static constexpr float kFloatTolerance = 1e-5;
 
 // Scripts compare strings without the case of A to Z. Other letters must match.
 static bool equalStrings(const std::string &left, const std::string &right) {
     return boost::iequals(left, right, std::locale::classic());
 }
 
-// The fields of two structures are compared one by one, strings as above.
-static bool equalFields(const Variable &left, const Variable &right) {
-    if (left.type == VariableType::String && right.type == VariableType::String) {
-        return equalStrings(left.strValue, right.strValue);
+// Scripts compare floats by their bits, so 0.0 and -0.0 differ.
+static bool equalFloats(float left, float right) {
+    uint32_t leftBits;
+    uint32_t rightBits;
+    std::memcpy(&leftBits, &left, sizeof(leftBits));
+    std::memcpy(&rightBits, &right, sizeof(rightBits));
+    return leftBits == rightBits;
+}
+
+// Locations, events and talents are compared by their contents. A variable
+// that was never set holds none, and the value it is compared with decides.
+static bool equalEngineValues(const std::shared_ptr<EngineType> &left, const std::shared_ptr<EngineType> &right) {
+    if (left && right) {
+        return left->equalForScript(*right);
     }
-    return left == right;
+    if (left || right) {
+        return (left ? left : right)->equalsUnsetForScript();
+    }
+    return true;
+}
+
+// Integer sums, differences, products and negations wrap round: what does not
+// fit in 32 bits is dropped.
+static int wrapped(uint32_t value) {
+    return static_cast<int>(value);
+}
+
+static int addInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) + static_cast<uint32_t>(right));
+}
+
+static int subtractInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) - static_cast<uint32_t>(right));
+}
+
+static int multiplyInts(int left, int right) {
+    return wrapped(static_cast<uint32_t>(left) * static_cast<uint32_t>(right));
+}
+
+static int negateInt(int value) {
+    return wrapped(0u - static_cast<uint32_t>(value));
+}
+
+// A shift uses its count's low five bits, so it stays within an integer.
+static int shiftCount(int count) {
+    return count & 31;
+}
+
+// The fields of two structures are compared one by one, as above.
+static bool equalFields(const Variable &left, const Variable &right) {
+    if (left.type != right.type) {
+        return false;
+    }
+    switch (left.type) {
+    case VariableType::Float:
+        return equalFloats(left.floatValue, right.floatValue);
+    case VariableType::String:
+        return equalStrings(left.strValue, right.strValue);
+    case VariableType::Event:
+    case VariableType::Location:
+    case VariableType::Talent:
+        return equalEngineValues(left.engineType, right.engineType);
+    default:
+        return left == right;
+    }
+}
+
+// Division by zero stops the script. The least int divided by -1 is itself.
+static void checkDivisor(int32_t divisor) {
+    if (divisor == 0) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static void checkDivisor(float divisor) {
+    if (divisor == 0.0f) {
+        throw std::runtime_error("Division by zero");
+    }
+}
+static int32_t divideInts(int32_t left, int32_t right) {
+    checkDivisor(right);
+    return static_cast<int32_t>(static_cast<int64_t>(left) / right);
 }
 
 VirtualMachine::VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context) :
@@ -142,6 +219,7 @@ const std::unordered_map<InstructionType, VirtualMachine::Handler> &VirtualMachi
         {RETN, &VirtualMachine::executeRETN},
         {DESTRUCT, &VirtualMachine::executeDESTRUCT},
         {NOTI, &VirtualMachine::executeNOTI},
+        {COMPI, &VirtualMachine::executeCOMPI},
         {DECISP, &VirtualMachine::executeDECISP},
         {INCISP, &VirtualMachine::executeINCISP},
         {JNZ, &VirtualMachine::executeJNZ},
@@ -191,7 +269,7 @@ void VirtualMachine::logResultsIt(InstRevIterator begin, InstRevIterator end) {
 }
 
 void VirtualMachine::logOperands(unsigned n) {
-    logOperandsIt(_stack.rbegin(), _stack.rbegin() + n);
+    logOperandsIt(_stack.rbegin(), _stack.rbegin() + std::min<size_t>(n, _stack.size()));
 }
 
 void VirtualMachine::logResults(unsigned n) {
@@ -227,6 +305,7 @@ int VirtualMachine::run() {
 
         insOff = _context->savedState->insOffset;
     }
+    _startStackSize = _stack.size();
 
     if (Logger::instance.isEnabled(LogChannel::Script, LogSeverity::Debug)) {
         std::stringstream ss;
@@ -316,7 +395,9 @@ int VirtualMachine::execute(uint32_t insOff) {
         insOff = _nextInstruction;
     }
 
-    if (!_stack.empty() && _stack.back().type == VariableType::Int) {
+    // A run answers with the one integer it leaves beyond the values it began
+    // with; one that leaves none or more answers nothing.
+    if (_stack.size() == _startStackSize + 1 && _stack.back().type == VariableType::Int) {
         return _stack.back().intValue;
     }
 
@@ -325,8 +406,8 @@ int VirtualMachine::execute(uint32_t insOff) {
 
 void VirtualMachine::executeCPDOWNSP(const Instruction &ins) {
     int count = ins.size / 4;
-    int srcIdx = static_cast<int>(_stack.size()) - count;
-    int dstIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
+    int srcIdx = stackIndex(static_cast<int>(_stack.size()) - count, count);
+    int dstIdx = stackIndex(static_cast<int>(_stack.size()) + ins.stackOffset / 4, count);
 
     for (int i = 0; i < count; ++i) {
         _stack[dstIdx++] = _stack[srcIdx++];
@@ -383,7 +464,7 @@ void VirtualMachine::executeRSADDTAL(const Instruction &ins) {
 
 void VirtualMachine::executeCPTOPSP(const Instruction &ins) {
     int count = ins.size / 4;
-    int srcIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
+    int srcIdx = stackIndex(static_cast<int>(_stack.size()) + ins.stackOffset / 4, count);
 
     for (int i = 0; i < count; ++i) {
         _stack.push_back(_stack[srcIdx++]);
@@ -459,12 +540,11 @@ void VirtualMachine::executeACTION(const Instruction &ins) {
         }
         default:
             logOperands(1);
-            Variable var(_stack.back());
+            Variable var(popFromStack());
             if (var.type != type) {
                 throw std::runtime_error("Invalid argument variable type");
             }
             args.push_back(std::move(var));
-            _stack.pop_back();
             break;
         }
     }
@@ -552,7 +632,7 @@ void VirtualMachine::executeEQUALII(const Instruction &ins) {
 void VirtualMachine::executeEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(fabs(left - right) < kFloatTolerance)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -578,13 +658,11 @@ void VirtualMachine::executeEQUALTT(const Instruction &ins) {
     logOperands(numVariables * 2);
     std::vector<Variable> vars1;
     for (int i = 0; i < numVariables; ++i) {
-        vars1.push_back(std::move(_stack.back()));
-        _stack.pop_back();
+        vars1.push_back(popFromStack());
     }
     std::vector<Variable> vars2;
     for (int i = 0; i < numVariables; ++i) {
-        vars2.push_back(std::move(_stack.back()));
-        _stack.pop_back();
+        vars2.push_back(popFromStack());
     }
     bool equal = std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(equal)));
@@ -602,7 +680,7 @@ void VirtualMachine::executeEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -610,7 +688,7 @@ void VirtualMachine::executeEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -618,7 +696,7 @@ void VirtualMachine::executeEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left == right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -634,7 +712,7 @@ void VirtualMachine::executeNEQUALII(const Instruction &ins) {
 void VirtualMachine::executeNEQUALFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalFloats(left, right))));
     });
     logResults(1);
 }
@@ -660,13 +738,11 @@ void VirtualMachine::executeNEQUALTT(const Instruction &ins) {
     logOperands(numVariables * 2);
     std::vector<Variable> vars1;
     for (int i = 0; i < numVariables; ++i) {
-        vars1.push_back(std::move(_stack.back()));
-        _stack.pop_back();
+        vars1.push_back(popFromStack());
     }
     std::vector<Variable> vars2;
     for (int i = 0; i < numVariables; ++i) {
-        vars2.push_back(std::move(_stack.back()));
-        _stack.pop_back();
+        vars2.push_back(popFromStack());
     }
     bool notEqual = !std::equal(vars1.begin(), vars1.end(), vars2.begin(), equalFields);
     _stack.push_back(Variable::ofInt(static_cast<int>(notEqual)));
@@ -684,7 +760,7 @@ void VirtualMachine::executeNEQUALEFFEFF(const Instruction &ins) {
 void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
     logOperands(2);
     withEventsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -692,7 +768,7 @@ void VirtualMachine::executeNEQUALEVTEVT(const Instruction &ins) {
 void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
     logOperands(2);
     withLocationsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -700,7 +776,7 @@ void VirtualMachine::executeNEQUALLOCLOC(const Instruction &ins) {
 void VirtualMachine::executeNEQUALTALTAL(const Instruction &ins) {
     logOperands(2);
     withTalentsFromStack([this](auto &left, auto &right) {
-        _stack.push_back(Variable::ofInt(static_cast<int>(left != right)));
+        _stack.push_back(Variable::ofInt(static_cast<int>(!equalEngineValues(left, right))));
     });
     logResults(1);
 }
@@ -772,20 +848,18 @@ void VirtualMachine::executeLEQFF(const Instruction &ins) {
 void VirtualMachine::executeSHLEFTII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left << right));
+        _stack.push_back(Variable::ofInt(wrapped(static_cast<uint32_t>(left) << shiftCount(right))));
     });
     logResults(1);
 }
 
 void VirtualMachine::executeSHRIGHTII(const Instruction &ins) {
     logOperands(2);
+    // A negative number shifts as its size does and keeps its sign, so -5 >> 1
+    // is -2 and the lowest integer stays negative.
     withIntsFromStack([this](int left, int right) {
-        int result = left;
-        if (result < 0) {
-            result = -((-result) >> right);
-        } else {
-            result >>= right;
-        }
+        const int count = shiftCount(right);
+        const int result = left < 0 ? static_cast<int>(-(-static_cast<int64_t>(left) >> count)) : left >> count;
         _stack.push_back(Variable::ofInt(result));
     });
     logResults(1);
@@ -794,7 +868,7 @@ void VirtualMachine::executeSHRIGHTII(const Instruction &ins) {
 void VirtualMachine::executeUSHRIGHTII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(static_cast<unsigned int>(left) >> right));
+        _stack.push_back(Variable::ofInt(wrapped(static_cast<uint32_t>(left) >> shiftCount(right))));
     });
     logResults(1);
 }
@@ -802,7 +876,7 @@ void VirtualMachine::executeUSHRIGHTII(const Instruction &ins) {
 void VirtualMachine::executeADDII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left + right));
+        _stack.push_back(Variable::ofInt(addInts(left, right)));
     });
     logResults(1);
 }
@@ -853,7 +927,7 @@ void VirtualMachine::executeADDVV(const Instruction &ins) {
 void VirtualMachine::executeSUBII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left - right));
+        _stack.push_back(Variable::ofInt(subtractInts(left, right)));
     });
     logResults(1);
 }
@@ -896,7 +970,7 @@ void VirtualMachine::executeSUBVV(const Instruction &ins) {
 void VirtualMachine::executeMULII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left * right));
+        _stack.push_back(Variable::ofInt(multiplyInts(left, right)));
     });
     logResults(1);
 }
@@ -950,7 +1024,7 @@ void VirtualMachine::executeMULFV(const Instruction &ins) {
 void VirtualMachine::executeDIVII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left / right));
+        _stack.push_back(Variable::ofInt(divideInts(left, right)));
     });
     logResults(1);
 }
@@ -958,7 +1032,8 @@ void VirtualMachine::executeDIVII(const Instruction &ins) {
 void VirtualMachine::executeDIVIF(const Instruction &ins) {
     logOperands(2);
     withIntFloatFromStack([this](int left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -966,6 +1041,7 @@ void VirtualMachine::executeDIVIF(const Instruction &ins) {
 void VirtualMachine::executeDIVFI(const Instruction &ins) {
     logOperands(2);
     withFloatIntFromStack([this](float left, int right) {
+        checkDivisor(right);
         _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
@@ -974,7 +1050,8 @@ void VirtualMachine::executeDIVFI(const Instruction &ins) {
 void VirtualMachine::executeDIVFF(const Instruction &ins) {
     logOperands(2);
     withFloatsFromStack([this](float left, float right) {
-        _stack.push_back(Variable::ofFloat(left / std::max(kFloatTolerance, right)));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofFloat(left / right));
     });
     logResults(1);
 }
@@ -982,6 +1059,7 @@ void VirtualMachine::executeDIVFF(const Instruction &ins) {
 void VirtualMachine::executeDIVVF(const Instruction &ins) {
     logOperands(2);
     withVectorFloatFromStack([this](auto &left, float right) {
+        checkDivisor(right);
         auto result = left / right;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
@@ -993,7 +1071,9 @@ void VirtualMachine::executeDIVVF(const Instruction &ins) {
 void VirtualMachine::executeDIVFV(const Instruction &ins) {
     logOperands(2);
     withFloatVectorFromStack([this](float left, auto &right) {
-        auto result = left / right;
+        // A float divided by a vector is the vector divided by the float.
+        checkDivisor(left);
+        auto result = right / left;
         _stack.push_back(Variable::ofFloat(result.x));
         _stack.push_back(Variable::ofFloat(result.y));
         _stack.push_back(Variable::ofFloat(result.z));
@@ -1004,25 +1084,29 @@ void VirtualMachine::executeDIVFV(const Instruction &ins) {
 void VirtualMachine::executeMODII(const Instruction &ins) {
     logOperands(2);
     withIntsFromStack([this](int left, int right) {
-        _stack.push_back(Variable::ofInt(left % right));
+        checkDivisor(right);
+        _stack.push_back(Variable::ofInt(static_cast<int32_t>(static_cast<int64_t>(left) % right)));
     });
     logResults(1);
 }
 
 void VirtualMachine::executeNEGI(const Instruction &ins) {
     logOperands(1);
-    Variable neg = Variable::ofInt(-_stack.back().intValue);
-    _stack.back() = neg;
+    int value = getIntFromStack();
+    _stack.push_back(Variable::ofInt(negateInt(value)));
+    logResults(1);
 }
 
 void VirtualMachine::executeNEGF(const Instruction &ins) {
     logOperands(1);
-    Variable neg = Variable::ofFloat(-_stack.back().floatValue);
-    _stack.back() = neg;
+    float value = getFloatFromStack();
+    _stack.push_back(Variable::ofFloat(-value));
+    logResults(1);
 }
 
 void VirtualMachine::executeMOVSP(const Instruction &ins) {
-    int count = -ins.stackOffset / 4;
+    // A script whose stack is too short drops the values there are.
+    int count = std::min(-ins.stackOffset / 4, static_cast<int>(_stack.size()));
     for (int i = 0; i < count; ++i) {
         _stack.pop_back();
     }
@@ -1058,9 +1142,10 @@ void VirtualMachine::executeRETN(const Instruction &ins) {
 }
 
 void VirtualMachine::executeDESTRUCT(const Instruction &ins) {
-    int startIdx = static_cast<int>(_stack.size()) - ins.size / 4;
-    int startIdxNoDestroy = startIdx + ins.stackOffset / 4;
+    int count = ins.size / 4;
+    int startIdx = stackIndex(static_cast<int>(_stack.size()) - count, count);
     int countNoDestroy = ins.sizeNoDestroy / 4;
+    int startIdxNoDestroy = stackIndex(startIdx + ins.stackOffset / 4, countNoDestroy);
 
     for (int i = 0; i < countNoDestroy; ++i) {
         _stack[startIdx + i] = _stack[startIdxNoDestroy + i];
@@ -1069,25 +1154,24 @@ void VirtualMachine::executeDESTRUCT(const Instruction &ins) {
 }
 
 void VirtualMachine::executeDECISP(const Instruction &ins) {
-    int dstIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
-    auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
-    logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue - 1);
-    logResultsIt(it, it + 1);
+    changeInt(static_cast<int>(_stack.size()) + ins.stackOffset / 4, -1);
 }
 
 void VirtualMachine::executeINCISP(const Instruction &ins) {
-    int dstIdx = static_cast<int>(_stack.size()) + ins.stackOffset / 4;
-    auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
-    logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue + 1);
-    logResultsIt(it, it + 1);
+    changeInt(static_cast<int>(_stack.size()) + ins.stackOffset / 4, 1);
 }
 
 void VirtualMachine::executeNOTI(const Instruction &ins) {
     logOperands(1);
     int value = getIntFromStack();
     _stack.push_back(Variable::ofInt(static_cast<int>(!value)));
+    logResults(1);
+}
+
+void VirtualMachine::executeCOMPI(const Instruction &ins) {
+    logOperands(1);
+    int value = getIntFromStack();
+    _stack.push_back(Variable::ofInt(~value));
     logResults(1);
 }
 
@@ -1104,8 +1188,8 @@ void VirtualMachine::executeJNZ(const Instruction &ins) {
 
 void VirtualMachine::executeCPDOWNBP(const Instruction &ins) {
     int count = ins.size / 4;
-    int srcIdx = static_cast<int>(_stack.size()) - count;
-    int dstIdx = _globalCount + ins.stackOffset / 4;
+    int srcIdx = stackIndex(static_cast<int>(_stack.size()) - count, count);
+    int dstIdx = stackIndex(_globalCount + ins.stackOffset / 4, count);
 
     for (int i = 0; i < count; ++i) {
         _stack[dstIdx++] = _stack[srcIdx++];
@@ -1114,7 +1198,7 @@ void VirtualMachine::executeCPDOWNBP(const Instruction &ins) {
 
 void VirtualMachine::executeCPTOPBP(const Instruction &ins) {
     int count = ins.size / 4;
-    int srcIdx = _globalCount + ins.stackOffset / 4;
+    int srcIdx = stackIndex(_globalCount + ins.stackOffset / 4, count);
 
     for (int i = 0; i < count; ++i) {
         _stack.push_back(_stack[srcIdx++]);
@@ -1122,21 +1206,11 @@ void VirtualMachine::executeCPTOPBP(const Instruction &ins) {
 }
 
 void VirtualMachine::executeDECIBP(const Instruction &ins) {
-    int dstIdx = _globalCount + ins.stackOffset / 4;
-
-    auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
-    logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue - 1);
-    logResultsIt(it, it + 1);
+    changeInt(_globalCount + ins.stackOffset / 4, -1);
 }
 
 void VirtualMachine::executeINCIBP(const Instruction &ins) {
-    int dstIdx = _globalCount + ins.stackOffset / 4;
-
-    auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - dstIdx - 1);
-    logOperandsIt(it, it + 1);
-    _stack[dstIdx] = Variable::ofInt(_stack[dstIdx].intValue + 1);
-    logResultsIt(it, it + 1);
+    changeInt(_globalCount + ins.stackOffset / 4, 1);
 }
 
 void VirtualMachine::executeSAVEBP(const Instruction &ins) {
@@ -1151,15 +1225,17 @@ void VirtualMachine::executeRESTOREBP(const Instruction &ins) {
 }
 
 void VirtualMachine::executeSTORE_STATE(const Instruction &ins) {
-    int count = ins.size / 4;
-    int srcIdx = _globalCount - count;
+    // A script that jumped past a variable's declaration asks to keep more
+    // values than there are. The stored command keeps those there are.
+    int count = std::min(ins.size / 4, _globalCount);
+    int srcIdx = stackIndex(_globalCount - count, count);
 
     _savedState.globals.clear();
     for (int i = 0; i < count; ++i) {
         _savedState.globals.push_back(_stack[srcIdx++]);
     }
 
-    count = ins.sizeLocals / 4;
+    count = std::min(ins.sizeLocals / 4, static_cast<int>(_stack.size()));
     srcIdx = static_cast<int>(_stack.size()) - count;
 
     _savedState.locals.clear();
@@ -1174,9 +1250,35 @@ void VirtualMachine::executeSTORE_STATE(const Instruction &ins) {
 void VirtualMachine::executeNOP(const Instruction &) {
 }
 
-int VirtualMachine::getIntFromStack() {
+int VirtualMachine::stackIndex(int index, int count) const {
+    if (index < 0 || index + count > static_cast<int>(_stack.size())) {
+        throw std::out_of_range("The stack is too short");
+    }
+    return index;
+}
+
+Variable VirtualMachine::popFromStack() {
+    if (_stack.empty()) {
+        throw std::out_of_range("The stack is too short");
+    }
     Variable var(std::move(_stack.back()));
     _stack.pop_back();
+    return var;
+}
+
+void VirtualMachine::changeInt(int index, int change) {
+    Variable &var = _stack[stackIndex(index, 1)];
+    if (var.type != VariableType::Int) {
+        return;
+    }
+    auto it = _stack.rbegin() + (static_cast<int>(_stack.size()) - index - 1);
+    logOperandsIt(it, it + 1);
+    var = Variable::ofInt(addInts(var.intValue, change));
+    logResultsIt(it, it + 1);
+}
+
+int VirtualMachine::getIntFromStack() {
+    Variable var(popFromStack());
 
     throwIfInvalidType(VariableType::Int, var.type);
 
@@ -1184,8 +1286,7 @@ int VirtualMachine::getIntFromStack() {
 }
 
 float VirtualMachine::getFloatFromStack() {
-    Variable var(std::move(_stack.back()));
-    _stack.pop_back();
+    Variable var(popFromStack());
 
     throwIfInvalidType(VariableType::Float, var.type);
 
@@ -1201,11 +1302,9 @@ glm::vec3 VirtualMachine::getVectorFromStack() {
 }
 
 void VirtualMachine::withStackVariables(const std::function<void(const Variable &, const Variable &)> &fn) {
-    Variable second(std::move(_stack.back()));
-    _stack.pop_back();
+    Variable second(popFromStack());
 
-    Variable first(std::move(_stack.back()));
-    _stack.pop_back();
+    Variable first(popFromStack());
 
     fn(first, second);
 }

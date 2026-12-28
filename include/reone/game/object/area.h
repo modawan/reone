@@ -26,7 +26,6 @@
 #include "reone/game/areamapstate.h"
 #include "reone/game/minigame.h"
 #include "reone/game/transitioncandidate.h"
-#include "reone/graphics/aabb.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/types.h"
 #include "reone/input/event.h"
@@ -53,6 +52,12 @@ namespace reone {
 namespace audio {
 
 class AudioSource;
+
+}
+
+namespace graphics {
+
+class AABB;
 
 }
 
@@ -287,6 +292,8 @@ public:
      * heights.
      */
     bool hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const;
+    /** What a creature's walk passes through: the creature itself, and the object it ignores. */
+    std::vector<const scene::IUser *> walkExcluded(const Creature &creature) const;
     /**
      * The door or placeable with a wall, as it stands, within the creature's
      * personal space of the level line between two points, between two
@@ -721,6 +728,8 @@ public:
     /** Whether the map's transit button is disabled; the area saves it. */
     bool isTransitDisabled() const { return _transitDisabled; }
     void setTransitDisabled(bool disabled) { _transitDisabled = disabled; }
+    /** TSL: starts or stops rain at once, until a roll changes the area's own weather. The area saves both. */
+    void enableRain(bool enabled) { _weatherOn = enabled; }
 
     // Music and ambient sound
     //
@@ -789,7 +798,15 @@ public:
     void updatePresence();
 
     ObjectList &getObjectsByType(ObjectType type);
-    std::shared_ptr<Object> getObjectByTag(const std::string &tag, int nth = 0) const;
+    /**
+     * The nth object whose tag is exactly \p tag among all the module knows
+     * by tag: the objects in the area, the items they hold and the party's
+     * items, wherever they are held. They come in the order they came into
+     * the module: first those the area's instance list placed, then the area
+     * itself, then those that came in from before the area was made, as the
+     * party does, and then those made since; each in the order it was made.
+     */
+    std::shared_ptr<Object> getTaggedObject(const std::string &tag, int nth = 0) const;
 
     /**
      * Step through the creatures of a faction whose player-character flag (0
@@ -1032,7 +1049,9 @@ private:
     int _chanceLightning {0};
     /** The rooms where weather is off, by name. */
     std::set<std::string> _weatherlessRooms;
-    /** Rain or snow falls. */
+    /** The last roll brought rain or snow. */
+    bool _weatherRolled {false};
+    /** Rain or snow falls, by the rolls or a script. */
     bool _weatherOn {false};
     /** Seconds of play until the weather is rolled again. */
     float _weatherTimer {0.0f};
@@ -1149,7 +1168,27 @@ private:
     void removeFromSpatialIndex(Object &object);
 
     std::unordered_map<ObjectType, ObjectList> _objectsByType;
-    std::unordered_map<std::string, ObjectList> _objectsByTag;
+    /**
+     * The incarnation of the first object made after the area's instance
+     * list: those made after the area and before it came with the list, and
+     * come before the area in the module's tag order.
+     */
+    uint64_t _instanceListEnd {0};
+    /** One object known by tag, with its place in the module's tag order. */
+    struct TaggedObject {
+        std::pair<int, uint64_t> order;
+        RuntimeObjectRef<Object> object;
+    };
+    /**
+     * The objects known by tag, each tag's in tag order, as they stood when
+     * getTaggedObject last gathered them.
+     */
+    mutable std::unordered_map<std::string, std::vector<TaggedObject>> _taggedObjects;
+    /** The next incarnation and the area's object changes when the objects were gathered. */
+    mutable std::pair<uint64_t, uint64_t> _taggedObjectsStamp {0, 0};
+    /** Counts each object the area takes in or lets go. */
+    uint64_t _objectsRevision {0};
+    void gatherTaggedObjects() const;
     std::set<uint32_t> _objectsToDestroy;
 
     /**

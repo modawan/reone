@@ -17,8 +17,6 @@
 
 #include "reone/audio/format/wavreader.h"
 
-#include <cmath>
-
 #include <boost/core/bit.hpp>
 
 #include "reone/audio/clip.h"
@@ -125,22 +123,6 @@ enum class StoredSample {
 
 constexpr uint32_t sizeOf(StoredSample stored) {
     return stored == StoredSample::Int24 ? 3 : 4;
-}
-
-// A whole number as one of 16 bits is in samples.h. It is named here so
-// that the one below, which is nearer, does not hide it.
-using audio::toInt16;
-
-/** A floating point sample as one of 16 bits. One that is not a number is silence. */
-int16_t toInt16(float sample) {
-    if (std::isnan(sample)) {
-        return 0;
-    }
-    // As a double, the level takes the half without being rounded, so one
-    // just short of half way between two samples is not taken for half way.
-    // An infinite one stays infinite, and is held to the highest or lowest.
-    const double nearest = std::floor(static_cast<double>(sample) * 32768.0 + 0.5);
-    return static_cast<int16_t>(std::clamp(nearest, -32768.0, 32767.0));
 }
 
 /**

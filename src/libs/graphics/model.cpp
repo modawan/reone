@@ -41,8 +41,7 @@ Model::Model(
     _animationScale(animationScale) {
 
     if (_rootNode) {
-        uint32_t index = 0;
-        fillLookups(_rootNode, index);
+        fillLookups(_rootNode);
     }
     computeAABB();
     for (auto &node : _nodeByNumber) {
@@ -57,13 +56,14 @@ Model::Model(
     }
 }
 
-void Model::fillLookups(const std::shared_ptr<ModelNode> &node, uint32_t &index) {
-    node->setIndex(index++);
+void Model::fillLookups(const std::shared_ptr<ModelNode> &node) {
+    node->setIndex(static_cast<uint32_t>(_nodes.size()));
+    _nodes.push_back(node);
     _nodeByNumber[node->number()] = node;
     _nodeByName[node->name()] = node;
 
     for (auto &child : node->children()) {
-        fillLookups(child, index);
+        fillLookups(child);
     }
 }
 
@@ -139,17 +139,16 @@ std::shared_ptr<Animation> Model::getAnimation(const std::string &name) const {
     return anim;
 }
 
-float Model::animationScaleFor(const Animation &animation) const {
+std::optional<float> Model::animationScaleFor(const Animation &animation) const {
     float scale = 1.0f;
-    const Model *model = this;
-    for (;;) {
+    for (const Model *model = this; model; model = model->_superModel.get()) {
         auto owned = model->_animations.find(animation.name());
         if (owned != model->_animations.end() && owned->second.get() == &animation) {
             return scale;
         }
         scale *= model->_animationScale;
-        model = model->_superModel.get();
     }
+    return std::nullopt;
 }
 
 } // namespace graphics

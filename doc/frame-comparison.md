@@ -37,10 +37,10 @@ The output folder, `frame-comparison/` or `--out`, keeps
 `<scene>-baseline.tga`, `<scene>-repeat.tga` and `<scene>-changed.tga` to
 look at, and a `run-*` folder for each run with its `engine.log` and the
 commands it ran. Where positions differ, it also keeps them, as `.txt` files of
-up to tens of megabytes. A line holds the frame, the object's id or `-`,
-whether it is shown, its transform, a checksum of its parts and all that hangs
-from them, where they are and whether they are shown, and the object's tag or
-the model's name.
+up to tens of megabytes. The first line is `format` and its number. Each line
+after it holds the frame, the object's id or `-`, whether it is shown, its
+transform, a checksum of its parts and all that hangs from them, where they are
+and whether they are shown, and the object's tag or the model's name.
 
 ## How it keeps the runs alike
 
@@ -60,8 +60,9 @@ the model's name.
   command it does not know, so check its spelling.
 - The baseline is captured twice. A scene whose two baseline captures differ
   is reported as not reproducible, and says nothing about the change. A scene
-  that waits on real time does this, as a conversation does while a voice line
-  plays.
+  that waits on real time does this. So does a conversation, if the baseline is
+  from before sounds kept the game's time in a headless run, or if a build uses
+  an OpenAL other than OpenAL Soft.
 
 ## What the positions leave out
 
@@ -74,8 +75,9 @@ the model's name.
 - Grass, and what is not a place, such as a colour or how see-through a thing
   is. The frame shows those.
 - The engine writes the positions through the console command
-  `capturepositions <file>`. With a baseline older than that command only the
-  frames are compared, and the line says so.
+  `capturepositions <file>`. With a baseline older than that command, or one
+  that writes the positions in another format, only the frames are compared, and
+  the line says so.
 
 ## Choosing scenes
 

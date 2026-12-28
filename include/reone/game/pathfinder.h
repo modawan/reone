@@ -21,7 +21,6 @@
 #include <functional>
 #include <optional>
 
-#include "reone/graphics/aabb.h"
 #include "reone/graphics/walkmesh.h"
 
 namespace reone {

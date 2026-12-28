@@ -116,7 +116,7 @@ void Trigger::deserialize(
         deserializeAll(*utt, SerializedIdentityContext::templateResource(templateRes));
         captureAuthoredRecord(*utt, gff, kEntryFields);
         _linkedToModule.clear();
-        gff.readResRef(_linkedToModule, "LinkedToModule");
+        gff.readString(_linkedToModule, "LinkedToModule");
         gff.readLocString(_transitionDestin, "TransitionDestin", _services.resource.strings);
         _linkedTo = boost::to_lower_copy(gff.getString("LinkedTo"));
         _linkedToFlags = 0;
@@ -147,7 +147,7 @@ void Trigger::deserializeAll(
         boost::to_lower(_linkedTo);
     }
     gff.readByte(_linkedToFlags, "LinkedToFlags");
-    gff.readResRef(_linkedToModule, "LinkedToModule");
+    gff.readString(_linkedToModule, "LinkedToModule");
     gff.readBool(_autoRemoveKey, "AutoRemoveKey");
     if (gff.readString(_tag, "Tag")) {
         boost::to_lower(_tag);
@@ -299,13 +299,11 @@ glm::vec3 Trigger::getSelectablePosition() const {
     if (_geometry.empty()) {
         return _position;
     }
-    glm::vec3 low {_geometry.front()};
-    glm::vec3 high {low};
+    AABB outline;
     for (const glm::vec3 &point : _geometry) {
-        low = glm::min(low, point);
-        high = glm::max(high, point);
+        outline.expand(point);
     }
-    return _position + 0.5f * (low + high);
+    return _position + outline.centre();
 }
 
 std::shared_ptr<Creature> Trigger::trapCreator() const {

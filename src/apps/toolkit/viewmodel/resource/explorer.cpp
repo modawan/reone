@@ -35,6 +35,7 @@
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/talktable.h"
 #include "reone/script/format/ncswriter.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/fileutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
@@ -306,7 +307,7 @@ void ResourceExplorerViewModel::openResource(const ResourceId &id, IInputStream 
         _modelResViewModel->openModel(id, data);
         _renderEnabled = true;
 
-    } else if (id.type == ResType::Wav) {
+    } else if (AudioTool::isSound(id.type)) {
         _pages.removeIf([](auto &page) { return page->type == PageType::Audio; });
         auto page = std::make_shared<Page>(PageType::Audio, id.string(), id);
         _pages.add(std::move(page));
@@ -326,6 +327,9 @@ PageType ResourceExplorerViewModel::getPageType(ResType type) const {
     if (isGFFCompatibleResType(type)) {
         return PageType::GFF;
     }
+    if (AudioTool::isSound(type)) {
+        return PageType::Audio;
+    }
     switch (type) {
     case ResType::TwoDA:
     case ResType::Tlk:
@@ -341,8 +345,6 @@ PageType ResourceExplorerViewModel::getPageType(ResType type) const {
         return PageType::Image;
     case ResType::Mdl:
         return PageType::Model;
-    case ResType::Wav:
-        return PageType::Audio;
     default:
         throw std::invalid_argument("Invalid resource type: " + std::to_string(static_cast<int>(type)));
     }
@@ -635,19 +637,14 @@ void ResourceExplorerViewModel::withResourceStream(const ResourcesItem &item, st
 void ResourceExplorerViewModel::exportResource(ResourcesItemId itemId, const std::filesystem::path &destPath) {
     auto &item = *_idToResItem.at(itemId);
     withResourceStream(item, [&destPath, &item](auto &res) {
-        auto exportedPath = destPath;
-        exportedPath.append(item.id.resId->string());
-        auto exported = FileOutputStream(exportedPath);
-        auto buffer = ByteBuffer();
-        buffer.resize(8192);
-        bool eof = false;
-        while (!eof) {
-            int bytesRead = res.read(&buffer[0], buffer.size());
-            if (bytesRead < buffer.size()) {
-                eof = true;
-            }
-            exported.write(&buffer[0], bytesRead);
+        ByteBuffer contents;
+        ByteBuffer buffer(8192);
+        while (int bytesRead = res.read(buffer.data(), static_cast<int>(buffer.size()))) {
+            contents.insert(contents.end(), buffer.begin(), buffer.begin() + bytesRead);
         }
+        // The file is made last: it may be the one the resource was read from.
+        FileOutputStream exported {destPath / item.id.resId->string()};
+        exported.writeAll(contents.data(), contents.size());
     });
 }
 
@@ -686,6 +683,22 @@ void ResourceExplorerViewModel::exportWavMp3(ResourcesItemId itemId, const std::
         FileOutputStream unwrapped {unwrappedPath};
         unwrapped.write(&unwrappedBuffer[0], unwrappedBuffer.size());
     });
+}
+
+void ResourceExplorerViewModel::exportPcmWav(ResourcesItemId itemId, const std::filesystem::path &destPath) {
+    auto &item = *_idToResItem.at(itemId);
+    ByteBuffer wavBuffer;
+    withResourceStream(item, [&item, &wavBuffer](auto &res) {
+        auto clip = AudioTool::decode(res, item.id.resId->type);
+        if (!clip) {
+            throw ValidationException("Sound has no samples");
+        }
+        MemoryOutputStream wavMemory {wavBuffer};
+        AudioTool::toPcmWav(*clip, wavMemory);
+    });
+    // The file is made last: it may be the one the sound was read from.
+    FileOutputStream wav {destPath};
+    wav.writeAll(wavBuffer.data(), wavBuffer.size());
 }
 
 void ResourceExplorerViewModel::createRim(ResourcesItemId itemId, const std::filesystem::path &destPath) {
@@ -802,7 +815,7 @@ void ResourceExplorerViewModel::onNotebookPageClose(int page) {
     if (resId.type == ResType::Mdl) {
         _renderEnabled = false;
     }
-    if (resId.type == ResType::Wav) {
+    if (AudioTool::isSound(resId.type)) {
         _audioResViewModel->audioStream() = nullptr;
     }
 }
@@ -838,7 +851,7 @@ void ResourceExplorerViewModel::onResourcesListBoxDoubleClick(const ResourcesIte
                 bool container;
                 if (file.is_directory() || kFilesArchiveExtensions.count(extension) > 0) {
                     container = true;
-                } else if (file.is_regular_file() && getResTypeByExt(extension.substr(1), false) != ResType::Invalid) {
+                } else if (file.is_regular_file() && !extension.empty() && getResTypeByExt(extension.substr(1), false) != ResType::Invalid) {
                     container = false;
                 } else {
                     continue;
@@ -848,7 +861,7 @@ void ResourceExplorerViewModel::onResourcesListBoxDoubleClick(const ResourcesIte
                 if (!extension.empty()) {
                     auto resType = getResTypeByExt(extension.substr(1), false);
                     if (resType != ResType::Invalid) {
-                        auto resRef = filename.substr(0, filename.size() - 4);
+                        auto resRef = filename.substr(0, filename.size() - extension.size());
                         item->id.resId = std::make_shared<ResourceId>(resRef, resType);
                     }
                 }

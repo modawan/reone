@@ -92,12 +92,6 @@
 #define R_VECTOR script::VariableType::Vector
 #define R_ACTION script::VariableType::Action
 
-#ifdef _DEBUG
-static constexpr bool kShipBuild = false;
-#else
-static constexpr bool kShipBuild = true;
-#endif
-
 using namespace reone::script;
 using namespace reone::scene;
 
@@ -157,14 +151,17 @@ static Variable visitTrap(const std::shared_ptr<Object> &object, Variable fallba
 static Variable Random(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nMaxInteger = getInt(args, 0);
-    if (nMaxInteger <= 0) {
-        return Variable::ofInt(0);
-    }
 
     // Transform
 
-    // Execute
-    return Variable::ofInt(randomInt(0, nMaxInteger - 1));
+    // Execute: a negative maximum answers as far below 0.
+    if (nMaxInteger > 0) {
+        return Variable::ofInt(randomInt(0, nMaxInteger - 1));
+    }
+    if (nMaxInteger < 0) {
+        return Variable::ofInt(-randomInt(0, -(nMaxInteger + 1)));
+    }
+    return Variable::ofInt(0);
 }
 
 static Variable PrintString(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -621,19 +618,18 @@ static Variable GetItemPossessedBy(const std::vector<Variable> &args, const Rout
     // Transform
     auto itemTag = boost::to_lower_copy(sItemTag);
 
-    // Execute: the object's own items, then a creature's first worn match,
-    // then, for a party member, the party's items, which the player character
-    // holds.
-    auto item = oObject->getItemByTag(itemTag);
+    // Execute: the items a creature, placeable or item keeps, which for a
+    // party member are the party's, held by the player character, then a
+    // creature's first worn match. Other objects have none.
+    const auto type = oObject->type();
+    if (type != ObjectType::Creature && type != ObjectType::Placeable && type != ObjectType::Item) {
+        return Variable::ofObject(script::kObjectInvalid);
+    }
+    auto shared = ctx.game.party().sharedInventoryReceiver(oObject);
+    auto item = (shared ? shared : oObject)->getItemByTag(itemTag);
     if (!item) {
         if (auto creature = dyn_cast<Creature>(oObject)) {
             item = creature->getEquippedItemByTag(itemTag);
-        }
-    }
-    if (!item) {
-        auto shared = ctx.game.party().sharedInventoryReceiver(oObject);
-        if (shared && shared != oObject) {
-            item = shared->getItemByTag(itemTag);
         }
     }
 
@@ -967,7 +963,10 @@ static Variable FindSubString(const std::vector<Variable> &args, const RoutineCo
 
     // Transform
 
-    // Execute
+    // Execute: an empty string is found nowhere.
+    if (sSubString.empty()) {
+        return Variable::ofInt(-1);
+    }
     size_t pos = sString.find(sSubString);
     return Variable::ofInt(pos != std::string::npos ? static_cast<int>(pos) : -1);
 }
@@ -1157,13 +1156,21 @@ static Variable GetEffectDurationType(const std::vector<Variable> &args, const R
     return Variable::ofInt(static_cast<int>(record.durationType()));
 }
 
+// An effect of no type has a subtype and a creator too.
 static Variable GetEffectSubType(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    const auto record = getEffect(args, 0)->saveFacingInstance();
-    return Variable::ofInt(static_cast<int>(record.category()));
+    const auto effect = getAnyEffectOrNull(args, 0);
+    if (!effect) {
+        return Variable::ofInt(0);
+    }
+    return Variable::ofInt(static_cast<int>(effect->saveFacingInstance().category()));
 }
 
 static Variable GetEffectCreator(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    const auto record = getEffect(args, 0)->saveFacingInstance();
+    const auto effect = getAnyEffectOrNull(args, 0);
+    if (!effect) {
+        return Variable::ofObject(kObjectInvalid);
+    }
+    const auto record = effect->saveFacingInstance();
     // An effect with no creator has none; one whose creator is gone keeps its id.
     if (record.creatorId == kSavedEffectInvalidObjectId) {
         return Variable::ofObject(kObjectInvalid);
@@ -1498,9 +1505,12 @@ static Variable GetSpellSaveDC(const std::vector<Variable> &args, const RoutineC
         creature ? creature->getSpellSaveDC(spellId) : kInvalidCasterDC);
 }
 
+// An effect of no type takes the subtype too, and keeps its creator and spell.
 static Variable withEffectCategory(const std::vector<Variable> &args, EffectCategory category) {
-    auto effect = getEffect(args, 0);
-    effect->setCategory(category);
+    auto effect = getAnyEffectOrNull(args, 0);
+    if (effect) {
+        effect->setCategory(category);
+    }
     return Variable::ofEffect(std::move(effect));
 }
 
@@ -1857,8 +1867,12 @@ static Variable SetFacingPoint(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute: a creature gives up any object it kept turning toward.
+    // Execute: a creature gives up any object it kept turning toward. A point
+    // at the caller's own position changes nothing.
     auto caller = getCaller(ctx);
+    if (vTarget == caller->position()) {
+        return Variable::ofNull();
+    }
     if (auto creature = dyn_cast<Creature>(caller)) {
         creature->dropOrientationLock();
         creature->turnToward(vTarget);
@@ -2107,8 +2121,10 @@ static Variable SetCommandable(const std::vector<Variable> &args, const RoutineC
     // Transform
     bool commandable = static_cast<bool>(bCommandable);
 
-    // Execute
-    oTarget->setCommandable(commandable);
+    // Execute: the module and areas are left as they are.
+    if (oTarget->type() != ObjectType::Module && oTarget->type() != ObjectType::Area) {
+        oTarget->setCommandable(commandable);
+    }
     return Variable::ofNull();
 }
 
@@ -2130,7 +2146,9 @@ static Variable GetHitDice(const std::vector<Variable> &args, const RoutineConte
     auto creature = checkCreature(oCreature);
 
     // Execute
-    return Variable::ofInt(creature->attributes().getAggregateLevel());
+    // Negative levels don't lower the level; in TSL it is balanced for a
+    // creature outside the party.
+    return Variable::ofInt(creature->getSpellLevel(false));
 }
 
 static Variable GetTag(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2178,9 +2196,6 @@ static void addForceResistedFeedback(const Object &caster, const Creature &targe
     }
 }
 
-// The power the "immune to" line names.
-static constexpr auto kSpellImmunityLinePower = static_cast<SpellType>(0);
-
 static Variable ResistForce(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto sourceObject = getObjectOrNull(args, 0, ctx);
     auto targetObject = getObjectOrNull(args, 1, ctx);
@@ -2199,13 +2214,12 @@ static Variable ResistForce(const std::vector<Variable> &args, const RoutineCont
         return Variable::ofInt(0);
     }
     // Spell immunity is selected by spell ID without source or versus
-    // qualification. Whichever power was resisted, the line names the power
-    // of the table's first row.
+    // qualification. The line names the power resisted.
     for (const EffectInstance &effect : target->effects()) {
         if (effect.type() == EffectType::SpellImmunity &&
             (effect.integerParameter(0) == static_cast<int>(SpellType::All) ||
              effect.integerParameter(0) == spellId)) {
-            addSpellImmunityFeedback(ctx.game, *target, *sourceObject, ctx.services.game.spells.get(kSpellImmunityLinePower)->name);
+            addSpellImmunityFeedback(ctx.game, *target, *sourceObject, spell->name);
             return Variable::ofInt(2);
         }
     }
@@ -2287,7 +2301,7 @@ static Variable GetIsListening(const std::vector<Variable> &args, const RoutineC
     auto oObject = getObjectOrNull(args, 0, ctx);
 
     // Execute
-    return Variable::ofInt(oObject && oObject->isListening() ? 1 : 0);
+    return Variable::ofInt(oObject ? oObject->listening() : 0);
 }
 
 static Variable SetListening(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -2297,7 +2311,7 @@ static Variable SetListening(const std::vector<Variable> &args, const RoutineCon
 
     // Execute
     if (oObject) {
-        oObject->setListening(bValue != 0);
+        oObject->setListening(bValue);
     }
     return Variable::ofNull();
 }
@@ -2581,16 +2595,16 @@ static Variable GetTransitionTarget(const std::vector<Variable> &args, const Rou
 
     // Execute
     // A trigger leads to the waypoint it links to when its link names one, and
-    // otherwise to the first object of the linked tag; a door leads to the
-    // first object of its linked tag when it links to a door or a waypoint.
+    // otherwise to the first object of the module with the linked tag; a door
+    // leads to that object when it links to a door or a waypoint.
     if (!oTransition) {
         return Variable::ofObject(kObjectInvalid);
     }
     std::shared_ptr<Object> target;
     auto area = ctx.game.module()->area();
     if (auto trigger = dyn_cast<Trigger>(oTransition)) {
-        const auto &tag = trigger->linkedTo();
         if (trigger->linkedToFlags() == 2) {
+            const auto &tag = trigger->linkedTo();
             for (auto &waypoint : area->getObjectsByType(ObjectType::Waypoint)) {
                 if (waypoint->tag() == tag) {
                     target = waypoint;
@@ -2598,11 +2612,11 @@ static Variable GetTransitionTarget(const std::vector<Variable> &args, const Rou
                 }
             }
         } else {
-            target = area->getObjectByTag(tag, 0);
+            target = area->getTaggedObject(trigger->linkedTo(), 0);
         }
     } else if (auto door = dyn_cast<Door>(oTransition)) {
         if (door->linkedToFlags() == 1 || door->linkedToFlags() == 2) {
-            target = area->getObjectByTag(boost::to_lower_copy(door->linkedTo()), 0);
+            target = area->getTaggedObject(boost::to_lower_copy(door->linkedTo()), 0);
         }
     }
     return Variable::ofObject(getObjectIdOrInvalid(target));
@@ -2616,13 +2630,9 @@ static Variable GetObjectByTag(const std::vector<Variable> &args, const RoutineC
     // Transform
     auto tag = boost::to_lower_copy(sTag);
 
-    // Execute
-    std::shared_ptr<Object> object;
-    if (!tag.empty()) {
-        object = ctx.game.module()->area()->getObjectByTag(tag, nNth);
-    } else {
-        object = ctx.game.party().player();
-    }
+    // Execute: items wherever they are held and the area count too. The empty
+    // tag finds those without a tag and the player character.
+    auto object = ctx.game.module()->area()->getTaggedObject(tag, nNth);
     return Variable::ofObject(getObjectIdOrInvalid(object));
 }
 
@@ -2773,20 +2783,14 @@ static Variable AdjustReputation(const std::vector<Variable> &args, const Routin
         return Variable::ofNull();
     }
 
-    const auto receiverFaction = target->faction();
-    auto &reputes = ctx.services.game.reputes;
-    // Read the other faction's attitude, but write the receiver's attitude.
-    // Player relationships use the player-source cell for both operations.
-    const int previous = receiverFaction == Faction::Player
-                             ? reputes.getReputation(receiverFaction, *otherFaction)
-                             : reputes.getReputation(*otherFaction, receiverFaction);
-    const int updated = std::clamp(previous + adjustment, 0, 100);
-    const int current = reputes.getReputation(receiverFaction, *otherFaction);
-    reputes.adjustReputation(receiverFaction, *otherFaction, updated - current);
+    // The standing that GetReputation answers for the faction member and the
+    // target.
+    ctx.services.game.reputes.adjustReputation(target->faction(), *otherFaction, adjustment);
     return Variable::ofNull();
 }
 
-// The module's resource name, where GetModuleName gives its Mod_Name.
+// The module's resource name in both games. GetModuleName gives its Mod_Name in
+// KotOR, and in TSL the name it was asked for under.
 static Variable GetModuleFileName(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     auto module = ctx.game.module();
@@ -3053,10 +3057,11 @@ static Variable StringToFloat(const std::vector<Variable> &args, const RoutineCo
 }
 
 // How oTarget regards oSource, by default the caller. An invalid source is
-// regarded as neutral (kNeutralReputation); an invalid target answers nothing.
+// regarded as neutral (kNeutralReputation); an invalid target, an area or the
+// module answers nothing.
 static std::optional<int> getTargetRegardForSource(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto target = getObjectOrNull(args, 0, ctx);
-    if (!target) {
+    if (!target || target->type() == ObjectType::Area || target->type() == ObjectType::Module) {
         return std::nullopt;
     }
     auto source = args.size() > 1 ? getObjectOrNull(args, 1, ctx) : getCallerOrNull(ctx);
@@ -3090,10 +3095,11 @@ static Variable GetIsNeutral(const std::vector<Variable> &args, const RoutineCon
     return Variable::ofInt(regard && isNeutralReputation(*regard) ? 1 : 0);
 }
 
+// The player character in KotOR, and the party leader in TSL.
 static Variable GetPCSpeaker(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    auto player = ctx.game.party().player();
-    return Variable::ofObject(getObjectIdOrInvalid(player));
+    auto speaker = ctx.game.isTSL() ? ctx.game.party().getLeader() : ctx.game.party().player();
+    return Variable::ofObject(getObjectIdOrInvalid(speaker));
 }
 
 static Variable GetStringByStrRef(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3439,7 +3445,7 @@ static Variable GetEncounterActive(const std::vector<Variable> &args, const Rout
     auto encounter = dyn_cast<Encounter>(getObjectOrCaller(args, 0, ctx));
 
     // Execute
-    return Variable::ofInt(encounter && encounter->isActive() ? 1 : 0);
+    return Variable::ofInt(encounter ? encounter->active() : 0);
 }
 
 static Variable SetEncounterActive(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3449,7 +3455,7 @@ static Variable SetEncounterActive(const std::vector<Variable> &args, const Rout
 
     // Execute
     if (encounter) {
-        encounter->setActive(nNewValue != 0);
+        encounter->setActive(nNewValue);
     }
     return Variable::ofNull();
 }
@@ -3678,10 +3684,19 @@ static Variable GetHasSpellEffect(const std::vector<Variable> &args, const Routi
     return Variable::ofInt(static_cast<int>(object->hasSpellEffect(spell)));
 }
 
+// An effect argument that may have no type; none for a variable never set.
+static std::shared_ptr<Effect> getEffectAsGiven(const std::vector<Variable> &args, int index) {
+    const auto &arg = args.at(index);
+    return arg.type == VariableType::Effect ? std::static_pointer_cast<Effect>(arg.engineType) : nullptr;
+}
+
 static Variable GetEffectSpellId(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto eSpellEffect = getEffect(args, 0);
-
+    // An effect of no type answers its spell too: -1 when it has none.
+    const auto eSpellEffect = getEffectAsGiven(args, 0);
+    if (!eSpellEffect) {
+        return Variable::ofInt(-1);
+    }
     uint32_t spellId = eSpellEffect->saveFacingInstance().spellId;
     return Variable::ofInt(static_cast<int32_t>(spellId));
 }
@@ -3775,7 +3790,7 @@ static Variable GetLastAttackType(const std::vector<Variable> &args, const Routi
 
 static Variable GetLastAttackMode(const std::vector<Variable> &args, const RoutineContext &ctx) {
     auto creature = getCreatureOrNull(args, 0, ctx);
-    return Variable::ofInt(creature ? creature->getLastAttackMode() : AttackHistory::kScriptModeNone);
+    return Variable::ofInt(creature ? creature->getLastAttackMode() : 0);
 }
 
 static Variable GetDistanceBetween2D(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -3841,13 +3856,10 @@ static Variable SetLocked(const std::vector<Variable> &args, const RoutineContex
     auto oTarget = getObject(args, 0, ctx);
     auto bLocked = getInt(args, 1);
 
-    // Transform
-    bool locked = static_cast<bool>(bLocked);
-
     // Execute
-    // Only a door or placeable takes the flag, and nothing is told of it.
+    // Only a door or placeable takes the value, as given, and nothing is told of it.
     if (auto lock = oTarget->findLock()) {
-        lock->get().setLocked(locked);
+        lock->get().setLocked(bLocked);
     }
     return Variable::ofNull();
 }
@@ -3859,7 +3871,7 @@ static Variable GetLocked(const std::vector<Variable> &args, const RoutineContex
     // Execute
     // Anything but a door or placeable is never locked.
     const auto lock = oTarget->findLock();
-    return Variable::ofInt(lock && lock->get().isLocked() ? 1 : 0);
+    return Variable::ofInt(lock ? lock->get().locked() : 0);
 }
 
 static Variable SetAssociateListenPatterns(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4076,6 +4088,12 @@ static Variable DoDoorAction(const std::vector<Variable> &args, const RoutineCon
 
     // Execute
     auto caller = std::dynamic_pointer_cast<Creature>(getCaller(ctx));
+    // An ignore of any object, a door or not, lets the creature walk through
+    // it from then on, until it is told to ignore another.
+    if (caller && targetDoor && static_cast<DoorAction>(nDoorAction) == DoorAction::Ignore) {
+        caller->setIgnoredObject(targetDoor->id());
+        return Variable::ofNull();
+    }
     if (caller && targetDoor) {
         // Only a door opens.
         auto openDoor = [&]() -> std::shared_ptr<Action> {
@@ -4150,9 +4168,8 @@ static Variable GetLevelByClass(const std::vector<Variable> &args, const Routine
 }
 
 // The damage types the last damage can be asked for are the positive flags
-// below sonic in KotOR and below the base-damage flag in TSL.
-static constexpr int kDamageDealtTypeBoundK1 = 1024;
-static constexpr int kDamageDealtTypeBoundTSL = 16384;
+// below the base-damage flag.
+static constexpr int kDamageDealtTypeBound = 16384;
 
 static Variable GetDamageDealtByType(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
@@ -4161,7 +4178,7 @@ static Variable GetDamageDealtByType(const std::vector<Variable> &args, const Ro
     auto object = getCaller(ctx);
 
     // Execute
-    if (nDamageType <= 0 || nDamageType >= (ctx.game.isTSL() ? kDamageDealtTypeBoundTSL : kDamageDealtTypeBoundK1)) {
+    if (nDamageType <= 0 || nDamageType >= kDamageDealtTypeBound) {
         return Variable::ofInt(0);
     }
     switch (object->type()) {
@@ -4307,24 +4324,33 @@ static Variable GetAttemptedAttackTarget(const std::vector<Variable> &args, cons
     return Variable::ofObject(caller->getAttemptedAttackTarget());
 }
 
+// A talent variable never set answers as a talent of no type, with id -1.
+static std::pair<int, int> getTalentTypeAndId(const std::vector<Variable> &args, int index) {
+    if (args.at(index).type == VariableType::Talent && args[index].engineType) {
+        const auto talent = std::static_pointer_cast<Talent>(args[index].engineType);
+        return {static_cast<int>(talent->type()), talent->value()};
+    }
+    return {static_cast<int>(Talent::kNoType), -1};
+}
+
 static Variable GetTypeFromTalent(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto tTalent = getTalent(args, 0);
+    const auto tTalent = getTalentTypeAndId(args, 0);
 
     // Transform
 
     // Execute
-    return Variable::ofInt(static_cast<int>(tTalent->type()));
+    return Variable::ofInt(tTalent.first);
 }
 
 static Variable GetIdFromTalent(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto tTalent = getTalent(args, 0);
+    const auto tTalent = getTalentTypeAndId(args, 0);
 
     // Transform
 
     // Execute
-    return Variable::ofInt(tTalent->value());
+    return Variable::ofInt(tTalent.second);
 }
 
 static Variable PlayPazaak(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -4398,7 +4424,7 @@ static Variable AddJournalQuestEntry(const std::vector<Variable> &args, const Ro
     }
 
     // Execute
-    ctx.game.journal().addEntry(szPlotID, nState, allowOverrideHigher);
+    ctx.game.journal().addEntry(szPlotID, nState, allowOverrideHigher, true);
     return Variable::ofNull();
 }
 
@@ -4589,6 +4615,8 @@ static Variable PopUpGUIPanel(const std::vector<Variable> &args, const RoutineCo
     return Variable::ofNull();
 }
 
+static constexpr size_t kMaxClasses = 2;
+
 static Variable AddMultiClass(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nClassType = getInt(args, 0);
@@ -4605,8 +4633,11 @@ static Variable AddMultiClass(const std::vector<Variable> &args, const RoutineCo
     if (!creature) {
         return Variable::ofNull();
     }
+    // A creature takes no more than two classes.
     const int needed = std::max(0, creature->experienceToNextLevel());
-    creature->addClass(*ctx.services.game.classes.get(static_cast<ClassType>(nClassType & 0xff)));
+    if (creature->attributes().classLevels().size() < kMaxClasses) {
+        creature->addClass(*ctx.services.game.classes.get(static_cast<ClassType>(nClassType & 0xff)));
+    }
     if (!ctx.game.isTSL() || creature->isPlayerCreated()) {
         ctx.game.party().awardXP(needed, XPSource::Script);
     } else {
@@ -4926,9 +4957,10 @@ static Variable GetGold(const std::vector<Variable> &args, const RoutineContext 
     return Variable::ofInt(0);
 }
 
+// There is no respawn button, so nobody ever pressed it.
 static Variable GetLastRespawnButtonPresser(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    throw RoutineNotImplementedException("GetLastRespawnButtonPresser");
+    return Variable::ofObject(kObjectInvalid);
 }
 
 static Variable SetLightsaberPowered(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -5218,8 +5250,11 @@ static Variable TakeGoldFromCreature(const std::vector<Variable> &args, const Ro
 static Variable GetIsInConversation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oObject = getObject(args, 0, ctx);
-    // Execute
-    return Variable::ofInt(oObject->isInConversation());
+    // Execute: an object is in a conversation while the conversation it was
+    // drawn into still runs. A participant shown only in an animated
+    // cutscene's stunts is not.
+    const auto owner = oObject->dialogOwner();
+    return Variable::ofInt(owner && owner->dialogOwner() == owner);
 }
 
 static Variable GetPlotFlag(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -5640,7 +5675,6 @@ static Variable StartNewModule(const std::vector<Variable> &args, const RoutineC
     auto sMovie6 = getStringOrElse(args, 7, "");
 
     // Transform
-    auto moduleName = boost::to_lower_copy(sModuleName);
     auto waypoint = boost::to_lower_copy(sWayPoint);
     std::vector<std::string> movies;
     auto addMovie = [&movies](const std::string &movie) {
@@ -5655,11 +5689,11 @@ static Variable StartNewModule(const std::vector<Variable> &args, const RoutineC
     addMovie(sMovie5);
     addMovie(sMovie6);
 
-    // Execute
+    // Execute: the module keeps its name as the script wrote it.
     if (movies.empty()) {
-        ctx.game.scheduleModuleTransition(moduleName, waypoint);
+        ctx.game.scheduleModuleTransition(sModuleName, waypoint);
     } else {
-        ctx.game.scheduleModuleTransitionWithMovies(moduleName, waypoint, std::move(movies));
+        ctx.game.scheduleModuleTransitionWithMovies(sModuleName, waypoint, std::move(movies));
     }
     // During a conversation or the galaxy map's travel script the screen goes
     // black at once.
@@ -6008,13 +6042,19 @@ static Variable DoPlaceableObjectAction(const std::vector<Variable> &args, const
 
 static Variable GetFirstPC(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
+    ctx.game.party().startPCWalk();
     auto player = ctx.game.party().player();
     return Variable::ofObject(getObjectIdOrInvalid(player));
 }
 
+// KotOR has one player and no other. TSL goes on through the two companions
+// in the party.
 static Variable GetNextPC(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofObject(kObjectInvalid);
+    if (!ctx.game.isTSL()) {
+        return Variable::ofObject(kObjectInvalid);
+    }
+    return Variable::ofObject(getObjectIdOrInvalid(ctx.game.party().nextPC()));
 }
 
 static Variable SetTrapDetectedBy(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -6040,8 +6080,11 @@ static Variable GetIsTrapped(const std::vector<Variable> &args, const RoutineCon
     return visitTrap(oObject, Variable::ofInt(0), [](auto &trap) { return Variable::ofInt(trap.trapFlag()); });
 }
 
+// An effect of no type takes the icon too: the link carries it alone.
 static Variable SetEffectIcon(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    auto effect = getEffect(args, 0);
+    // An effect of no type is copied too, with its subtype and spell.
+    const auto given = getEffectAsGiven(args, 0);
+    auto effect = given ? given->cloneEffect() : ctx.game.newEffect<Effect>(EffectType::Invalid);
     auto icon = ctx.game.newEffect<EffectIconMarkerEffect>(getInt(args, 1));
     auto link = ctx.game.newEffect<LinkEffectsEffect>(icon, effect);
     // The link keeps the effect's identity, category and spell and is created
@@ -6061,7 +6104,19 @@ static Variable FaceObjectAwayFromObject(const std::vector<Variable> &args, cons
 
     // Transform
 
-    // Execute
+    // Execute: the facer turns only from an object of its own area more than
+    // a centimetre away; the module and areas take no part.
+    auto isAreaOrModule = [](const Object &object) {
+        return object.type() == ObjectType::Area || object.type() == ObjectType::Module;
+    };
+    if (isAreaOrModule(*oFacer) || isAreaOrModule(*oObjectToFaceAwayFrom) ||
+        !oFacer->sharesSpatialArea(*oObjectToFaceAwayFrom)) {
+        return Variable::ofNull();
+    }
+    const glm::vec3 offset {oFacer->position() - oObjectToFaceAwayFrom->position()};
+    if (glm::dot(offset, offset) <= 0.0001f) {
+        return Variable::ofNull();
+    }
     if (auto creature = dyn_cast<Creature>(oFacer)) {
         creature->turnAwayFrom(*oObjectToFaceAwayFrom);
     } else {
@@ -6166,11 +6221,15 @@ static Variable WriteTimestampedLogEntry(const std::vector<Variable> &args, cons
 
 static Variable GetModuleName(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    // The module's authored Mod_Name, not its resource name: shipped scripts
-    // compare the result case-sensitively and take substrings of it. Scripts do
-    // not run without a module, so the empty string here is only defensive.
+    // In KotOR the module's authored Mod_Name, and in TSL the name it was
+    // asked for under: shipped scripts compare the result and take substrings
+    // of it. Scripts do not run without a module, so the empty string here is
+    // only defensive.
     auto module = ctx.game.module();
-    return Variable::ofString(module ? module->localizedName() : "");
+    if (!module) {
+        return Variable::ofString("");
+    }
+    return Variable::ofString(ctx.game.isTSL() ? module->requestedName() : module->localizedName());
 }
 
 // The leader of an NPC faction is its member of the highest challenge rating
@@ -6803,7 +6862,7 @@ static Variable SetNPCSelectability(const std::vector<Variable> &args, const Rou
 
     // Execute
     ctx.game.party().setRosterSelectable(
-        {RosterKind::Npc, nNPC}, nSelectability != 0);
+        {RosterKind::Npc, nNPC}, nSelectability);
     return Variable::ofNull();
 }
 
@@ -6812,11 +6871,12 @@ static Variable GetNPCSelectability(const std::vector<Variable> &args, const Rou
     auto nNPC = getInt(args, 0);
 
     // Execute
-    const RosterIdentity identity {RosterKind::Npc, nNPC};
-    if (!ctx.game.party().isRosterAvailable(identity)) {
-        return Variable::ofInt(-1);
+    // As it was set, or 255 for a slot not available; TSL answers -1 for 255.
+    int selectability = ctx.game.party().rosterSelectability({RosterKind::Npc, nNPC});
+    if (ctx.game.isTSL() && selectability == Party::kUnavailableSelectability) {
+        selectability = -1;
     }
-    return Variable::ofInt(ctx.game.party().isRosterSelectable(identity));
+    return Variable::ofInt(selectability);
 }
 
 static Variable ClearAllEffects(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7128,7 +7188,7 @@ static Variable SetPlanetSelectable(const std::vector<Variable> &args, const Rou
     // Transform
 
     // Execute
-    ctx.game.party().galaxyMap().setSelectable(nPlanet, bSelectable != 0);
+    ctx.game.party().galaxyMap().setSelectable(nPlanet, bSelectable);
     return {};
 }
 
@@ -7139,7 +7199,7 @@ static Variable GetPlanetSelectable(const std::vector<Variable> &args, const Rou
     // Transform
 
     // Execute
-    return Variable::ofInt(ctx.game.party().galaxyMap().selectable(nPlanet) ? 1 : 0);
+    return Variable::ofInt(ctx.game.party().galaxyMap().selectable(nPlanet));
 }
 
 static Variable SetPlanetAvailable(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7150,7 +7210,7 @@ static Variable SetPlanetAvailable(const std::vector<Variable> &args, const Rout
     // Transform
 
     // Execute
-    ctx.game.party().galaxyMap().setAvailable(nPlanet, bAvailable != 0);
+    ctx.game.party().galaxyMap().setAvailable(nPlanet, bAvailable);
     return {};
 }
 
@@ -7161,7 +7221,7 @@ static Variable GetPlanetAvailable(const std::vector<Variable> &args, const Rout
     // Transform
 
     // Execute
-    return Variable::ofInt(ctx.game.party().galaxyMap().available(nPlanet) ? 1 : 0);
+    return Variable::ofInt(ctx.game.party().galaxyMap().available(nPlanet));
 }
 
 static Variable GetSelectedPlanet(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7305,9 +7365,10 @@ static Variable HoldWorldFadeInForDialog(const std::vector<Variable> &args, cons
     return Variable::ofNull();
 }
 
+// Every build is a ship build to scripts.
 static Variable ShipBuild(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
-    return Variable::ofInt(static_cast<int>(kShipBuild));
+    return Variable::ofInt(1);
 }
 
 static Variable SurrenderRetainBuffs(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7327,8 +7388,8 @@ static Variable GetCheatCode(const std::vector<Variable> &args, const RoutineCon
 
     // Transform
 
-    // Execute
-    return Variable::ofInt(0);
+    // Execute: in KotOR, code 0 is the dancedancemalak console cheat.
+    return Variable::ofInt(!ctx.game.isTSL() && nCode == 0 && ctx.game.isDanceDanceMalak() ? 1 : 0);
 }
 
 static Variable SetMusicVolume(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -7337,8 +7398,8 @@ static Variable SetMusicVolume(const std::vector<Variable> &args, const RoutineC
 
     // Transform
 
-    // Execute
-    ctx.game.setMusicVolume(std::clamp(fVolume, 0.0f, 1.0f));
+    // Execute: a volume that is not a number is full.
+    ctx.game.setMusicVolume(std::isnan(fVolume) ? 1.0f : std::clamp(fVolume, 0.0f, 1.0f));
     return Variable::ofNull();
 }
 
@@ -7793,6 +7854,20 @@ static Variable IsMeditating(const std::vector<Variable> &args, const RoutineCon
         creature && creature->combatStance() == CombatStance::Meditative));
 }
 
+// A creature is in total defence from the stance its combat round took up
+// until its next round action, or until a pause of its round ends.
+static Variable IsInTotalDefense(const std::vector<Variable> &args, const RoutineContext &ctx) {
+    // Load
+    auto oCreature = getObject(args, 0, ctx);
+
+    // Transform
+    auto creature = dyn_cast<Creature>(oCreature);
+
+    // Execute
+    return Variable::ofInt(static_cast<int>(
+        creature && creature->roundActionKind() == SavedScheduledAction::kCombatStanceType));
+}
+
 static Variable SetHealTarget(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto oidHealer = getObjectOrNull(args, 0, ctx);
@@ -8181,9 +8256,11 @@ static Variable PlayOverlayAnimation(const std::vector<Variable> &args, const Ro
     auto animation = static_cast<AnimationType>(nAnimation);
 
     // Execute
-    // As nwscript describes it: plays on the creature even while it is moving,
-    // and places no action on the queue.
-    target->playOverlayAnimation(animation);
+    // Only the dive roll is played: on the creature even while it is moving,
+    // and with no action on the queue. Any other animation is ignored.
+    if (animation == AnimationType::FireForgetDiveRoll) {
+        target->playOverlayAnimation(animation);
+    }
     return Variable::ofNull();
 }
 
@@ -8284,10 +8361,11 @@ static Variable EnableRain(const std::vector<Variable> &args, const RoutineConte
     // Load
     auto nFlag = getInt(args, 0);
 
-    // Transform
-
     // Execute
-    throw RoutineNotImplementedException("EnableRain");
+    if (auto module = ctx.game.module(); module && module->area()) {
+        module->area()->enableRain(nFlag != 0);
+    }
+    return Variable::ofNull();
 }
 
 static Variable DisplayMessageBox(const std::vector<Variable> &args, const RoutineContext &ctx) {
@@ -8357,12 +8435,13 @@ static Variable AdjustCreatureSkills(const std::vector<Variable> &args, const Ro
     const auto skill = static_cast<SkillType>(getInt(args, 1));
     const int amount = getInt(args, 2);
 
-    // Execute
+    // Execute: a rank is held within -127 to 127.
     if (!creature || !ctx.services.game.skills.get(skill)) {
         return Variable::ofNull();
     }
     auto &attributes = creature->attributes();
-    attributes.setSkillRank(skill, attributes.getSkillRank(skill) + amount);
+    const int64_t rank = static_cast<int64_t>(attributes.getSkillRank(skill)) + amount;
+    attributes.setSkillRank(skill, static_cast<int>(std::clamp<int64_t>(rank, -127, 127)));
     return Variable::ofNull();
 }
 
@@ -8397,9 +8476,13 @@ static Variable SaveNPCByObject(const std::vector<Variable> &args, const Routine
 
     auto creature = checkCreature(oidCharacter);
 
-    // Execute
-    creature->clearAllActions();
-    ctx.game.saveRosterState({RosterKind::Npc, nNPC}, *creature);
+    // Execute: a slot out of range saves nothing and leaves the creature be.
+    const RosterIdentity identity {RosterKind::Npc, nNPC};
+    if (!ctx.game.party().isRosterIdentityValid(identity)) {
+        return Variable::ofNull();
+    }
+    creature->clearAllActions(true);
+    ctx.game.saveRosterState(identity, *creature);
     return Variable::ofNull();
 }
 
@@ -8410,9 +8493,13 @@ static Variable SavePUPByObject(const std::vector<Variable> &args, const Routine
 
     auto creature = checkCreature(oidPuppet);
 
-    // Execute
-    creature->clearAllActions();
-    ctx.game.saveRosterState({RosterKind::Puppet, nPUP}, *creature);
+    // Execute: a slot out of range saves nothing and leaves the puppet be.
+    const RosterIdentity identity {RosterKind::Puppet, nPUP};
+    if (!ctx.game.party().isRosterIdentityValid(identity)) {
+        return Variable::ofNull();
+    }
+    creature->clearAllActions(true);
+    ctx.game.saveRosterState(identity, *creature);
     return Variable::ofNull();
 }
 
@@ -9587,6 +9674,7 @@ void Routines::registerMainTslRoutines() {
     insert(808, "YavinHackDoorClose", R_VOID, {R_OBJECT}, &YavinHackDoorClose);
     insert(810, "IsStealthed", R_INT, {R_OBJECT}, &IsStealthed);
     insert(811, "IsMeditating", R_INT, {R_OBJECT}, &IsMeditating);
+    insert(812, "IsInTotalDefense", R_INT, {R_OBJECT}, &IsInTotalDefense);
     insert(813, "SetHealTarget", R_VOID, {R_OBJECT, R_OBJECT}, &SetHealTarget);
     insert(814, "GetHealTarget", R_OBJECT, {R_OBJECT}, &GetHealTarget);
     insert(815, "GetRandomDestination", R_VECTOR, {R_OBJECT, R_INT}, &GetRandomDestination);

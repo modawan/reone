@@ -68,17 +68,12 @@ static ByteBuffer readDetachedArchive(const std::filesystem::path &archivePath) 
     return result;
 }
 
-static std::unique_ptr<IResourceContainer> openDetachedArchive(
-    const std::filesystem::path &archivePath) {
-    return openErf(readDetachedArchive(archivePath));
-}
-
 class SaveWorkingStateBacking : boost::noncopyable {
 public:
     SaveWorkingStateBacking() = default;
 
-    explicit SaveWorkingStateBacking(const std::filesystem::path &archivePath) :
-        _archive(openDetachedArchive(archivePath)),
+    explicit SaveWorkingStateBacking(ByteBuffer archive) :
+        _archive(openErf(std::move(archive))),
         _resourceIds(_archive->resourceIds()) {
     }
 
@@ -111,7 +106,11 @@ SaveWorkingState::SaveWorkingState() :
 }
 
 SaveWorkingState::SaveWorkingState(const std::filesystem::path &archivePath) :
-    _backing(std::make_shared<const SaveWorkingStateBacking>(archivePath)),
+    SaveWorkingState(readDetachedArchive(archivePath)) {
+}
+
+SaveWorkingState::SaveWorkingState(ByteBuffer archive) :
+    _backing(std::make_shared<const SaveWorkingStateBacking>(std::move(archive))),
     _resourceIds(_backing->resourceIds()) {
 }
 

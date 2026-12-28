@@ -169,8 +169,6 @@ static Variable EffectHeal(const std::vector<Variable> &args, const RoutineConte
 
 /** The highest damage type a script can name, DAMAGE_TYPE_POISON. */
 static constexpr int kMaxScriptDamageType = static_cast<int>(DamageType::Poison);
-/** The largest damage amount a script can give. */
-static constexpr int kMaxScriptDamageAmount = 10000;
 
 /** A damage type: zero and combined types are kept; a negative type or one past DAMAGE_TYPE_POISON is universal. */
 static DamageType getScriptDamageType(int value) {
@@ -182,9 +180,9 @@ static DamagePower getScriptDamagePower(int value) {
     return value < 0 || value > static_cast<int>(DamagePower::Energy) ? DamagePower::Normal : static_cast<DamagePower>(value);
 }
 
-/** A damage amount: a negative amount or one past the largest is 1. */
+/** A damage amount: a negative amount is 1, and any other is kept as given. */
 static int getScriptDamageAmount(int value) {
-    return value < 0 || value > kMaxScriptDamageAmount ? 1 : value;
+    return value < 0 ? 1 : value;
 }
 
 /** A damage bonus code: one that iprp_damagecost has no row for, or below 1, is no bonus. */
@@ -377,12 +375,13 @@ static Variable EffectSpellImmunity(const std::vector<Variable> &args, const Rou
 
 static Variable EffectForceJump(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget = getObject(args, 0, ctx);
+    auto oTarget = getObjectOrNull(args, 0, ctx);
     auto nAdvanced = getIntOrElse(args, 1, 0);
 
     // Transform
 
-    // Execute
+    // Execute: the effect is made for a target that is gone too, and leaps
+    // nowhere.
     auto effect = ctx.game.newEffect<ForceJumpEffect>(oTarget, nAdvanced);
     return Variable::ofEffect(std::move(effect));
 }
@@ -495,7 +494,7 @@ static Variable EffectLinkEffects(const std::vector<Variable> &args, const Routi
 static Variable EffectBeam(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
     auto nBeamVisualEffect = getInt(args, 0);
-    auto oEffector = getObject(args, 1, ctx);
+    auto oEffector = getObjectOrNull(args, 1, ctx);
     auto nBodyPart = getInt(args, 2);
     auto bMissEffect = getIntOrElse(args, 3, 0);
 
@@ -503,9 +502,14 @@ static Variable EffectBeam(const std::vector<Variable> &args, const RoutineConte
     auto bodyPart = static_cast<BodyNode>(nBodyPart);
     bool missEffect = static_cast<bool>(bMissEffect);
 
-    // Execute: a visual that is not a beam makes an effect of no type.
+    // Execute: a visual that is not a beam makes an effect of no type. With
+    // no effector the beam comes from the caller; an effector that is gone
+    // makes a beam that shows nothing.
     if (!isBeamVisual(ctx.game.isTSL(), nBeamVisualEffect)) {
         return invalidEffect(ctx);
+    }
+    if (args[1].objectId == kObjectInvalid) {
+        oEffector = getCaller(ctx);
     }
     auto effect = ctx.game.newEffect<BeamEffect>(nBeamVisualEffect, std::move(oEffector), bodyPart, missEffect);
     return Variable::ofEffect(std::move(effect));
@@ -672,11 +676,11 @@ static Variable EffectForcePushed(const std::vector<Variable> &args, const Routi
 
 static Variable EffectForceResisted(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oSource = getObject(args, 0, ctx);
+    auto oSource = getObjectOrNull(args, 0, ctx);
 
     // Transform
 
-    // Execute
+    // Execute: the effect is made whether or not its source is there.
     auto effect = ctx.game.newEffect<ForceResistedEffect>(oSource);
     return Variable::ofEffect(std::move(effect));
 }
@@ -1005,7 +1009,8 @@ static Variable EffectPsychicStatic(const std::vector<Variable> &args, const Rou
 
 static Variable EffectLightsaberThrow(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oTarget1 = getObject(args, 0, ctx);
+    // Any target may be invalid: the effect is made all the same.
+    auto oTarget1 = getObjectOrNull(args, 0, ctx);
     auto oTarget2 = getObjectOrNull(args, 1, ctx);
     auto oTarget3 = getObjectOrNull(args, 2, ctx);
     auto nAdvancedDamage = getIntOrElse(args, 3, 0);

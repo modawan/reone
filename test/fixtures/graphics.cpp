@@ -87,6 +87,15 @@ std::shared_ptr<Animation> newClip(std::string name,
     return std::make_shared<Animation>(std::move(name), length, transitionTime, std::move(root), tree, std::move(events));
 }
 
+std::shared_ptr<Model> newScaledModel(const std::string &name,
+                                      std::vector<std::shared_ptr<Animation>> clips,
+                                      float scale,
+                                      std::shared_ptr<Model> super) {
+    auto model = std::make_shared<Model>(name, 0, makeNode(0, "root_node", true, nullptr), std::move(clips), super ? super->name() : "", scale);
+    model->setSuperModel(std::move(super));
+    return model;
+}
+
 } // namespace graphics
 
 } // namespace reone

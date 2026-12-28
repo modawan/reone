@@ -38,7 +38,7 @@ struct ShownModelFixture : testing::Test {
 
     // The number of models that stand in the scene on their own.
     size_t standing() const { return standingModels(*test.scene).size(); }
-    size_t onHand() const { return countBelow(*body->getNodeByName("hand"), SceneNodeType::Model); }
+    size_t onBody() const { return hungModels(*body).size(); }
 };
 
 TEST_F(ShownModelFixture, should_hang_from_a_hook_until_it_goes) {
@@ -49,7 +49,7 @@ TEST_F(ShownModelFixture, should_hang_from_a_hook_until_it_goes) {
         body->setLocalTransform(away);
         EXPECT_EQ(glm::vec3(away[3]) + kHandPlace, shown->origin());
     }
-    EXPECT_EQ(0u, onHand());
+    EXPECT_EQ(0u, onBody());
 }
 
 TEST_F(ShownModelFixture, should_stand_in_the_scene_until_it_goes) {
@@ -68,7 +68,7 @@ TEST_F(ShownModelFixture, should_show_nothing_without_a_model_or_a_hook) {
     EXPECT_FALSE(ShownModel(nullptr, body->findHook("hand")));
     EXPECT_FALSE(ShownModel(spark, body->findHook("tail")));
     EXPECT_FALSE(ShownModel(nullptr, *test.scene, away));
-    EXPECT_EQ(0u, onHand());
+    EXPECT_EQ(0u, onBody());
     EXPECT_EQ(0u, standing());
 }
 
@@ -78,7 +78,7 @@ TEST_F(ShownModelFixture, should_be_in_one_place_at_a_time_as_it_moves) {
 
     shown.standAt(shown->absoluteTransform());
     EXPECT_EQ(glm::vec3(away[3]) + kHandPlace, shown->origin()) << "where it hung";
-    EXPECT_EQ(0u, onHand());
+    EXPECT_EQ(0u, onBody());
     EXPECT_EQ(1u, standing());
 
     shown->setLocalTransform(glm::mat4(1.0f));
@@ -93,19 +93,19 @@ TEST_F(ShownModelFixture, should_be_in_one_place_at_a_time_as_it_moves) {
     shown.hangOn(body->findHook("hand"));
     shown.hangOn(Hook());
     EXPECT_FALSE(shown.isHanging());
-    EXPECT_EQ(0u, onHand());
+    EXPECT_EQ(0u, onBody());
 }
 
 TEST_F(ShownModelFixture, should_come_off_a_body_that_shows_another_model) {
     ShownModel shown(spark, body->findHook("hand"));
-    ASSERT_EQ(1u, onHand());
+    ASSERT_EQ(1u, onBody());
 
     body->setModel(makeHookedModel("other", {{"hand", kHandPlace}}));
 
     EXPECT_FALSE(shown.isHanging());
-    EXPECT_EQ(0u, onHand());
+    EXPECT_EQ(0u, onBody());
     shown.hangOn(body->findHook("hand"));
-    EXPECT_EQ(1u, onHand());
+    EXPECT_EQ(1u, onBody());
 }
 
 TEST_F(ShownModelFixture, should_leave_the_scene_when_another_takes_its_place) {
@@ -117,7 +117,7 @@ TEST_F(ShownModelFixture, should_leave_the_scene_when_another_takes_its_place) {
     EXPECT_FALSE(other);
     EXPECT_TRUE(shown.isHanging());
     EXPECT_EQ(0u, standing());
-    EXPECT_EQ(1u, onHand());
+    EXPECT_EQ(1u, onBody());
 }
 
 TEST_F(ShownModelFixture, should_take_over_a_model_that_stands_in_the_scene) {

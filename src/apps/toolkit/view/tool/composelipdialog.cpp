@@ -19,16 +19,15 @@
 
 #include <wx/dcbuffer.h>
 
-#include "reone/audio/format/mp3decoder.h"
-#include "reone/audio/format/wavreader.h"
 #include "reone/graphics/format/lipwriter.h"
 #include "reone/graphics/lipanimation.h"
-#include "reone/system/binaryreader.h"
+#include "reone/resource/typeutil.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileinput.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stringbuilder.h"
+#include "reone/tools/legacy/audio.h"
 #include "reone/tools/lip/composer.h"
 
 using namespace reone::audio;
@@ -229,30 +228,25 @@ void ComposeLipDialog::OnSoundLoadCommand(wxCommandEvent &evt) {
         "Choose audio file",
         wxEmptyString,
         wxEmptyString,
-        "*.wav;*.mp3",
+        "*.wav;*.mp3;*.flac;*.ogg",
         wxFD_OPEN | wxFD_FILE_MUST_EXIST);
     if (dialog.ShowModal() != wxID_OK) {
         return;
     }
     auto path = std::filesystem::path(dialog.GetPath().ToStdString());
 
-    auto lowerExt = boost::to_lower_copy(path.extension().string());
-    if (lowerExt == ".wav") {
-        auto wav = FileInputStream(path);
-        auto mp3DecoderFactory = Mp3DecoderFactory();
-        auto reader = WavReader(wav, mp3DecoderFactory);
-        auto decoder = reader.load();
-        m_sound = decoder ? AudioClip::decodeWhole(*decoder) : nullptr;
-    } else if (lowerExt == ".mp3") {
-        auto mp3 = FileInputStream(path);
-        auto reader = BinaryReader(mp3);
-        auto decoder = Mp3Decoder(reader.readBytes(static_cast<int>(reader.length())));
-        m_sound = AudioClip::decodeWhole(decoder);
-    } else {
-        m_sound.reset();
+    m_sound.reset();
+    try {
+        auto sound = FileInputStream(path);
+        auto extension = boost::to_lower_copy(path.extension().string());
+        auto type = extension.empty() ? resource::ResType::Wav : resource::getResTypeByExt(extension.substr(1), false);
+        m_sound = AudioTool::decode(sound, type);
+    } catch (const std::exception &ex) {
+        wxMessageBox(wxString::FromUTF8(ex.what()), "Error", wxICON_ERROR);
     }
-    // A WAV with no data chunk gives no sound. The dialog goes back to having
-    // none rather than keeping the last sound's waveform.
+    // A WAV with no data chunk gives no sound, and nor does what is not
+    // decoded. The dialog goes back to having none rather than keeping the
+    // last sound's waveform.
     if (!m_sound) {
         OnSoundResetCommand(evt);
         return;

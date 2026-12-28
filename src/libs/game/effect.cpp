@@ -961,6 +961,7 @@ void Effect::captureSaveFacingScriptArguments(
     const Game &game) {
     switch (_type) {
     case EffectType::Invalid:
+    case EffectType::Beam:
     case EffectType::Regenerate:
     case EffectType::Damage:
     case EffectType::DamageResistance:
@@ -1033,13 +1034,10 @@ void Effect::captureSaveFacingScriptArguments(
             }
             break;
         case script::VariableType::Location: {
+            // A location never set is the origin.
             auto location = std::dynamic_pointer_cast<Location>(
                 argument.engineType);
-            if (!location) {
-                _saveFacingRepresentable = false;
-                break;
-            }
-            const auto &position = location->position();
+            const glm::vec3 position = location ? location->position() : glm::vec3(0.0f);
             for (float value : {position.x, position.y, position.z}) {
                 if (floatIndex < _saveFacingFloats.size()) {
                     setSaveFacingFloat(floatIndex++, value);
@@ -1210,7 +1208,9 @@ void EffectInstance::materialize() {
 
 EffectInstance EffectInstance::linkedChild(const std::shared_ptr<Effect> &child) const {
     EffectInstance result = child->saveFacingInstance();
-    if (!std::dynamic_pointer_cast<SavedEffectValue>(child)) {
+    // A saved member is built again from its record. One of no type has nothing
+    // to build, and is rejected like any other effect of no type.
+    if (!std::dynamic_pointer_cast<SavedEffectValue>(child) || result.serializedType == 0) {
         result.effect = child;
     }
     result.id = id;
@@ -1524,7 +1524,7 @@ EffectApplicationResult DispelMagicAllEffect::onApply(Object &object, EffectInst
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = instance.integerParameter(0);
+    const int64_t casterLevel = instance.integerParameter(0);
     // Each group is judged once, by its first dispellable member.
     std::vector<EffectId> judged;
     std::vector<uint32_t> dispelledSpells;
@@ -1551,7 +1551,7 @@ EffectApplicationResult DispelMagicBestEffect::onApply(Object &object, EffectIns
     if (!caster) {
         return EffectApplicationResult::Applied;
     }
-    const int casterLevel = instance.integerParameter(0);
+    const int64_t casterLevel = instance.integerParameter(0);
     // The group of the highest level is tried first. One that resists is set
     // aside and the search starts over, until one group is dispelled or none is
     // left.

@@ -517,7 +517,7 @@ static constexpr int kConversationRevivePercent = 2;
 
 static Variable ActionStartConversation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Load
-    auto oObjectToConverse = getObject(args, 0, ctx);
+    auto oObjectToConverse = getObjectOrNull(args, 0, ctx);
     auto sDialogResRef = getStringOrElse(args, 1, "");
     auto bPrivateConversation = getIntOrElse(args, 2, 0);
     auto nConversationType = getIntOrElse(args, 3, 0);
@@ -603,6 +603,8 @@ static Variable ActionStartConversation(const std::vector<Variable> &args, const
     if (ctx.game.isTSL() && !dontClearAllActions) {
         caller->clearAllActions(true);
     }
+    // With nobody to talk to, the conversation stays under way until the
+    // queued request reaches its turn and fails.
     auto action = ctx.game.newAction<StartConversationAction>(
         std::move(oObjectToConverse),
         dialogResRef,
@@ -660,8 +662,7 @@ static Variable ActionCastSpellAtLocation(const std::vector<Variable> &args, con
     // nMetaMagic (2) changes nothing.
     auto bCheat = getIntOrElse(args, 3, 0);
     auto nProjectilePathType = getIntOrElse(args, 4, 0);
-    // bInstantSpell (5) changes nothing either: a location cast is never
-    // instant.
+    auto bInstantSpell = getIntOrElse(args, 5, 0);
 
     // Transform
     auto spell = ctx.services.game.spells.get(static_cast<SpellType>(nSpell));
@@ -680,8 +681,12 @@ static Variable ActionCastSpellAtLocation(const std::vector<Variable> &args, con
     if (!scriptCastSource(*caller, *spell, cheat, selection)) {
         return Variable::ofNull();
     }
+    // Only a creature's cast can be instant. Any instant value casts at once,
+    // but only 1 also skips the range test and approach.
+    const bool creatureInstant = bInstantSpell != 0 && isa<Creature>(caller.get());
     auto action = ctx.game.newAction<CastSpellAtLocationAction>(spell, lTargetLocation, cheat,
-                                                                *projectilePathType, /*instantSpell=*/false, std::nullopt, std::nullopt, std::nullopt, selection);
+                                                                *projectilePathType, creatureInstant, std::nullopt, std::nullopt, std::nullopt, selection);
+    action->setSkipsApproach(creatureInstant && bInstantSpell == 1);
     submitScriptCast(ctx.game, *caller, std::move(action));
     return Variable::ofNull();
 }
@@ -713,17 +718,17 @@ static Variable ActionUseFeat(const std::vector<Variable> &args, const RoutineCo
 
     // Execute
     // A creature in an area uses a feat it holds, at the highest rank of the
-    // chain it holds; only an attack feat makes an attack. The attack is an
-    // ordinary attack entry on the creature's round, without its dispatcher:
-    // it waits there until a dispatcher heads the creature's queue.
+    // chain it holds; only an attack feat makes an attack, with that rank, and
+    // only at a target.
     auto creature = std::dynamic_pointer_cast<Creature>(getCaller(ctx));
     if (!creature || !creature->spatialArea()) {
         return Variable::ofNull();
     }
-    if (creature->useFeat(feat) == FeatType::Invalid) {
+    const FeatType attackFeat = creature->useFeat(feat);
+    if (attackFeat == FeatType::Invalid || !oTarget) {
         return Variable::ofNull();
     }
-    ctx.game.combat().addRoundAttack(*creature, oTarget);
+    ctx.game.combat().scheduleAttack(*creature, oTarget, attackFeat);
     return Variable::ofNull();
 }
 
@@ -1100,9 +1105,12 @@ static Variable ActionFollowOwner(const std::vector<Variable> &args, const Routi
 }
 
 static Variable ActionSwitchWeapons(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    auto action = ctx.game.newAction<SwitchWeaponsAction>();
-    getCaller(ctx)->addAction(std::move(action));
+    // Execute: only a creature switches weapons.
+    auto caller = getCaller(ctx);
+    if (caller->type() != ObjectType::Creature) {
+        return Variable::ofNull();
+    }
+    caller->addAction(ctx.game.newAction<SwitchWeaponsAction>());
     return Variable::ofNull();
 }
 

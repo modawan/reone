@@ -100,31 +100,33 @@ void SceneGraph::clear() {
 }
 
 void SceneGraph::forget(const SceneNode &leaving) {
-    const auto isLeaving = [&leaving](const SceneNode &node) { return node.isAtOrBelow(leaving); };
-    const auto dropPartsOfModel = [&isLeaving](auto &parts) {
-        std::erase_if(parts, [&isLeaving](const auto *part) { return isLeaving(part->model()); });
-    };
+    // Only a model has parts, or anything below it.
+    if (leaving.type() != SceneNodeType::Model) {
+        return;
+    }
+    const auto isLeaving = [&leaving](const ModelNodeSceneNode *part) { return part->model().isAtOrBelow(leaving); };
+    const auto dropParts = [&isLeaving](auto &parts) { std::erase_if(parts, isLeaving); };
     // Few models have lights, and few of those shown for a while have meshes.
     bool meshes = false;
     bool lights = false;
-    leaving.forEachBelow([&meshes, &lights](const SceneNode &node) {
-        meshes = meshes || node.type() == SceneNodeType::Mesh;
-        lights = lights || node.type() == SceneNodeType::Light;
+    static_cast<const ModelSceneNode &>(leaving).forEachModel([&meshes, &lights](const ModelSceneNode &each) {
+        meshes = meshes || !each.meshes().empty();
+        lights = lights || !each.lights().empty();
     });
     if (meshes) {
         for (auto *drawn : {&_opaqueMeshes, &_transparentMeshes, &_blendedDepthMeshes, &_orderedBlendedMeshes, &_shellMeshes, &_shadowMeshes}) {
-            dropPartsOfModel(*drawn);
+            dropParts(*drawn);
         }
     }
     if (lights) {
         for (auto *lit : {&_lights, &_activeLights, &_flareLights}) {
-            dropPartsOfModel(*lit);
+            dropParts(*lit);
         }
-        if (_shadowLight && _shadowLight->light && isLeaving(_shadowLight->light->model())) {
+        if (_shadowLight && _shadowLight->light && isLeaving(_shadowLight->light)) {
             _shadowLight->light = nullptr;
         }
     }
-    std::erase_if(_emitters, [&isLeaving](const auto *emitter) { return isLeaving(*emitter); });
+    dropParts(_emitters);
 }
 
 void SceneGraph::forEachModelRoot(const std::function<void(const ModelSceneNode &)> &visit) const {
@@ -495,88 +497,78 @@ void SceneGraph::refresh() {
     const auto roomTest = _roomTest.lock();
     for (auto &root : _modelRoots) {
         const bool room = root->usage() == ModelUsage::Room;
-        refreshFromNode(*root, room ? nullptr : roomTest.get(), false);
+        refreshFromModel(*root, room ? nullptr : roomTest.get(), false);
     }
 }
 
-void SceneGraph::refreshFromNode(SceneNode &node, const RoomTest *roomTest, bool lightsOnly) {
-    // A disabled node (and its subtree) is skipped from the render lists, so
-    // callers can suppress a specific mesh or emitter. The renderer otherwise
-    // ignores isEnabled on child nodes.
-    if (!node.isEnabled()) {
+void SceneGraph::refreshFromModel(ModelSceneNode &model, const RoomTest *roomTest, bool lightsOnly) {
+    // A culled model is not drawn, but its lights shine whether it is drawn or
+    // not; one that is not rendered gives nothing.
+    if (!model.isEnabled() || (model.isCulled() && !model.isRendered())) {
         return;
     }
-
-    bool propagate = true;
-
-    switch (node.type()) {
-    case SceneNodeType::Model: {
-        // A culled model is not drawn, but its lights shine whether it is
-        // drawn or not; one that is not rendered gives nothing.
-        auto &model = static_cast<ModelSceneNode &>(node);
-        if (model.isCulled()) {
-            propagate = model.isRendered();
-            lightsOnly = true;
+    // A distortion model bends what is seen through it and shows nothing of its
+    // own. No pass bends the picture yet, so it is not drawn.
+    lightsOnly = lightsOnly || model.isCulled() || (model.model().classification() & MdlClassification::distortion) != 0;
+    for (const auto &below : model.below()) {
+        if (below.hidden) {
+            continue;
         }
-        // A distortion model bends what is seen through it and shows nothing
-        // of its own. No pass bends the picture yet, so it is not drawn.
-        if ((model.model().classification() & MdlClassification::distortion) != 0) {
-            lightsOnly = true;
-        }
-        break;
-    }
-    case SceneNodeType::Mesh: {
-        if (lightsOnly) {
-            break;
-        }
-        // For model nodes, determine whether they should be rendered and cast shadows
-        auto &modelNode = static_cast<MeshSceneNode &>(node);
-        bool shouldRender = modelNode.shouldRender();
-        if (shouldRender) {
-            // Sort model nodes into transparent and opaque
-            if (modelNode.isTransparent()) {
-                // A blended mesh that writes its depth is drawn once, in
-                // order, over the opaque picture. A hologram, an additive
-                // mesh and a model shown through Force Sight blend with the
-                // rest of the transparent geometry.
-                if (modelNode.writesBlendedDepth() && !modelNode.isHologram()) {
-                    _orderedBlendedMeshes.push_back(&modelNode);
-                } else {
-                    _transparentMeshes.push_back(&modelNode);
-                    if (modelNode.writesBlendedDepth()) {
-                        _blendedDepthMeshes.push_back(&modelNode);
-                    }
-                }
-            } else {
-                _opaqueMeshes.push_back(&modelNode);
+        if (below.part) {
+            if (below.part->isEnabled()) {
+                refreshFromPart(*below.part, roomTest, lightsOnly);
             }
+        } else if (auto *hung = below.model()) {
+            refreshFromModel(*hung, roomTest, lightsOnly);
         }
-        if (shouldRender && modelNode.model().hasBumpedOutShell()) {
-            _shellMeshes.push_back(&modelNode);
-        }
-        if (modelNode.shouldCastShadows()) {
-            _shadowMeshes.push_back(&modelNode);
+    }
+}
+
+void SceneGraph::refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomTest, bool lightsOnly) {
+    switch (part.type()) {
+    case SceneNodeType::Mesh:
+        if (!lightsOnly) {
+            refreshFromMesh(static_cast<MeshSceneNode &>(part));
         }
         break;
-    }
     case SceneNodeType::Light:
-        if (!roomTest || roomTest->point(node.origin())) {
-            _lights.push_back(static_cast<LightSceneNode *>(&node));
+        if (!roomTest || roomTest->point(part.origin())) {
+            _lights.push_back(static_cast<LightSceneNode *>(&part));
         }
         break;
     case SceneNodeType::Emitter:
         if (!lightsOnly) {
-            _emitters.push_back(static_cast<EmitterSceneNode *>(&node));
+            _emitters.push_back(static_cast<EmitterSceneNode *>(&part));
         }
         break;
     default:
         break;
     }
+}
 
-    if (propagate) {
-        for (auto &child : node._children) {
-            refreshFromNode(*child, roomTest, lightsOnly);
+void SceneGraph::refreshFromMesh(MeshSceneNode &mesh) {
+    const bool shouldRender = mesh.shouldRender();
+    if (shouldRender) {
+        if (!mesh.isTransparent()) {
+            _opaqueMeshes.push_back(&mesh);
+        } else if (mesh.writesBlendedDepth() && !mesh.isHologram()) {
+            // A blended mesh that writes its depth is drawn once, in order,
+            // over the opaque picture. A hologram, an additive mesh and a model
+            // shown through Force Sight blend with the rest of the transparent
+            // geometry.
+            _orderedBlendedMeshes.push_back(&mesh);
+        } else {
+            _transparentMeshes.push_back(&mesh);
+            if (mesh.writesBlendedDepth()) {
+                _blendedDepthMeshes.push_back(&mesh);
+            }
         }
+        if (mesh.model().hasBumpedOutShell()) {
+            _shellMeshes.push_back(&mesh);
+        }
+    }
+    if (mesh.shouldCastShadows()) {
+        _shadowMeshes.push_back(&mesh);
     }
 }
 
@@ -943,23 +935,16 @@ void SceneGraph::renderLensFlares(IRenderPass &pass) {
     });
 }
 
-static std::vector<glm::vec4> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
+static std::array<glm::vec4, 8> computeFrustumCornersWorldSpace(const glm::mat4 &projection, const glm::mat4 &view) {
     auto inv = glm::inverse(projection * view);
 
-    std::vector<glm::vec4> corners;
-    for (auto x = 0; x < 2; ++x) {
-        for (auto y = 0; y < 2; ++y) {
-            for (auto z = 0; z < 2; ++z) {
-                auto pt = inv * glm::vec4(
-                                    2.0f * x - 1.0f,
-                                    2.0f * y - 1.0f,
-                                    2.0f * z - 1.0f,
-                                    1.0f);
-                corners.push_back(pt / pt.w);
-            }
-        }
-    }
-
+    // What is seen is the box from -1 to 1 on each axis, as the camera
+    // projects it.
+    std::array<glm::vec4, 8> corners;
+    std::ranges::transform(AABB(glm::vec3(-1.0f), glm::vec3(1.0f)).corners(), corners.begin(), [&inv](const glm::vec3 &corner) {
+        const glm::vec4 pt = inv * glm::vec4(corner, 1.0f);
+        return pt / pt.w;
+    });
     return corners;
 }
 
@@ -981,21 +966,12 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
 
     auto lightView = glm::lookAt(center - lightDir, center, glm::vec3(0.0f, 1.0f, 0.0f));
 
-    float minX = std::numeric_limits<float>::max();
-    float maxX = std::numeric_limits<float>::lowest();
-    float minY = std::numeric_limits<float>::max();
-    float maxY = std::numeric_limits<float>::lowest();
-    float minZ = std::numeric_limits<float>::max();
-    float maxZ = std::numeric_limits<float>::lowest();
+    AABB seen;
     for (auto &v : corners) {
-        auto trf = lightView * v;
-        minX = std::min(minX, trf.x);
-        maxX = std::max(maxX, trf.x);
-        minY = std::min(minY, trf.y);
-        maxY = std::max(maxY, trf.y);
-        minZ = std::min(minZ, trf.z);
-        maxZ = std::max(maxZ, trf.z);
+        seen.expand(glm::vec3(lightView * v));
     }
+    float minZ = seen.min().z;
+    float maxZ = seen.max().z;
     float zMult = 10.0f;
     if (minZ < 0.0f) {
         minZ *= zMult;
@@ -1008,7 +984,7 @@ static glm::mat4 computeDirectionalLightSpaceMatrix(
         maxZ *= zMult;
     }
 
-    auto lightProjection = glm::ortho(minX, maxX, minY, maxY, minZ, maxZ);
+    auto lightProjection = glm::ortho(seen.min().x, seen.max().x, seen.min().y, seen.max().y, minZ, maxZ);
     return lightProjection * lightView;
 }
 
@@ -1068,8 +1044,11 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool o
 
     // Compute distance from each light to the camera
     std::vector<std::pair<LightSceneNode *, float>> distances;
+    const glm::vec3 eye {_activeCamera->origin()};
+    const glm::vec2 eye2D {eye};
     for (auto &light : _lights) {
-        float distance2 = onGround ? light->getSquareDistanceTo2D(_activeCamera->origin2D()) : light->getSquareDistanceTo(*_activeCamera);
+        const glm::vec3 place {light->origin()};
+        const float distance2 = onGround ? glm::distance2(glm::vec2(place), eye2D) : glm::distance2(place, eye);
         if (!pred(*light, distance2)) {
             continue;
         }
@@ -1197,13 +1176,17 @@ bool SceneGraph::testLineOfSight(const glm::vec3 &origin, const glm::vec3 &dest,
 
 bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const IUser *excludeUser, Collision &outCollision) const {
     R_PROFILE_ZONE("SceneGraph::testWalk");
+    return testWalkExcluding(origin, dest, {excludeUser}, outCollision);
+}
+
+bool SceneGraph::testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const {
     glm::vec3 originToDest(dest - origin);
     glm::vec3 dir(glm::normalize(originToDest));
     float maxDistance = glm::length(originToDest);
     float minDistance = std::numeric_limits<float>::max();
 
     for (auto &root : _walkmeshRoots) {
-        if (!root->isEnabled() || root->user() == excludeUser) {
+        if (!root->isEnabled() || std::find(excluded.begin(), excluded.end(), root->user()) != excluded.end()) {
             continue;
         }
         glm::vec3 objSpaceOrigin(root->absoluteTransformInverse() * glm::vec4(origin, 1.0f));
@@ -1873,8 +1856,8 @@ std::shared_ptr<TriggerSceneNode> SceneGraph::newTrigger(std::vector<glm::vec3> 
     return std::move(node);
 }
 
-std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode) {
-    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &>(properties, aabbNode);
+std::shared_ptr<GrassSceneNode> SceneGraph::newGrass(GrassProperties properties, ModelNode &aabbNode, const glm::mat4 &place) {
+    auto node = newSceneNode<GrassSceneNode, GrassProperties, ModelNode &, const glm::mat4 &>(properties, aabbNode, place);
     node->init();
     return std::move(node);
 }

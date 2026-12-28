@@ -18,9 +18,9 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "../fixtures/audio.h"
 #include "../fixtures/engine.h"
 
-#include "reone/audio/clip.h"
 #include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
 #include "reone/game/action/resumeconversation.h"
@@ -219,15 +219,6 @@ std::shared_ptr<Dialog> makeLineDialog(const std::vector<std::string> &texts) {
     return dialog;
 }
 
-std::shared_ptr<AudioClip> makeOneSecondClip() {
-    auto clip = std::make_shared<AudioClip>();
-    AudioClip::Frame frame;
-    frame.format.sampleRate = 100;
-    frame.samples.resize(100);
-    clip->add(std::move(frame));
-    return clip;
-}
-
 class ConversationTest : public Test {
 protected:
     void SetUp() override {
@@ -245,7 +236,7 @@ protected:
     }
 
     void startVoiced(bool markedVoiced = true) {
-        auto clip = makeOneSecondClip();
+        auto clip = silentClip();
         auto source = std::make_shared<AudioSource>(clip);
 
         EXPECT_CALL(static_cast<resource::MockLips &>(_engine.services().resource.lips), get("test_voice"))

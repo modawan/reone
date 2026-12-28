@@ -18,6 +18,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <optional>
 
 #include "reone/game/d20/spell.h"
@@ -358,7 +359,7 @@ constexpr int getEnduranceDamageReduction(int remaining, int minimum, int percen
     if (remaining <= minimum) {
         return minimum;
     }
-    return minimum + (remaining - minimum) * percent / 100;
+    return minimum + static_cast<int>(static_cast<int64_t>(remaining - minimum) * percent / 100);
 }
 
 /**

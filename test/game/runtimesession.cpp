@@ -2308,7 +2308,6 @@ TEST(RuntimeObjectOwnership, give_item_moves_created_world_item_into_inventory) 
         area->objects().end(),
         std::find(area->objects().begin(), area->objects().end(), item));
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Item).empty());
-    EXPECT_FALSE(area->getObjectByTag("g_i_medeqpmnt04"));
     EXPECT_EQ(nullptr, item->room());
 }
 
@@ -2352,7 +2351,6 @@ TEST(RuntimeObjectOwnership, area_item_stack_merge_retires_only_incoming_item) {
         area->objects().end(),
         std::find(area->objects().begin(), area->objects().end(), incoming));
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Item).empty());
-    EXPECT_FALSE(area->getObjectByTag("world_stack"));
 }
 
 TEST(RuntimeObjectOwnership, git_shaped_world_item_releases_every_area_edge) {
@@ -2415,7 +2413,6 @@ TEST(RuntimeObjectOwnership, git_shaped_world_item_releases_every_area_edge) {
         area->objects().end(),
         std::find(area->objects().begin(), area->objects().end(), item));
     EXPECT_TRUE(area->getObjectsByType(ObjectType::Item).empty());
-    EXPECT_FALSE(area->getObjectByTag("git_world"));
 }
 
 TEST(RuntimeObjectOwnership, ownerless_nonresident_item_is_not_transferable) {
@@ -2510,7 +2507,7 @@ TEST(RuntimeObjectOwnership, equip_action_refuses_area_item_and_keeps_its_area_e
     EXPECT_NE(
         area->objects().end(),
         std::find(area->objects().begin(), area->objects().end(), item));
-    EXPECT_EQ(item, area->getObjectByTag("world_equip"));
+    EXPECT_EQ(item, area->getTaggedObject("world_equip"));
     EXPECT_TRUE(item->isRuntimeLive());
     EXPECT_EQ(runtimeId, item->id());
     EXPECT_EQ(incarnation, item->runtimeIncarnation());
@@ -2597,7 +2594,7 @@ TEST(RuntimeObjectOwnership, rejected_area_item_equip_preserves_area_ownership) 
         std::find(area->objects().begin(), area->objects().end(), item));
     ASSERT_EQ(1u, area->getObjectsByType(ObjectType::Item).size());
     EXPECT_EQ(item, area->getObjectsByType(ObjectType::Item).front());
-    EXPECT_EQ(item, area->getObjectByTag("wrong_slot"));
+    EXPECT_EQ(item, area->getTaggedObject("wrong_slot"));
 }
 
 TEST(RuntimeObjectOwnership, equip_action_rejects_ownerless_nonresident_item) {

@@ -17,26 +17,37 @@
 
 #include "reone/scene/node/modelnode.h"
 
+#include "reone/scene/node/model.h"
+
 using namespace reone::graphics;
+using namespace reone::resource;
 
 namespace reone {
 
 namespace scene {
 
-void ModelNodeSceneNode::setMainTexture(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setMainTexture(texture);
-        }
-    }
+glm::mat4 ModelNodeSceneNode::absoluteTransform() const {
+    return _model.nodeTransform(_modelNode.index());
 }
 
-void ModelNodeSceneNode::setEnvironmentMap(std::shared_ptr<Texture> texture) {
-    for (auto &child : _children) {
-        if (child->type() == SceneNodeType::Dummy || child->type() == SceneNodeType::Mesh) {
-            static_cast<ModelNodeSceneNode *>(child)->setEnvironmentMap(texture);
-        }
-    }
+glm::mat4 ModelNodeSceneNode::absoluteTransformInverse() const {
+    return _model.nodeTransformInverse(_modelNode.index());
+}
+
+glm::vec3 ModelNodeSceneNode::origin() const {
+    return glm::vec3(absoluteTransform()[3]);
+}
+
+ISceneGraph &ModelNodeSceneNode::graph() const {
+    return _model.graph();
+}
+
+GraphicsServices &ModelNodeSceneNode::graphicsServices() const {
+    return _model._graphicsSvc;
+}
+
+ResourceServices &ModelNodeSceneNode::resourceServices() const {
+    return _model._resourceSvc;
 }
 
 } // namespace scene

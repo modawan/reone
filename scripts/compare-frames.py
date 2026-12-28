@@ -102,9 +102,17 @@ def describe_position(ours, theirs):
     return f"{name} at frame {known[0]}, {what}"
 
 
+def format_of(positions):
+    """Returns the number of the format that a file of positions gives in its first line. The first format gave none."""
+    with positions.open("rb") as file:
+        word, _, number = file.readline().partition(b" ")
+    return int(number) if word == b"format" else 1
+
+
 def read_frames(positions):
     """Yields each frame's number and its lines, by what they are about: its id and name, and which of several alike it is."""
-    for number, lines in itertools.groupby(positions, key=lambda line: int(line.split(maxsplit=1)[0])):
+    objects = (line for line in positions if not line.startswith(b"format "))
+    for number, lines in itertools.groupby(objects, key=lambda line: int(line.split(maxsplit=1)[0])):
         frame = {}
         for line in lines:
             fields = line.split(maxsplit=POSITION_FIELDS)
@@ -199,6 +207,11 @@ def compare_positions(baseline, repeat, changed):
         return "frame only, the baseline writes no positions", None
     if not changed.exists():
         raise SceneError("the changed build wrote no positions, though the baseline did")
+    formats = [format_of(path) for path in (baseline, changed)]
+    if formats[0] != formats[1]:
+        for path in (baseline, repeat, changed):
+            path.unlink()
+        return f"frame only, the builds write positions of formats {formats[0]} and {formats[1]}", None
     total, moved, example = count_moved(baseline, changed)
     _, noise, _ = count_moved(baseline, repeat)
     if noise:

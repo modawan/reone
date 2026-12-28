@@ -700,8 +700,10 @@ public:
         std::optional<ListenPattern> parsed;
     };
 
-    bool isListening() const { return _listening; }
-    void setListening(bool listening) { _listening = listening; }
+    bool isListening() const { return _listening != 0; }
+    /** The value last set, as given; any but 0 listens. */
+    int listening() const { return _listening; }
+    void setListening(int listening) { _listening = listening; }
     const std::vector<ListenExpression> &listenExpressions() const { return _listenExpressions; }
     /**
      * Sets the pattern for a number. A number already in use keeps its place
@@ -975,7 +977,7 @@ protected:
 
     // Listening
 
-    bool _listening {false};
+    int _listening {0};
     std::vector<ListenExpression> _listenExpressions;
     /** None of these is saved. */
     uint32_t _lastSpeaker {script::kObjectInvalid};

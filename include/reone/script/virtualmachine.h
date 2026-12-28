@@ -38,10 +38,15 @@ class VirtualMachine : boost::noncopyable {
 public:
     VirtualMachine(std::shared_ptr<ScriptProgram> program, std::unique_ptr<ExecutionContext> context);
 
+    /**
+     * Runs the program and gives its answer: the one integer it leaves beyond
+     * the values it began with. A run that leaves none or more, ends with
+     * something else, halts or stops to wait answers 0.
+     */
     int run();
     /**
      * Goes on from where the run stopped to wait (isWaiting), as the run
-     * would have.
+     * would have, and gives its answer as run does.
      */
     int resume();
     /** Whether the run stopped, its context's yield set, and waits to go on. */
@@ -68,6 +73,8 @@ private:
     uint32_t _nextInstruction {0};
     int _globalCount {0};
     ExecutionState _savedState;
+    // How many values the run began with: a saved run's globals and locals.
+    size_t _startStackSize {0};
     bool _waiting {false};
     std::stringstream _logStream;
     // Whether the running instruction is traced, decided as it starts so its
@@ -83,6 +90,11 @@ private:
     /** What runs each type of instruction, the same for every machine. */
     static const std::unordered_map<InstructionType, Handler> &handlers();
 
+    /** \p index, or an exception that halts the run if the \p count values from there aren't all on the stack. */
+    int stackIndex(int index, int count) const;
+    Variable popFromStack();
+    /** Adds \p change to the integer at \p index; anything but an integer is left alone. */
+    void changeInt(int index, int change);
     int getIntFromStack();
     float getFloatFromStack();
     glm::vec3 getVectorFromStack();
@@ -205,6 +217,7 @@ private:
     R_INSTR_HANDLER(DECISP)
     R_INSTR_HANDLER(INCISP)
     R_INSTR_HANDLER(NOTI)
+    R_INSTR_HANDLER(COMPI)
     R_INSTR_HANDLER(JNZ)
     R_INSTR_HANDLER(CPDOWNBP)
     R_INSTR_HANDLER(CPTOPBP)

@@ -119,6 +119,7 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
+#include "reone/graphics/modelnode.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/exception/notfound.h"
@@ -1684,7 +1685,7 @@ void Creature::updateModel() {
             cutsceneProperties.startTime = channel.time;
             if (model->model().getAnimation(channel.anim->name()) == channel.anim) {
                 cutsceneClip = replacement->getAnimation(channel.anim->name());
-                cutsceneProperties.scale = 0.0f;
+                cutsceneProperties.scale.reset();
             }
         }
     }
@@ -1701,7 +1702,7 @@ void Creature::updateModel() {
         talkLip = talk->lipAnim;
         talkProperties = talk->properties;
         talkProperties->startTime = talk->time;
-        talkProperties->scale = 0.0f;
+        talkProperties->scale.reset();
     }
     model->setModel(replacement);
     finalizeModel(*model);
@@ -2821,6 +2822,9 @@ void Creature::update(float dt) {
     updateStateHeartbeat();
     updateFidget();
     updateTurning();
+    updateCombatTurn();
+    turnModel();
+    leadTurn();
     if (_weaponDrawPending && !_game.isPaused()) {
         playWeaponDraw();
     }
@@ -3024,8 +3028,8 @@ int Creature::freeLookVideoEffect() const {
 
 float Creature::cameraHookHeight() const {
     auto model = objectModel(*this);
-    if (auto hook = model->getNodeByName(kCameraHookNode)) {
-        return hook->localTransform()[3].z;
+    if (auto hook = model->model().getNodeByName(kCameraHookNode)) {
+        return model->nodeTransformOnParent(hook->index())[3].z;
     }
     return headHeight();
 }
@@ -4183,8 +4187,10 @@ void Creature::followAbilityPool(const EffectInstance &effect, int previousMaxim
 }
 
 void Creature::adjustBaseAbilityScore(Ability ability, int amount) {
+    // A base score is held within 0 to 255.
     const auto setBase = [&]() {
-        _attributes.setAbilityScore(ability, _attributes.getAbilityScore(ability) + amount);
+        const int64_t score = static_cast<int64_t>(_attributes.getAbilityScore(ability)) + amount;
+        _attributes.setAbilityScore(ability, static_cast<int>(std::clamp<int64_t>(score, 0, 255)));
     };
     if (ability != Ability::Constitution) {
         setBase();
@@ -4691,13 +4697,14 @@ void Creature::damage(
         setLastDamager(damager);
         setLastDamageAmounts(amounts);
     }
-    applyHitPointDamage(amount, damager);
+    applyHitPointDamage(amount, damager, std::nullopt, amount == std::numeric_limits<int>::max());
 }
 
 void Creature::applyHitPointDamage(
     int amount,
     const std::shared_ptr<Object> &damager,
-    std::optional<DamageReaction> reaction) {
+    std::optional<DamageReaction> reaction,
+    bool kill) {
     if (_dead) {
         return;
     }
@@ -4710,16 +4717,15 @@ void Creature::applyHitPointDamage(
         return;
     }
 
-    bool deathEffect = amount == std::numeric_limits<int>::max();
     // Attribution belongs to this application, even when a nested hit has
     // replaced the public last-damage observation.
     const uint32_t damagerId = damager ? damager->id() : script::kObjectInvalid;
-    if (deathEffect) {
+    if (kill) {
         consumeTemporaryHitPoints(_temporaryHitPoints);
         if (_dead) {
             return; // A removal callback may already have killed us.
         }
-        _currentHitPoints = 0; // special case for Death effect
+        _currentHitPoints = 0;
     } else {
         const int hitPointDamage = consumeTemporaryHitPoints(amount);
         if (_dead) {
@@ -4728,12 +4734,15 @@ void Creature::applyHitPointDamage(
         // The difficulty settings may set a floor of 1 hit point under the
         // player character; what the floor holds back is not shown as damage
         // taken.
-        int hitPoints = _currentHitPoints - hitPointDamage;
+        int64_t hitPoints = static_cast<int64_t>(_currentHitPoints) - hitPointDamage;
         if (difficultyKeepsAtOneHitPoint()) {
-            hitPoints = std::max(hitPoints, std::min(1, _currentHitPoints));
+            hitPoints = std::max<int64_t>(hitPoints, std::min(1, _currentHitPoints));
         }
-        const int remainingDamage = _currentHitPoints - hitPoints;
-        _currentHitPoints = hitPoints;
+        const int remainingDamage = static_cast<int>(_currentHitPoints - hitPoints);
+        // Vitality stops far enough above the least int that a falling maximum,
+        // or a save, which leaves the maximum out, can still take from it.
+        static constexpr int64_t kLowestHitPoints = std::numeric_limits<int>::min() / 2;
+        _currentHitPoints = static_cast<int>(std::max(hitPoints, kLowestHitPoints));
         // A min-1-HP creature stops at 1 hit point once temporary hit points
         // have taken their share; the damage shown is not reduced for it.
         if (isMinOneHP()) {
@@ -4846,6 +4855,10 @@ static float facingToward(const glm::vec3 &from, const glm::vec3 &to) {
 
 void Creature::setFacing(float facing) {
     _presentationFacing = _desiredFacing = _movementFacing = wrapFacing(facing);
+    _modelCombatFacing.reset();
+    _turnSteps = 0;
+    _turnSpeed = 0.0f;
+    _unfinishedTurn.reset();
     Object::setFacing(facing);
 }
 
@@ -4857,6 +4870,10 @@ void Creature::turnTo(float facing) {
     _orientation = glm::quat(glm::vec3(0.0f, 0.0f, facing));
     _desiredFacing = _movementFacing = wrapFacing(facing);
     rotateStep(_desiredFacing);
+}
+
+void Creature::setSteeredFacing(float facing) {
+    _steeredFacing = wrapFacing(facing);
 }
 
 void Creature::turnToward(const glm::vec3 &point) {
@@ -4928,10 +4945,14 @@ int Creature::followSlot() const {
 // facing its follow slot keeps. Anyone else standing still turns toward the
 // facing it wants, which a lock points at the locked object, and moving
 // other than by an action toward its movement. The controlled leader acting
-// freely turns only as its facing is set.
+// freely is told to turn only once, and goes on until it is there or its facing
+// is set.
 void Creature::updateTurning() {
     switch (animationUpdater()) {
     case AnimationUpdater::Drive:
+        if (_unfinishedTurn && !isDead() && !isDebilitated()) {
+            tellModel(*_unfinishedTurn);
+        }
         return;
     case AnimationUpdater::Follow: {
         const int slot = followSlot();
@@ -4977,48 +4998,148 @@ bool Creature::isHostileCombatTurn() const {
     return hostile(_combatState.attemptedAttackTarget.resolve()) || hostile(_combatState.attemptedSpellTarget.resolve());
 }
 
-// One frame's turn of the model toward a facing. A dead creature, or one
-// held by a state, does not turn. In hostile combat the facing itself turns,
-// by up to 900 degrees a millisecond, and the model with it. Otherwise the
-// model turns at 2.2 to 4 radians a second, faster the farther off it is
-// (reaching full speed sooner running), and settles once within a step.
+// Has the model turn toward a facing in this update. A dead creature, or one
+// held by a state, does not turn. In hostile combat the facing itself turns at
+// once, and the model follows it (updateCombatTurn).
 void Creature::rotateStep(float target) {
-    static constexpr float kCombatTurnSpeed = 900.0f; // degrees per millisecond
     if (isDead() || isDebilitated()) {
         return;
     }
     target = wrapFacing(target);
-    const float milliseconds = static_cast<float>(_frameMilliseconds);
     if (isHostileCombatTurn()) {
-        const float cap = kCombatTurnSpeed * milliseconds;
-        const float turn = glm::clamp(glm::degrees(wrapFacing(target - getFacing())), -cap, cap);
-        const float facing = wrapFacing(getFacing() + glm::radians(turn));
-        _orientation = glm::quat(glm::vec3(0.0f, 0.0f, facing));
-        _presentationFacing = _desiredFacing = _movementFacing = facing;
-        updateTransform();
+        _orientation = glm::quat(glm::vec3(0.0f, 0.0f, target));
+        _desiredFacing = _movementFacing = target;
+        _modelCombatFacing = target;
+        _unfinishedTurn.reset();
         return;
     }
-    const float theta = wrapFacing(target - _presentationFacing);
-    const float dot = std::cos(theta);
-    const float sign = theta >= 0.0f ? 1.0f : -1.0f;
-    // The turn animation compares the yaws as they are, without wrapping.
-    if (dot < 1.0f && std::abs(glm::degrees(_presentationFacing) - glm::degrees(target)) > 15.0f) {
-        playTurnAnimation(sign);
+    _modelCombatFacing.reset();
+    tellModel(target);
+}
+
+void Creature::tellModel(float facing) {
+    _unfinishedTurn = facing;
+    ++_turnSteps;
+    const float theta = wrapFacing(facing - _presentationFacing);
+    if (std::abs(theta) > glm::radians(15.0f)) {
+        playTurnAnimation(theta > 0.0f ? 1.0f : -1.0f);
     }
-    float speed = (1.0f - dot) * 3.0f;
+}
+
+// The model turns at up to 2.2 to 4 radians a second, faster the farther off it
+// is (reaching full speed sooner running). It gathers that speed and loses it
+// again on the way, sooner when it moves already. One who takes a step is told to
+// turn by that as well, twice, and turns as many times as fast.
+void Creature::turnModel() {
+    static constexpr float kStandingGather = 25.0f; // radians a second, each second
+    static constexpr float kMovingGather = 60.0f;
+    static constexpr int kMostSteps = 3;
+    const int steps = std::min(kMostSteps, _turnSteps);
+    const auto goal = _unfinishedTurn;
+    if (steps == 0 || !goal || _modelCombatFacing || *goal == _presentationFacing) {
+        _turnSpeed = 0.0f;
+        return;
+    }
+    const float theta = wrapFacing(*goal - _presentationFacing);
+    const float off = std::abs(theta);
+    const float sign = theta > 0.0f ? 1.0f : -1.0f;
+    float speed = (1.0f - std::cos(theta)) * 3.0f;
     if (currentAnimationId() == kRunAnimationId) {
         speed += speed;
     }
     speed = speed <= 0.55f ? 0.55f : std::min(speed, 1.0f);
-    const float step = milliseconds * speed * 4000.0f / 1000000.0f;
-    const float facing = static_cast<double>(dot) >= std::cos(static_cast<double>(step))
-                             ? target
-                             : wrapFacing(_presentationFacing + sign * step);
-    if (facing == _presentationFacing) {
+    const float seconds = static_cast<float>(steps * _frameMilliseconds) / 1000.0f;
+    const float gather = _movementType == MovementType::None ? kStandingGather : kMovingGather;
+    const float wanted = sign * std::min(4.0f * speed, std::sqrt(2.0f * gather * off));
+    _turnSpeed += glm::clamp(wanted - _turnSpeed, -gather * seconds, gather * seconds);
+    const float step = _turnSpeed * seconds;
+    if (step == 0.0f) {
         return;
     }
-    _presentationFacing = facing;
+    // It keeps the speed it got there with, for a facing that goes on round.
+    if (sign * step >= off) {
+        _presentationFacing = *goal;
+        _turnSpeed = theta / seconds;
+        _unfinishedTurn.reset();
+    } else {
+        _presentationFacing = wrapFacing(_presentationFacing + step);
+    }
     updateTransform();
+}
+
+// The model turns to a facing taken in hostile combat at 900 degrees a second,
+// once a frame however often the facing was set, until it is there or its own
+// turn takes over.
+void Creature::updateCombatTurn() {
+    static constexpr float kCombatTurnRate = glm::radians(900.0f);
+    if (!_modelCombatFacing || isDead() || isDebilitated()) {
+        return;
+    }
+    const float off = wrapFacing(*_modelCombatFacing - _presentationFacing);
+    const float step = kCombatTurnRate * static_cast<float>(_frameMilliseconds) / 1000.0f;
+    if (std::abs(off) > step) {
+        _presentationFacing = wrapFacing(_presentationFacing + std::copysign(step, off));
+    } else {
+        _presentationFacing = *_modelCombatFacing;
+        _modelCombatFacing.reset();
+    }
+    updateTransform();
+}
+
+// Where one is turning to: the facing taken in combat, or else the one he is
+// steered to, or else the one he was told to turn to in this update.
+void Creature::leadTurn() {
+    const bool told = std::exchange(_turnSteps, 0) > 0;
+    const auto steeredFacing = std::exchange(_steeredFacing, std::nullopt);
+    if (!_sceneNode || _frameMilliseconds <= 0) {
+        return;
+    }
+    auto goal = _modelCombatFacing;
+    if (!goal) {
+        goal = steeredFacing;
+    }
+    if (!goal && told) {
+        goal = _unfinishedTurn;
+    }
+    const bool turns = goal && !isDead() && !isDebilitated() && !holdsCutsceneAnimation();
+    lookAlongTurn(turns ? wrapFacing(*goal - _presentationFacing) : 0.0f);
+}
+
+// The head goes ahead of the body. In a conversation and in combat it is turned,
+// or not, for what goes on there.
+void Creature::lookAlongTurn(float left) {
+    static constexpr float kWorthLook = glm::radians(20.0f);
+    static constexpr float kThere = glm::radians(5.0f);
+    static constexpr float kSeconds = 0.14f;
+    static constexpr float kFar = 20.0f; // metres
+    static constexpr float kPast = 5.0f; // degrees
+    const bool free = _headTrack && !_headLookSuspended && !_lookAtRunning && !_combatState.active &&
+                      !_game.isConversationSpeakerOrListener(*this);
+    if (!_looksAlongTurn && (!free || std::abs(left) < kWorthLook)) {
+        return;
+    }
+    const auto &models = lookAtModels();
+    if (_looksAlongTurn && (!free || std::abs(left) < kThere)) {
+        _looksAlongTurn = false;
+        // A look at something that has begun meanwhile goes on.
+        if (!_lookAtRunning) {
+            for (auto &model : models) {
+                model.get().endLookAt();
+            }
+        }
+        return;
+    }
+    // A head that has turned as far as it can comes round with the body, by the
+    // side that the body turns to.
+    const float reach = glm::radians(_headArcH + kPast);
+    const float facing = _presentationFacing + glm::clamp(left, -reach, reach);
+    const glm::vec3 point {_position + glm::vec3(-kFar * std::sin(facing), kFar * std::cos(facing), headHeight())};
+    for (auto &model : models) {
+        if (model.get().isLookingAt() || model.get().beginLookAt(_headBone, _headArcH, _headArcV, /*returnViaRest=*/false, kSeconds)) {
+            model.get().setLookAtPoint(point);
+        }
+    }
+    _looksAlongTurn = true;
 }
 
 // Standing in a pause, ready, listen or talk pose, a creature turning plays
@@ -5151,7 +5272,7 @@ bool Creature::applyDeathEffect(const std::shared_ptr<Object> &damager, bool spe
     }
     // The dead stop listening, lose every AI capability and put out the
     // lightsabers in their hands.
-    _listening = false;
+    _listening = 0;
     _effectAIStateMask = kAIStateNone;
     setLightsabersPowered(false, true);
     _currentHitPoints = std::min(-11, static_cast<int>(_currentHitPoints));
@@ -5283,7 +5404,7 @@ bool Creature::applyResurrectionEffect(int hpPercent) {
     _combatState.attackAction = ActionType::QueueEmpty;
     _combatState.combatFeat = FeatType::Invalid;
     // The raised listen again, take commands and regain their AI capabilities.
-    _listening = true;
+    _listening = 1;
     _effectAIStateMask = kAIStateUnrestricted;
     setCommandable(true);
     resumeStateDrivenAnimation();
@@ -5507,10 +5628,15 @@ bool Creature::playExternalAnimation(const std::shared_ptr<Animation> &anim, Ani
     // clips does.
     properties.flags |= AnimationFlags::external | AnimationFlags::propagate | bodyClipFlags(fireForget);
     bool started = doPlayAnimation(fireForget, [&]() {
-        if (!fireForget && !storeLoop(anim->name(), properties, false, source, anim)) {
+        auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
+        // A loop of the creature's own chain is held by its name, and is the
+        // clip of whatever body the creature has when it returns to it, at
+        // that body's scale. Only a clip of another model is held itself,
+        // with the scale it came with.
+        const bool own = model && model->model().getAnimation(anim->name()) == anim;
+        if (!fireForget && !storeLoop(anim->name(), properties, false, source, own ? nullptr : anim)) {
             return;
         }
-        auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode);
         if (model) {
             // The one-shot played again starts over. The ended one is still
             // the model's clip when no pause went on in its place (the stored
@@ -9133,16 +9259,20 @@ AttackResultType Creature::resolveRangedDefense(const Creature &shooter, int dam
         }
     }
     record.baseAttackBonus = getAttackBonusBreakdown(std::nullopt, weapon, false).baseAttackBonus;
-    record.effects = 0;
+    int64_t effectBonus = 0;
     for (const auto &effect : effects()) {
         // The deflection amount is the effect's second integer.
         if (effect.serializedType == SavedEffectTypes::blasterDeflectionIncrease) {
-            record.effects += effect.integerParameter(1);
+            effectBonus += effect.integerParameter(1);
         } else if (effect.serializedType == SavedEffectTypes::blasterDeflectionDecrease) {
-            record.effects -= effect.integerParameter(1);
+            effectBonus -= effect.integerParameter(1);
         }
     }
-    const int total = record.roll + bonuses + record.baseAttackBonus + record.effects;
+    const auto toInt = [](int64_t value) {
+        return static_cast<int>(std::clamp<int64_t>(value, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    };
+    record.effects = toInt(effectBonus);
+    const int total = toInt(effectBonus + record.roll + bonuses + record.baseAttackBonus);
     record.total = total;
     record.attackTotal = attackTotal;
     if (total < attackTotal) {
@@ -11554,7 +11684,9 @@ std::string Creature::getReadyAnimation() const {
     } else if (weaponClass == 8 && _game.isTSL() && hasEffectiveFeat(FeatType::ComplexUnarmedAnims)) {
         weaponClass = 10;
     }
-    return str(boost::format("g%dr1") % weaponClass);
+    // Worked out each frame for most standing characters. A name this short
+    // needs no allocation.
+    return "g" + std::to_string(weaponClass) + "r1";
 }
 
 bool Creature::showsClassZeroReady() const {
@@ -12472,7 +12604,7 @@ void Creature::deserializeAll(
     // The default rate is the appearance's, which the record has just named.
     loadAppearanceMoveRate(*getRequiredTwoDA(_services.resource.twoDas, "appearance"));
     setMovementRate(_walkRate);
-    gff.readBool(_listening, "Listening");
+    _listening = static_cast<int>(gff.getUint("Listening", _listening));
     // A saved pattern that does not parse is set as any other: it matches
     // nothing, and a new entry is saved again with the empty pattern.
     for (const auto &expression : gff.getList("ExpressionList")) {
@@ -14069,10 +14201,16 @@ void Creature::resolveDamageShields(Creature &attacker) {
         if (shield.type() != EffectType::DamageShield || !shield.hasLiveRuntimeSource()) {
             continue;
         }
-        const int amount = shield.integerParameter(0) +
-                           rollDamageShieldContribution(_services, shield.integerParameter(1));
+        const int amount = static_cast<int>(std::min<int64_t>(
+            static_cast<int64_t>(shield.integerParameter(0)) +
+                rollDamageShieldContribution(_services, shield.integerParameter(1)),
+            std::numeric_limits<int>::max()));
         const int flags = shield.integerParameter(2);
-        auto effect = DamageEffect::fromShieldRetaliation(amount, flags);
+        // A shield with no damage type deals nothing.
+        if (flags <= 0) {
+            continue;
+        }
+        auto effect = _game.newEffect<DamageEffect>(amount, flags, DamagePower::Normal);
         effect->setSaveFacingCreator(owner);
         attacker.applyEffect(effect, DurationType::Instant);
         auto visual = _game.newEffect<VisualEffect>(0, false, _services);

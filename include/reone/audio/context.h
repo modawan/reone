@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <chrono>
+
 #include "types.h"
 
 namespace reone {
@@ -115,11 +117,20 @@ public:
      * the obstruction filter and the reverb slot at the fullest tier the
      * device takes.
      *
+     * With \p stepped it opens a device that is heard by nobody and plays on
+     * only as advance() says. Only OpenAL Soft has one; any other OpenAL opens
+     * the default device.
+     *
      * Throws std::runtime_error when the device or context cannot be opened.
      * A device without effects is not an error: its tier is ReverbTier::None.
      */
-    void init();
+    void init(bool stepped = false);
     void deinit();
+
+    /** Plays every sound on by \p seconds on a stepped device. Does nothing on any other. */
+    void advance(float seconds);
+    /** The time the device plays by: what a stepped one has been advanced, and the system's clock for any other. */
+    std::chrono::steady_clock::time_point now() const;
 
     glm::vec3 listenerPosition() const override { return _listenerPosition; }
 
@@ -145,6 +156,12 @@ private:
      */
     void *_device {nullptr};
     void *_context {nullptr};
+    /** The device plays on only as advance() says. */
+    bool _stepped {false};
+    /** The seconds a stepped device has been advanced. */
+    double _advanced {0.0};
+    /** Takes what a stepped device renders. */
+    std::vector<uint8_t> _rendered;
 
     ReverbTier _reverbTier {ReverbTier::None};
     /** See setReverbOn. */

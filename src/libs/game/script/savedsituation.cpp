@@ -9,8 +9,6 @@
 
 #include "reone/game/script/savedsituation.h"
 
-#include <cmath>
-
 #include "reone/game/effect.h"
 #include "reone/game/event.h"
 #include "reone/game/game.h"
@@ -150,16 +148,18 @@ bool convertStackValue(
         break;
     case SavedVmStackType::Location:
         if (auto value = std::get_if<SavedLocationValue>(&saved.payload)) {
-            float facing = std::atan2(value->orientation.y, value->orientation.x);
+            // The orientation is kept as it was saved, as well as the facing it gives.
             result = script::Variable::ofLocation(
-                std::make_shared<Location>(value->position, facing));
+                std::make_shared<Location>(value->position, value->orientation));
             return true;
         }
         break;
     case SavedVmStackType::Talent:
         if (auto value = std::get_if<SavedTalentValue>(&saved.payload)) {
-            if (value->type < static_cast<int32_t>(TalentType::Force) ||
-                value->type > static_cast<int32_t>(TalentType::Invalid)) {
+            // A talent of no type is the one a variable that was never set holds.
+            if (value->type != static_cast<int32_t>(Talent::kNoType) &&
+                (value->type < static_cast<int32_t>(TalentType::Force) ||
+                 value->type > static_cast<int32_t>(TalentType::Invalid))) {
                 break;
             }
             result = script::Variable::ofTalent(std::make_shared<Talent>(

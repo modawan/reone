@@ -38,6 +38,10 @@ namespace reone {
 
 namespace game {
 
+// Raise it when a line comes to hold something else, its checksum included, so
+// that scripts/compare-frames.py does not compare logs that cannot be alike.
+static constexpr int kFormat = 2;
+
 // Calls \p visit with each value of a transform but its last row, which is
 // the same in all of them. A negative zero is passed as zero, since the two
 // are the same place.
@@ -54,26 +58,34 @@ static bool isShown(const SceneNode &node) {
     return node.isEnabled() && node.isRendered();
 }
 
-static size_t hashParts(const SceneNode &root) {
-    size_t hash = 0;
-    const auto hashPart = [&hash](bool shown, const glm::mat4 &transform) {
-        boost::hash_combine(hash, shown);
-        visitTransform(transform, [&hash](float value) {
-            boost::hash_combine(hash, std::bit_cast<uint32_t>(value));
-        });
-    };
-    root.forEachBelow([&hashPart](const SceneNode &node) {
-        hashPart(isShown(node), node.absoluteTransform());
-        if (node.type() == SceneNodeType::Emitter) {
-            const auto &emitter = static_cast<const EmitterSceneNode &>(node);
-            auto transform = emitter.absoluteTransform();
-            for (const auto &particle : emitter.particles()) {
-                transform[3] = glm::vec4(emitter.positionInWorld(particle), 1.0f);
-                hashPart(true, transform);
-            }
-        }
+static void hashPlace(size_t &hash, const glm::mat4 &transform) {
+    visitTransform(transform, [&hash](float value) {
+        boost::hash_combine(hash, std::bit_cast<uint32_t>(value));
     });
-    return hash;
+}
+
+// Takes in where the nodes of a model, its particles and what hangs from it
+// are, and what of it is shown.
+static void hashModel(size_t &hash, const ModelSceneNode &model) {
+    for (const auto &node : model.model().nodes()) {
+        hashPlace(hash, model.nodeTransform(node->index()));
+    }
+    for (const auto *emitter : model.emitters()) {
+        for (const auto &particle : emitter->particles()) {
+            hashPlace(hash, glm::translate(emitter->positionInWorld(particle)));
+        }
+    }
+    for (const auto &below : model.below()) {
+        if (below.part) {
+            boost::hash_combine(hash, !below.hidden && below.part->isEnabled());
+            continue;
+        }
+        boost::hash_combine(hash, !below.hidden && isShown(*below.hung));
+        hashPlace(hash, below.hung->absoluteTransform());
+        if (const auto *hung = below.model()) {
+            hashModel(hash, *hung);
+        }
+    }
 }
 
 PositionLog::PositionLog(const std::filesystem::path &path) :
@@ -83,6 +95,7 @@ PositionLog::PositionLog(const std::filesystem::path &path) :
     }
     // A log cut short by a full disk must not pass for a whole one.
     _out.exceptions(std::ios::badbit | std::ios::failbit);
+    _out << "format " << kFormat << '\n';
 }
 
 void PositionLog::writeFrame(std::span<const std::shared_ptr<Object>> objects, const ISceneGraph &scene) {
@@ -104,7 +117,10 @@ void PositionLog::writeFrame(std::span<const std::shared_ptr<Object>> objects, c
 void PositionLog::writeLine(const std::string &id, const SceneNode *node, const glm::mat4 &transform, std::string name) {
     _out << std::dec << _frame << ' ' << id << ' ' << (node && isShown(*node)) << std::hexfloat;
     visitTransform(transform, [this](float value) { _out << ' ' << value; });
-    const size_t parts = node ? hashParts(*node) : 0;
+    size_t parts = 0;
+    if (node && node->type() == SceneNodeType::Model) {
+        hashModel(parts, static_cast<const ModelSceneNode &>(*node));
+    }
     // A line holds one object or model, and a tag can have a line break.
     std::ranges::replace_if(name, [](char c) { return c == '\r' || c == '\n'; }, ' ');
     _out << ' ' << std::hex << parts << ' ' << name << '\n';

@@ -1075,7 +1075,8 @@ TEST(SaveWideAvailablePuppets, k2_materializes_available_puppet_resource) {
     EXPECT_TRUE(fixture.game.party().getAvailablePuppet(0, true));
     ASSERT_TRUE(fixture.game.party().getAvailablePuppet(0));
     EXPECT_EQ("puppet_a", fixture.game.party().getAvailablePuppet(0)->tag());
-    EXPECT_TRUE(fixture.game.party().getAvailablePuppet(0)->isPuppet());
+    // Only a puppet in the party is one.
+    EXPECT_FALSE(fixture.game.party().getAvailablePuppet(0)->isPuppet());
 }
 
 TEST(SavedPlayerRestoration, primary_module_player_does_not_duplicate_pc_utc) {

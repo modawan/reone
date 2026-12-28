@@ -31,25 +31,13 @@ struct Material;
 
 namespace scene {
 
+class IRenderPass;
 class ModelSceneNode;
 
 class MeshSceneNode : public ModelNodeSceneNode {
 public:
-    MeshSceneNode(
-        ModelSceneNode &model,
-        graphics::ModelNode &modelNode,
-        ISceneGraph &sceneGraph,
-        graphics::GraphicsServices &graphicsSvc,
-        audio::AudioServices &audioSvc,
-        resource::ResourceServices &resourceSvc) :
-        ModelNodeSceneNode(
-            modelNode,
-            SceneNodeType::Mesh,
-            sceneGraph,
-            graphicsSvc,
-            audioSvc,
-            resourceSvc),
-        _model(model) {
+    MeshSceneNode(ModelSceneNode &model, graphics::ModelNode &modelNode) :
+        ModelNodeSceneNode(model, modelNode, SceneNodeType::Mesh) {
     }
 
     void init();
@@ -80,11 +68,8 @@ public:
      */
     bool writesBlendedDepth() const;
 
-    ModelSceneNode &model() { return _model; }
-    const ModelSceneNode &model() const { return _model; }
-
-    void setMainTexture(std::shared_ptr<graphics::Texture> texture) override;
-    void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture) override;
+    void setMainTexture(std::shared_ptr<graphics::Texture> texture);
+    void setEnvironmentMap(std::shared_ptr<graphics::Texture> texture);
     /** The texture the mesh is drawn with, if it has one. */
     const graphics::Texture *diffuseTexture() const { return _nodeTextures.diffuse.get(); }
     /**
@@ -94,6 +79,9 @@ public:
      */
     int orderInModel() const { return _orderInModel; }
     void setOrderInModel(int order) { _orderInModel = order; }
+    /** Whether it is part of a room that doesn't move, which is lit apart. */
+    bool isStatic() const { return _static; }
+    void setStatic(bool stat) { _static = stat; }
     float alpha() const { return _alpha; }
     const glm::vec3 &selfIllumColor() const { return _selfIllumColor; }
     void setAlpha(float alpha) { _alpha = alpha; }
@@ -134,40 +122,36 @@ private:
         glm::vec3 velocity {0.0f};
     };
 
+    /** The swing of a dangly mesh. */
     struct DanglyMesh {
         std::vector<DanglyVertex> vertices;
-        glm::vec3 prevWorldPos {0.0f};
-        /** Whether the swing has stepped from a world position yet. */
+        /** Where the mesh was when the swing last stepped. */
+        glm::mat4 prevTransform {1.0f};
+        /** Whether the swing has stepped from anywhere yet. */
         bool started {false};
         /** Seconds passed that the swing has not yet been stepped over. */
         float pendingTime {0.0f};
         /** How far into the next step the swing is drawn, from 0 to 1. */
         float stepFraction {0.0f};
-    } _dangly;
-
-    struct SaberVertex {
-        glm::vec3 position {0.0f};
-        glm::vec3 displacement {0.0f};
     };
 
+    /** The trail of a lightsaber's blade. */
     struct SaberMesh {
         glm::mat4 drawnTransform {1.0f};
         glm::mat4 prevTransform {1.0f};
         float trailSpan {0.0f};
-    } _saber;
-
-    ModelSceneNode &_model;
+    };
 
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
+    bool _static {false};
     int _orderInModel {0};
     glm::vec3 _selfIllumColor {0.0f};
 
+    // Each only on a mesh of its kind.
+    std::unique_ptr<DanglyMesh> _dangly;
+    std::unique_ptr<SaberMesh> _saber;
     std::unique_ptr<ProjectedBeam> _projectedBeam;
-
-    // Kept between draws, so drawing a skinned or dangly mesh does not allocate.
-    std::vector<glm::mat4> _skinBones;
-    std::vector<glm::vec4> _danglyPositions;
 
     void initTextures();
     void initDanglyMesh();
@@ -176,8 +160,8 @@ private:
     std::shared_ptr<graphics::Texture> &nodeTexture(graphics::TextureUsage usage);
 
     bool isLightingEnabled() const;
-    /** Fills _skinBones with the skinning transforms of the bones, in this node's space. */
-    void buildSkinBoneTransforms();
+    /** The skinning transforms of the bones, in this node's space. The next call reuses what it returns. */
+    const std::vector<glm::mat4> &skinBoneTransforms() const;
     /** Draws the mesh, skinned or dangling as it is, with \p material. */
     void drawWithMaterial(IRenderPass &pass, graphics::Material &material);
     /** Adds \p texture to \p material as its main texture, at its current frame if it has frames. */
@@ -188,8 +172,8 @@ private:
     void applyForceSight(graphics::Material &material) const;
     /** Rebuilds the beam geometry for where the target is now and draws it. */
     void renderProjectedBeam(IRenderPass &pass);
-    /** Where the saber blade's trail ends, in world space. */
-    glm::mat4 saberTrailEnd() const;
+    /** Where the trail of a saber blade drawn at \p drawnAt ends, in world space. */
+    glm::mat4 saberTrailEnd(const glm::mat4 &drawnAt) const;
 
     // Animation
 
@@ -197,8 +181,12 @@ private:
     void updateDanglyAnimation(float dt, const graphics::ModelNode::Danglymesh &mesh);
     /** Steps the swing \p steps times, the mesh's move since the last step going into the first. */
     void stepDanglyAnimation(int steps, const graphics::ModelNode::Danglymesh &mesh);
-    /** One step of the swing, \p step seconds long. */
-    void swingDanglyMesh(float step, const glm::vec3 &objSpaceDeltaPos, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
+    /**
+     * One step of the swing, \p step seconds long. The mesh has moved since the
+     * last one: \p turn and \p shift take a point left behind there to the
+     * mesh's space.
+     */
+    void swingDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
     void updateSaberAnimation(float dt);
 
     // END Animation

@@ -38,11 +38,12 @@ class Object;
 
 /**
  * Writes where things stand, frame by frame, to compare two builds (see
- * doc/frame-comparison.md). Each object, and each model in the scene that is
- * no object's, such as a projectile or an effect, takes a line: the frame,
+ * doc/frame-comparison.md). The first line is "format" and its number. Each
+ * object, and each model in the scene that is no object's, such as a
+ * projectile or an effect, takes a line of a frame: the frame's number,
  * the object's id or "-", whether it is shown, its transform column by column
- * without the last row, a checksum of where the parts of its model and all
- * that hangs from them are and whether each is shown, and the object's tag or
+ * without the last row, a checksum of where the nodes of its model and all
+ * that hangs from them are and what of it is shown, and the object's tag or
  * the model's name. Numbers are written as hexadecimal floats, which are exact.
  */
 class PositionLog {

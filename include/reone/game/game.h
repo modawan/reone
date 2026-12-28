@@ -477,6 +477,8 @@ public:
     /** Whether a click may start a conversation or use a placeable. */
     bool canClick() const;
     bool isTSL() const { return _gameId == resource::GameID::TSL; }
+    /** KotOR: whether the dancedancemalak console cheat was entered, which GetCheatCode(0) answers. */
+    bool isDanceDanceMalak() const { return _danceDanceMalak; }
     resource::GameID gameId() const { return _gameId; }
 
     Camera *getActiveCamera() const;
@@ -867,7 +869,7 @@ public:
     void onInGameMenuPageChanged();
     /** The roster index whose inventory the menu shows, or -1 when it is closed. */
     int inventoryMenuCharacter() const;
-    /** The SUBSCREEN_ID_* of the open in-game menu tab; 0 when the menu is closed. */
+    /** The sub-screen id of the open in-game menu tab (see game::subScreenId); 0 when the menu is closed. */
     int subScreenId() const;
     /** Control returns to this party member, who led as the conversation was handed on, when it ends. */
     void setPostDialogCharacterSwitch(const std::shared_ptr<Creature> &creature);
@@ -1293,6 +1295,7 @@ public:
         std::string entry = "",
         bool initialSaveRestore = false);
 
+    /** The module keeps its name as it is given here for scripts. */
     void scheduleModuleTransition(const std::string &moduleName, const std::string &entry);
     void scheduleModuleTransitionWithMovies(const std::string &moduleName, const std::string &entry, std::vector<std::string> movies);
     bool isModuleTransitionScheduled() const { return !_nextModule.empty(); }
@@ -1330,6 +1333,8 @@ public:
 
     struct PreparedDestinationModule {
         std::string name;
+        /** The name in the letter case the module was asked for in. */
+        std::string requestedName;
         std::unique_ptr<resource::PreparedModuleLoad> resources;
         std::shared_ptr<resource::Gff> ifo;
         std::shared_ptr<resource::Gff> are;
@@ -2207,6 +2212,9 @@ public:
         return std::dynamic_pointer_cast<T>(getObjectById(id));
     }
 
+    /** The incarnation the next object made takes: objects take them in the order they are made. */
+    uint64_t nextRuntimeIncarnation() const { return _nextRuntimeIncarnation; }
+
     template <class T, class... Args>
     inline std::shared_ptr<T> newObject(Args &&...args) {
         while (_objectById.count(_nextObjectId) ||
@@ -2296,6 +2304,7 @@ public:
 
     bool getGlobalBoolean(const std::string &name) const;
     int getGlobalNumber(const std::string &name) const;
+    /** None for a location never set, which scripts read as the origin, facing 0. */
     std::shared_ptr<Location> getGlobalLocation(const std::string &name) const;
     std::string getGlobalString(const std::string &name) const;
 
@@ -2373,6 +2382,7 @@ public:
         std::shared_ptr<const resource::SaveWorkingState> workingState);
     /** Checks what the director prepared and makes it a destination to load. */
     PreparedDestinationModule validateDestination(
+        const std::string &name,
         std::unique_ptr<resource::PreparedModuleLoad> resources,
         bool initialSaveRestore);
     bool restoreSaveLoad(PreparedSaveLoad prepared);
@@ -3003,6 +3013,7 @@ private:
     EffectIdNamespace _effectIds;
     bool _runtimeSessionPlayable {false};
     bool _cheatUsed {false};
+    bool _danceDanceMalak {false};
     uint64_t _runtimeSessionGeneration {1};
     uint64_t _savedGraphGeneration {1};
     bool _loadingFromSaveGame {false};
@@ -3957,6 +3968,7 @@ private:
     void consoleHeal(const ConsoleArgs &tokens);
     void consoleInvulnerability(const ConsoleArgs &tokens);
     void consoleWhereAmI(const ConsoleArgs &tokens);
+    void consoleDanceDanceMalak(const ConsoleArgs &tokens);
     void consoleExplain(const ConsoleArgs &tokens);
     void consoleLogSeverity(const ConsoleArgs &tokens);
     void consoleWarp(const ConsoleArgs &tokens);

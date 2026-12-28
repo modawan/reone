@@ -19,8 +19,8 @@
 
 #include "reone/audio/format/flacdecoder.h"
 #include "reone/audio/format/mp3decoder.h"
+#include "reone/audio/format/vorbisdecoder.h"
 #include "reone/audio/format/wavreader.h"
-#include "reone/system/exception/validation.h"
 
 namespace reone {
 
@@ -123,22 +123,34 @@ std::unique_ptr<IAudioDecoder> openSound(IInputStream &sound, SoundFormat assume
     auto content = contentOf(sound);
     sound.seek(static_cast<int64_t>(start));
 
+    if (content == Content::Unclear) {
+        switch (assumed) {
+        case SoundFormat::Mp3:
+            content = Content::Mp3;
+            break;
+        case SoundFormat::Wav:
+            content = Content::Wav;
+            break;
+        case SoundFormat::Flac:
+            content = Content::Flac;
+            break;
+        case SoundFormat::Ogg:
+            content = Content::Ogg;
+            break;
+        }
+    }
     switch (content) {
     case Content::Ogg:
-        throw ValidationException("Sound is in an Ogg container, which is not supported");
+        // Of what an Ogg stream may hold, Vorbis is decoded.
+        return openVorbis(sound, runSize);
     case Content::Flac:
         // What says it is a FLAC is decoded as one or not at all.
         return openFlac(sound, runSize);
-    case Content::Unclear:
-        content = assumed == SoundFormat::Mp3 ? Content::Mp3 : Content::Wav;
-        break;
-    default:
-        break;
-    }
-    if (content == Content::Mp3) {
+    case Content::Mp3:
         return mp3DecoderFactory.create(sound);
+    default:
+        return WavReader(sound, mp3DecoderFactory, runSize).load();
     }
-    return WavReader(sound, mp3DecoderFactory, runSize).load();
 }
 
 } // namespace audio

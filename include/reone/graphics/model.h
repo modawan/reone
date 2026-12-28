@@ -61,6 +61,9 @@ public:
 
     // Nodes
 
+    /** Every node by its index (ModelNode::index), so one comes after its parent. */
+    const std::vector<std::shared_ptr<ModelNode>> &nodes() const { return _nodes; }
+
     std::shared_ptr<ModelNode> getNodeByNumber(uint16_t number) const;
     std::shared_ptr<ModelNode> getNodeByName(const std::string &name) const;
     std::shared_ptr<ModelNode> getNodeByNameRecursive(const std::string &name) const;
@@ -78,9 +81,11 @@ public:
      * The scale of the positions of \p animation, played by this model: the
      * product of the animation scales of each model of the supermodel chain
      * that comes before the model that owns it. An animation of this model
-     * plays unscaled. \p animation must belong to a model of the chain.
+     * plays unscaled. None for an animation no model of the chain owns: the
+     * scale is the chain's to give, so whoever keeps such an animation to
+     * play it later keeps the scale of the chain it took it from with it.
      */
-    float animationScaleFor(const Animation &animation) const;
+    std::optional<float> animationScaleFor(const Animation &animation) const;
 
     const std::unordered_map<std::string, std::shared_ptr<Animation>> &animations() const {
         return _animations;
@@ -102,11 +107,12 @@ private:
     bool _affectedByFog;
     std::shared_ptr<Model> _superModel;
 
+    std::vector<std::shared_ptr<ModelNode>> _nodes;
     std::unordered_map<uint16_t, std::shared_ptr<ModelNode>> _nodeByNumber;
     std::unordered_map<std::string, std::shared_ptr<ModelNode>> _nodeByName;
     std::shared_ptr<ModelNode> _aabbNode;
 
-    void fillLookups(const std::shared_ptr<ModelNode> &node, uint32_t &index);
+    void fillLookups(const std::shared_ptr<ModelNode> &node);
     void computeAABB();
 };
 

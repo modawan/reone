@@ -195,7 +195,8 @@ public:
      * Plays a sound decoded as it plays, as play tells. The mixer's feed
      * keeps it in sound from then on, whatever the thread that renders the
      * mixer is doing. That thread still decides everything about it, and
-     * learns at a render that it has ended.
+     * learns at a render that it has ended. With AudioOptions::stepped each
+     * render keeps it in sound.
      *
      * @return the source, played or not, or none when there is no clip to play
      */

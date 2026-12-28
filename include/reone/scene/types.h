@@ -22,7 +22,6 @@ namespace reone {
 namespace scene {
 
 enum class SceneNodeType {
-    Dummy,
     Camera,
     Sound,
     Model,

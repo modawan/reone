@@ -2375,6 +2375,8 @@ std::shared_ptr<Effect> Object::getNextEffect() {
             return std::make_shared<SavedEffectValue>(record);
         }
     }
+    // Past the last effect the next step starts again from the first.
+    _effectIndex = 0;
     return nullptr;
 }
 
@@ -2440,7 +2442,7 @@ static constexpr int kUnlockedEvent = static_cast<int>(SavedSignalEventType::Unl
 
 void Lock::deserialize(const resource::Gff &gff, bool tsl, bool placeable) {
     if (placeable) {
-        _locked = false;
+        _locked = 0;
         _lockable = false;
         _keyRequired = false;
         _autoRemoveKey = false;
@@ -2455,7 +2457,7 @@ void Lock::deserialize(const resource::Gff &gff, bool tsl, bool placeable) {
         _openDC = 0;
         _pcLevelAtSpawn = 0;
     }
-    gff.readBool(_locked, "Locked");
+    _locked = static_cast<int>(gff.getUint("Locked", _locked));
     gff.readBool(_lockable, "Lockable");
     gff.readBool(_keyRequired, "KeyRequired");
     gff.readBool(_autoRemoveKey, "AutoRemoveKey");

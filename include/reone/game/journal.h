@@ -47,6 +47,8 @@ public:
         float xpPercentage {0.0f};
         /** The entry ends its quest. */
         bool end {false};
+        /** A script set the quest, not a conversation. */
+        bool fromScript {false};
         /** The quest's name; empty for a plot the global journal does not name. */
         std::string name;
     };
@@ -82,9 +84,10 @@ public:
      * state the quest has no entry for leaves the entry shown as it was.
      *
      * @param state ID of a journal entry within the quest category
+     * @param fromScript whether a script sets the quest, not a conversation
      * @return true if the quest was given the state
      */
-    bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false);
+    bool addEntry(const std::string &plotId, int state, bool allowOverrideHigher = false, bool fromScript = false);
 
     /**
      * Whether giving a quest the state would only lose experience: the
@@ -192,7 +195,7 @@ private:
     bool _showsCompleted {false};
 
     void ensureLoaded();
-    void notifyQuestChanged(const resource::JRL::Category *category, bool end, float xpPercentage);
+    void notifyQuestChanged(const resource::JRL::Category *category, bool end, float xpPercentage, bool fromScript = false);
     Quest *findQuest(const std::string &plotId);
     std::string resolveLocText(const resource::Gff::LocText &text);
 };

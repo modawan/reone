@@ -37,7 +37,8 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/fixtures/resource.h
     ${TESTS_SOURCE_DIR}/fixtures/scene.h
     ${TESTS_SOURCE_DIR}/fixtures/script.h
-    ${TESTS_SOURCE_DIR}/fixtures/system.h)
+    ${TESTS_SOURCE_DIR}/fixtures/system.h
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.h)
 
 set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/arbiter.cpp
@@ -48,9 +49,11 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/format/flacdecoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/mp3decoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/opener.cpp
+    ${TESTS_SOURCE_DIR}/audio/format/vorbisdecoder.cpp
     ${TESTS_SOURCE_DIR}/audio/format/wavreader.cpp
     ${TESTS_SOURCE_DIR}/fixtures/audio.cpp
     ${TESTS_SOURCE_DIR}/fixtures/flac.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.cpp
     ${TESTS_SOURCE_DIR}/fixtures/engine.cpp
     ${TESTS_SOURCE_DIR}/fixtures/game.cpp
     ${TESTS_SOURCE_DIR}/fixtures/graphics.cpp
@@ -154,6 +157,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/graphics/grass.cpp
     ${TESTS_SOURCE_DIR}/graphics/material.cpp
     ${TESTS_SOURCE_DIR}/graphics/meshregistry.cpp
+    ${TESTS_SOURCE_DIR}/graphics/model.cpp
     ${TESTS_SOURCE_DIR}/graphics/shadersemantics.cpp
     ${TESTS_SOURCE_DIR}/graphics/statistic.cpp
     ${TESTS_SOURCE_DIR}/graphics/format/txireader.cpp
@@ -222,6 +226,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/scene/mesh.cpp
     ${TESTS_SOURCE_DIR}/scene/model.cpp
     ${TESTS_SOURCE_DIR}/scene/particleutil.cpp
+    ${TESTS_SOURCE_DIR}/scene/places.cpp
     ${TESTS_SOURCE_DIR}/scene/shownmodel.cpp
     ${TESTS_SOURCE_DIR}/scene/walk.cpp
     ${TESTS_SOURCE_DIR}/script/format/ncsreader.cpp
@@ -256,6 +261,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/system/timer.cpp
     ${TESTS_SOURCE_DIR}/system/unicodeutil.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/audioanalyzer.cpp
+    ${TESTS_SOURCE_DIR}/tools/audio.cpp
     ${TESTS_SOURCE_DIR}/tools/lip/composer.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtree.cpp
     ${TESTS_SOURCE_DIR}/tools/script/exprtreeoptimizer.cpp)
@@ -277,7 +283,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 else()
     target_precompile_headers(tests PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.h)
 endif()
-target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL)
+target_link_libraries(tests PRIVATE tools json GTest::gmock_main OpenAL::OpenAL ${VORBISENC_TARGET} ${VORBIS_TARGET} ${OGG_TARGET})
 
 if(MSVC)
     target_compile_options(tests PRIVATE /bigobj)

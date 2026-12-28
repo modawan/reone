@@ -113,12 +113,13 @@ public:
     void playDialogAnimation(int id, bool looping);
     /**
      * Shows \p animation, a clip of the stunt model a conversation gives the
-     * placeable, for animation \p id at the stunt model's \p scale: as a loop,
-     * or once and then the default pose. A world-space cut clip plays with
-     * the model at the world origin. The placeable keeps the clip until
-     * showStateAnimation drops it.
+     * placeable, for animation \p id at the stunt model's \p scale for it: as
+     * a loop, or once and then the default pose. A clip that comes with no
+     * scale is not played. A world-space cut clip plays with the model at the
+     * world origin. The placeable keeps the clip until showStateAnimation
+     * drops it.
      */
-    void playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping);
+    void playStuntAnimation(std::shared_ptr<graphics::Animation> animation, std::optional<float> scale, int id, bool looping);
     /**
      * The placeable takes animation \p animation as its state. When the model
      * has the state's loop and does not show it already, the swing from the
@@ -178,8 +179,8 @@ public:
     /** The name of the placeable's appearance, shown for a placeable that has none of its own. */
     int appearanceNameStrRef() const { return _appearanceNameStrRef; }
     /**
-     * Whether the placeable's light is on, 0 for one whose appearance has no
-     * light colour in placeables.2da.
+     * Whether the placeable's light is on, as the value last set (any but 0 is
+     * on); 0 for one whose appearance has no light colour in placeables.2da.
      */
     int lightState() const;
     /** Turns the light on or off, and shows it so; one whose appearance has no light is left as it is. */
@@ -389,7 +390,7 @@ private:
     std::string _portrait;
     uint8_t _bodyBagId {0xFF};
     bool _dieWhenEmpty {false};
-    uint8_t _lightState {1};
+    int _lightState {1};
     resource::LocString _description;
 
     std::string _onClosed;

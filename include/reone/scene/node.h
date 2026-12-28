@@ -17,8 +17,10 @@
 
 #pragma once
 
+#include <memory>
+#include <optional>
+
 #include "reone/graphics/aabb.h"
-#include "reone/system/functionref.h"
 
 #include "types.h"
 
@@ -49,11 +51,16 @@ class ISceneGraph;
 class IUser;
 class ModelSceneNode;
 
+/**
+ * What has a place of its own, in the world or at a node of a model it hangs
+ * from: a model, a camera, a sound. A part of a model is not one (see
+ * ModelNodeSceneNode).
+ */
 class SceneNode : boost::noncopyable {
 public:
     virtual ~SceneNode() = default;
 
-    virtual void update(float dt);
+    virtual void update(float dt) {}
 
     bool isEnabled() const { return _enabled; }
     bool isRendered() const { return _rendered; }
@@ -62,13 +69,11 @@ public:
     bool isPoint() const { return _point; }
 
     glm::vec3 origin() const;
-    glm::vec2 origin2D() const;
 
     float getDistanceTo(const glm::vec3 &point) const;
     float getDistanceTo(const SceneNode &other) const;
     float getSquareDistanceTo(const glm::vec3 &point) const;
     float getSquareDistanceTo(const SceneNode &other) const;
-    float getSquareDistanceTo2D(const glm::vec2 &point) const;
 
     glm::vec3 getWorldCenterOfAABB() const;
 
@@ -77,9 +82,8 @@ public:
     ModelSceneNode *holder() { return _holder; }
     /** Whether it hangs from a model, as part of a body or not. */
     bool isHanging() const { return _holder != nullptr; }
-    /** Visits every node below this one in the order they are drawn: a node, then those below it. */
-    void forEachBelow(FunctionRef<void(SceneNode &)> visit);
-    void forEachBelow(FunctionRef<void(const SceneNode &)> visit) const;
+    /** Whether this node is \p node, or hangs from it, or from what hangs from it. */
+    bool isAtOrBelow(const SceneNode &node) const;
     const graphics::AABB &aabb() const { return _aabb; }
     IUser *user() { return _user; }
     const IUser *user() const { return _user; }
@@ -101,58 +105,31 @@ public:
 
     // Transformations
 
+    /** Where it stands on what it hangs from, or in the world. */
     const glm::mat4 &localTransform() const { return _localTransform; }
-    const glm::mat4 &absoluteTransform() const { return _absTransform; }
-    /**
-     * The inverse of absoluteTransform, worked out on the first read after the
-     * transform changes. The reference is to a cache that a move leaves alone
-     * and the next read refreshes, so read it again after the node moves.
-     */
-    const glm::mat4 &absoluteTransformInverse() const {
-        if (_absTransformInvStale) {
-            _absTransformInv = glm::inverse(_absTransform);
-            _absTransformInvStale = false;
-        }
-        return _absTransformInv;
-    }
+    /** Where it stands in the world, by where what it hangs from is now. */
+    glm::mat4 absoluteTransform() const;
+    glm::mat4 absoluteTransformInverse() const;
 
     void setLocalTransform(glm::mat4 transform);
 
     /**
-     * Sets the local transform and leaves the absolute transforms of this
-     * node and its subtree stale. The caller must recompute them from an
-     * ancestor before anything reads them, which lets an animated model pose
-     * every node and then recompute once.
-     */
-    void setLocalTransformDeferred(glm::mat4 transform) { _localTransform = std::move(transform); }
-
-    /**
      * Sets a translation along the world axes that the absolute transform
-     * takes after the parent's and the local transform: the node keeps the
-     * orientation they give it and is moved by \p offset in world space.
+     * takes last: the node keeps its orientation and is moved by \p offset in
+     * world space.
      */
     void setWorldOffset(glm::vec3 offset);
 
     // END Transformations
 
 protected:
-    // The scene library's own: the tree that places and draws nodes.
     friend class ModelSceneNode;
-    friend class SceneGraph;
 
     SceneNodeType _type;
     ISceneGraph &_sceneGraph;
     graphics::GraphicsServices &_graphicsSvc;
     audio::AudioServices &_audioSvc;
     resource::ResourceServices &_resourceSvc;
-
-    SceneNode *_parent {nullptr};
-    ModelSceneNode *_holder {nullptr};
-    /**
-     * In insertion order, so children update and draw in the same order on
-     * every run. Transparent geometry is composited in this order.
-     */
-    std::vector<SceneNode *> _children;
 
     graphics::AABB _aabb;
 
@@ -176,14 +153,6 @@ protected:
 
     // END Flags
 
-    // Transformations
-
-    glm::mat4 _localTransform {1.0f};
-    glm::mat4 _absTransform {1.0f};
-    glm::vec3 _worldOffset {0.0f};
-
-    // END Transformations
-
     SceneNode(
         SceneNodeType type,
         ISceneGraph &sceneGraph,
@@ -197,20 +166,37 @@ protected:
         _resourceSvc(resourceSvc) {
     }
 
-    void addChild(SceneNode &node);
-    void removeChild(SceneNode &node);
-
-    /** Whether this node is \p node, or is below it. */
-    bool isAtOrBelow(const SceneNode &node) const;
-
-    void computeAbsoluteTransforms();
-
-    virtual void onAbsoluteTransformChanged() {}
-
 private:
-    // Most nodes are bones and hooks whose inverse is rarely read, so it waits until something reads it.
-    mutable glm::mat4 _absTransformInv {1.0f};
-    mutable bool _absTransformInvStale {false};
+    ModelSceneNode *_holder {nullptr};
+    /** The node of the model it hangs from, by its index (ModelNode::index); none at the model itself. */
+    std::optional<uint32_t> _heldAt;
+
+    // Transformations
+
+    glm::mat4 _localTransform {1.0f};
+    glm::vec3 _worldOffset {0.0f};
+    /** Where it was when what it hung from went, until it is given a place or hung anew. */
+    std::unique_ptr<glm::mat4> _leftAt;
+    /**
+     * The inverse of its transform, kept once something has read it, for one
+     * that hangs from nothing. Room walkmeshes never move, and every line test
+     * reads theirs.
+     */
+    mutable std::optional<glm::mat4> _standingInverse;
+
+    // END Transformations
+
+    /** Has it hang from \p holder, at a node of it or at the model itself, or from nothing. */
+    void hangFrom(ModelSceneNode *holder, std::optional<uint32_t> at = std::nullopt) {
+        _holder = holder;
+        _heldAt = at;
+        placeChanged();
+    }
+
+    void placeChanged() {
+        _leftAt.reset();
+        _standingInverse.reset();
+    }
 };
 
 } // namespace scene

@@ -25,6 +25,7 @@
 #include "reone/scene/hook.h"
 #include "reone/scene/node/mesh.h"
 #include "reone/scene/node/model.h"
+#include "reone/system/framerate.h"
 #include "reone/system/threadutil.h"
 
 #include "../fixtures/gl.h"
@@ -73,6 +74,30 @@ struct MeshFixture : TestScene {
         return mesh;
     }
 
+    // Adds a mesh called "skin", without vertices, below a node, skinned to the
+    // bone of this index, whose space its vertices are in.
+    void addSkin(ModelNode &parent, uint16_t number, uint16_t bone) {
+        auto mesh = std::make_shared<ModelNode::TriangleMesh>();
+        mesh->diffuseMap = "some_texture";
+        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        mesh->skin = std::make_shared<ModelNode::Skin>();
+        mesh->skin->boneSerial = {bone};
+        mesh->skin->boneMatrices.assign(bone + 1, glm::mat4(1.0f));
+        graphics::makeNode(number, "skin", true, &parent)->setMesh(mesh);
+    }
+
+    // Adds a mesh called "strand", of one loose vertex at \p place, to the root.
+    void addStrand(uint16_t number, const glm::vec3 &place) {
+        auto mesh = addMesh(number, "strand", "some_texture");
+        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        mesh->danglymesh = std::make_shared<ModelNode::Danglymesh>();
+        mesh->danglymesh->displacement = 1.0f;
+        mesh->danglymesh->tightness = 2.0f;
+        mesh->danglymesh->period = 4.0f;
+        mesh->danglymesh->constraints = {100.0f};
+        mesh->danglymesh->positions = {place};
+    }
+
     void build(ModelUsage usage = ModelUsage::Creature) {
         model = std::make_shared<Model>("some_model", 0, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -81,7 +106,7 @@ struct MeshFixture : TestScene {
     }
 
     MeshSceneNode &meshNode(const std::string &name) {
-        auto sceneNode = node->getNodeByName(name);
+        auto sceneNode = node->findPart(name);
         return *static_cast<MeshSceneNode *>(sceneNode);
     }
 };
@@ -95,6 +120,16 @@ public:
     void drawSkinned(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::mat4> &bones) override {
         this->transform = transform;
         this->bones = bones;
+    }
+};
+
+// Records where in the world the first vertex of the last dangly draw is.
+class DanglyDrawRecorder : public NullRenderPass {
+public:
+    glm::vec3 place {0.0f};
+
+    void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec4> &positions) override {
+        place = glm::vec3(transform * positions.at(0));
     }
 };
 
@@ -335,11 +370,10 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     fixture.rootNode->addChild(skinNode);
     fixture.build();
     auto &skin = fixture.meshNode("skin");
-    auto &boneNode = *fixture.node->getNodeByNumber(1);
 
     // when an animation turns the skin node off its rest, by an arbitrary
     // angle large enough to tell from rounding
-    skin.setLocalTransform(glm::mat4_cast(skinRest * glm::angleAxis(glm::radians(7.0f), glm::vec3(0.0f, 0.0f, 1.0f))));
+    holdNode(*fixture.node, "skin", {.turn = skinRest * glm::angleAxis(glm::radians(7.0f), glm::vec3(0.0f, 0.0f, 1.0f))});
     SkinnedDrawRecorder pass;
     skin.render(pass);
 
@@ -350,10 +384,26 @@ TEST(MeshSceneNode, should_place_skinned_vertices_by_their_bones_when_the_skin_n
     // Float rounding over a few matrix products.
     const float tolerance = 1e-5f;
     const glm::vec4 drawn = pass.transform * pass.bones[0] * vertex;
-    const glm::vec4 expected = boneNode.absoluteTransform() * skinMesh->skin->boneMatrices[1] * vertex;
+    const glm::vec4 expected = fixture.node->nodeTransform(bone->index()) * skinMesh->skin->boneMatrices[1] * vertex;
     for (int i = 0; i < 4; ++i) {
         EXPECT_NEAR(expected[i], drawn[i], tolerance) << "component " << i;
     }
+}
+
+// A skin follows its bones alone, whatever a clip does to the node it is below.
+TEST(MeshSceneNode, should_draw_a_skin_by_its_bones_when_the_node_above_it_has_no_size) {
+    MeshFixture fixture;
+    const glm::vec3 place(0.0f, 0.0f, 1.0f);
+    fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "bone", place, glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, fixture.rootNode.get()));
+    fixture.addSkin(*graphics::makeNode(2, "sleeve", true, fixture.rootNode.get()), 3, 1);
+    fixture.build();
+
+    holdNode(*fixture.node, "sleeve", {.size = 0.0f});
+    SkinnedDrawRecorder pass;
+    fixture.meshNode("skin").render(pass);
+
+    ASSERT_FALSE(pass.bones.empty());
+    expectAt(glm::translate(place), pass.transform * pass.bones[0]);
 }
 
 // Some bodies number two of their nodes alike; a skin says which is its bone.
@@ -363,11 +413,7 @@ TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_numbe
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "bone", glm::vec3(0.0f, 0.0f, 1.0f), identity, true, fixture.rootNode.get()));
     fixture.rootNode->addChild(std::make_shared<ModelNode>(1, "twin", glm::vec3(0.0f, 0.0f, 5.0f), identity, true, fixture.rootNode.get()));
-    auto skinMesh = fixture.addMesh(2, "skin", "some_texture");
-    skinMesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
-    skinMesh->skin = std::make_shared<ModelNode::Skin>();
-    skinMesh->skin->boneSerial = {1};
-    skinMesh->skin->boneMatrices = {glm::mat4(1.0f), glm::mat4(1.0f)};
+    fixture.addSkin(*fixture.rootNode, 2, 1);
     fixture.build();
 
     // when
@@ -377,4 +423,34 @@ TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_numbe
     // then
     ASSERT_FALSE(pass.bones.empty());
     EXPECT_NEAR(1.0f, (pass.transform * pass.bones[0])[3].z, 1e-5);
+}
+
+// A loose vertex stays behind in the world as its model turns on the spot, and
+// swings back to its place on the model.
+TEST(MeshSceneNode, should_leave_a_loose_vertex_behind_on_a_turn) {
+    const glm::vec3 place(0.0f, 0.3f, 0.0f);
+    MeshFixture fixture;
+    fixture.addStrand(1, place);
+    fixture.build();
+    auto &strand = fixture.meshNode("strand");
+    const auto drawnAt = [&strand]() {
+        DanglyDrawRecorder pass;
+        strand.render(pass);
+        return pass.place;
+    };
+    fixture.node->update(kReferenceFrameTime);
+    const glm::mat4 turn {glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 0.0f, 1.0f))};
+    const glm::vec3 turnedPlace {turn * glm::vec4(place, 1.0f)};
+
+    // The mesh is drawn as far as the step before the last.
+    fixture.node->setLocalTransform(turn);
+    fixture.node->update(kReferenceFrameTime);
+    fixture.node->update(kReferenceFrameTime);
+
+    EXPECT_LT(glm::distance(place, drawnAt()), 0.1f * glm::distance(place, turnedPlace));
+
+    for (int frame = 0; frame < 240; ++frame) {
+        fixture.node->update(kReferenceFrameTime);
+    }
+    EXPECT_NEAR(0.0f, glm::distance(turnedPlace, drawnAt()), 1e-3f);
 }

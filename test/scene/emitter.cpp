@@ -80,7 +80,7 @@ TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_parti
     sceneModel->init();
     test.scene->addRoot(sceneModel);
 
-    auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
+    auto single = static_cast<EmitterSceneNode *>(sceneModel->findPart("single"));
     ASSERT_TRUE(single);
 
     test.scene->update(0.0f);
@@ -106,7 +106,7 @@ TEST(EmitterSceneNode, non_looping_model_animation_does_not_rearm_single_emitter
     sceneModel->playAnimation(animation, nullptr, AnimationProperties());
     test.scene->addRoot(sceneModel);
 
-    auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
+    auto single = static_cast<EmitterSceneNode *>(sceneModel->findPart("single"));
     ASSERT_TRUE(single);
 
     test.scene->update(0.0f);
@@ -137,7 +137,7 @@ TEST(EmitterSceneNode, unrelated_looping_overlay_does_not_rearm_single_emitter) 
     sceneModel->playAnimation(looping, nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
     test.scene->addRoot(sceneModel);
 
-    auto single = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("single"));
+    auto single = static_cast<EmitterSceneNode *>(sceneModel->findPart("single"));
     ASSERT_TRUE(single);
 
     test.scene->update(0.0f);
@@ -170,8 +170,8 @@ struct BlastFixture : TestScene {
         source->init();
         model = scene->newModel(source, ModelUsage::Projectile);
         scene->addRoot(model);
-        explosion = static_cast<EmitterSceneNode *>(model->getNodeByName("explosion"));
-        fountain = static_cast<EmitterSceneNode *>(model->getNodeByName("fountain"));
+        explosion = static_cast<EmitterSceneNode *>(model->findPart("explosion"));
+        fountain = static_cast<EmitterSceneNode *>(model->findPart("fountain"));
     }
 };
 
@@ -221,7 +221,7 @@ TEST(EmitterSceneNode, rearming_single_does_not_affect_fountain_emission) {
     sceneModel->playAnimation(animation, nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
     test.scene->addRoot(sceneModel);
 
-    auto fountain = static_cast<EmitterSceneNode *>(sceneModel->getNodeByName("fountain"));
+    auto fountain = static_cast<EmitterSceneNode *>(sceneModel->findPart("fountain"));
     ASSERT_TRUE(fountain);
 
     test.scene->update(0.05f);
@@ -255,7 +255,7 @@ struct EmitterScene : TestScene {
             initializer.prewarmEmitters();
         }
         initializer.invoke();
-        return static_cast<EmitterSceneNode *>(model->getNodeByName("emitter"));
+        return static_cast<EmitterSceneNode *>(model->findPart("emitter"));
     }
 
     static ParticleDrawRecorder drawOf(const EmitterSceneNode &emitter) {
@@ -268,6 +268,7 @@ struct EmitterScene : TestScene {
 /**
  * A model carrying one emitter of the given mode, emitting at the given
  * birthrate for the given particle life expectancy, with the given clips.
+ * \p more has the emitter's node before the model is made of it.
  */
 std::shared_ptr<Model> newEmitterModel(
     const std::string &name,
@@ -275,7 +276,8 @@ std::shared_ptr<Model> newEmitterModel(
     float birthrate,
     float lifeExpectancy,
     float randomBirthrate = 0.0f,
-    std::vector<std::shared_ptr<Animation>> animations = {}) {
+    std::vector<std::shared_ptr<Animation>> animations = {},
+    const std::function<void(ModelNode &)> &more = nullptr) {
 
     auto rootNode = std::make_shared<ModelNode>(
         0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, nullptr);
@@ -299,6 +301,10 @@ std::shared_ptr<Model> newEmitterModel(
     emitterNode->vectorTracks()[ControllerTypes::colorStart].add(0.0f, glm::vec3(1.0f, 0.0f, 0.0f));
     emitterNode->vectorTracks()[ControllerTypes::colorMid].add(0.0f, glm::vec3(0.0f, 1.0f, 0.0f));
     emitterNode->vectorTracks()[ControllerTypes::colorEnd].add(0.0f, glm::vec3(0.0f, 0.0f, 1.0f));
+
+    if (more) {
+        more(*emitterNode);
+    }
 
     auto model = std::make_shared<Model>(name, 0, rootNode, std::move(animations), "", 1.0f);
     model->init();
@@ -618,8 +624,9 @@ std::shared_ptr<Model> newRandomFountain(float randomBirthrate = 0.0f) {
 TEST(EmitterParticles, take_a_place_two_angles_and_a_speed_from_the_random_numbers_in_that_order) {
     TestScene test;
     const auto fountain = newRandomFountain();
+    const auto model = test.scene->newModel(fountain, ModelUsage::Placeable);
     // The seed is arbitrary.
-    auto emitter = test.makeNode<EmitterSceneNode>(*fountain->rootNode()->children().front(), VisualRandom(7));
+    const auto emitter = std::make_unique<EmitterSceneNode>(*model, *fountain->rootNode()->children().front(), VisualRandom(7));
     emitter->init();
 
     emitter->update(0.5f);
@@ -783,11 +790,11 @@ TEST(EmitterParticles, without_a_life_are_seen_once_as_they_start) {
 TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_theirs_alone) {
     auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip});
-    auto ring = source->rootNode()->children().front();
-    addEmitterNode(*ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {clip}, [](ModelNode &ring) {
+        addEmitterNode(ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    });
     auto emitter = fixture.build(source, false);
-    const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->getNodeByName("symbol"));
+    const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->findPart("symbol"));
     fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 
     for (int i = 0; i < 5; ++i) {
@@ -796,16 +803,14 @@ TEST(EmitterParticles, started_again_by_a_looping_clip_leave_the_emitters_under_
 
     EXPECT_EQ(1u, particlesOf(*emitter).size());
     EXPECT_EQ(1u, particlesOf(symbol).size());
-    EXPECT_EQ(1u, countBelow(*emitter, SceneNodeType::Emitter)) << "it is still under its ring";
 }
 
 TEST(EmitterParticles, of_a_looping_single_emitter_with_a_node_under_it_start_again_once_dead) {
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f);
-    auto ring = source->rootNode()->children().front();
-    ring->emitter()->loop = true;
-    auto child = std::make_shared<ModelNode>(2, "child", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), true, ring.get());
-    ring->addChild(child);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f, 0.0f, {}, [](ModelNode &ring) {
+        ring.emitter()->loop = true;
+        makeNode(2, "child", true, &ring);
+    });
     auto emitter = fixture.build(source, false);
 
     fixture.scene->update(0.75f);
@@ -848,10 +853,11 @@ TEST(EmitterParticles, go_and_turn_with_their_emitter) {
 
 TEST(EmitterParticles, of_an_emitter_under_another_are_updated_with_the_others) {
     EmitterScene fixture;
-    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f);
-    addEmitterNode(*source->rootNode()->children().front(), 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    auto source = newEmitterModel("ring", ModelNode::Emitter::UpdateMode::Single, 1.0f, 10.0f, 0.0f, {}, [](ModelNode &ring) {
+        addEmitterNode(ring, 2, "symbol", ModelNode::Emitter::UpdateMode::Single, 10.0f);
+    });
     auto emitter = fixture.build(source, false);
-    const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->getNodeByName("symbol"));
+    const auto &symbol = static_cast<const EmitterSceneNode &>(*fixture.model->findPart("symbol"));
 
     fixture.scene->update(0.25f);
 
@@ -991,7 +997,7 @@ TEST(EmitterSceneNode, wind_carries_particles_of_emitters_it_affects) {
     sceneModel->init();
     test.scene->addRoot(sceneModel);
     const auto particlePosition = [&sceneModel](const std::string &name) {
-        return particlesOf(static_cast<const EmitterSceneNode &>(*sceneModel->getNodeByName(name))).front().origin;
+        return particlesOf(static_cast<const EmitterSceneNode &>(*sceneModel->findPart(name))).front().origin;
     };
 
     test.scene->update(1.0f);

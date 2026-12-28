@@ -388,6 +388,12 @@ private:
     /** Make \p object a participant of this conversation, unless another conversation still holds it. */
     void attachDialogParticipant(const std::shared_ptr<Object> &object);
     /**
+     * The listener of a line joins the conversation. The name PLAYER brings
+     * no one in: a line said to the player doesn't draw the player into a
+     * conversation that a companion or others hold.
+     */
+    void attachListener(const std::string &listener);
+    /**
      * Release the participants that \p owner's conversation still holds, and
      * give back the items it put away.
      */

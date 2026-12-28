@@ -141,6 +141,17 @@ void put(Gff &record, Gff::Field field) {
     replaceSaveField(record, std::move(field));
 }
 
+// A text is kept as one of the game's language, the only one that is read beside
+// a talk table number.
+Gff::Field locStringField(std::string label, const resource::LocString &text, const Game &game) {
+    std::vector<Gff::LocSubstring> texts;
+    if (!text.str().empty()) {
+        const auto language = static_cast<uint32_t>(game.services().resource.strings.language());
+        texts.push_back({2 * language, text.str()});
+    }
+    return Gff::Field::newCExoLocString(std::move(label), text.id(), std::move(texts));
+}
+
 // Writes back, unchanged, the fields of a loaded record that are not read.
 void putUnknown(Gff &record, const std::vector<Gff::Field> &fields) {
     for (const auto &field : fields) {
@@ -751,6 +762,14 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         case script::VariableType::Effect: {
             auto effect = std::dynamic_pointer_cast<SavedEffectValue>(value.engineType);
             auto liveEffect = std::dynamic_pointer_cast<Effect>(value.engineType);
+            if (!value.engineType) {
+                // An effect variable that was never set is saved as an effect of no type or creator.
+                EffectInstance unset;
+                unset.creatorId = kSavedEffectInvalidObjectId;
+                saved.type = static_cast<int8_t>(SavedVmStackType::Effect);
+                saved.payload = std::move(unset);
+                break;
+            }
             if (!liveEffect) {
                 error = "live VM effect has an unsupported engine value";
                 return std::nullopt;
@@ -762,6 +781,12 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         }
         case script::VariableType::Event: {
             auto event = std::dynamic_pointer_cast<Event>(value.engineType);
+            if (!value.engineType) {
+                // An event variable that was never set is saved as an event without values.
+                saved.type = static_cast<int8_t>(SavedVmStackType::Event);
+                saved.payload = SavedScriptEvent {};
+                break;
+            }
             if (!event) { error = "live VM event has an unsupported engine value"; return std::nullopt; }
             SavedScriptEvent payload;
             payload.type = static_cast<uint16_t>(event->number());
@@ -791,6 +816,12 @@ std::optional<SerializedScriptSituation> exportScriptSituation(
         }
         case script::VariableType::Talent: {
             auto talent = std::dynamic_pointer_cast<Talent>(value.engineType);
+            if (!value.engineType) {
+                // A talent variable that was never set is saved as a talent of no type.
+                saved.type = static_cast<int8_t>(SavedVmStackType::Talent);
+                saved.payload = SavedTalentValue {};
+                break;
+            }
             if (!talent) { error = "live VM talent has an unsupported engine value"; return std::nullopt; }
             saved.type = static_cast<int8_t>(SavedVmStackType::Talent);
             saved.payload = SavedTalentValue {
@@ -1174,9 +1205,9 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeItem(
         removeSaveField(*result, "ObjectId");
     }
     put(*result, Gff::Field::newInt("BaseItem", item._baseItem));
-    put(*result, Gff::Field::newCExoLocString("LocalizedName", item._localizedName.id(), item._localizedName.str()));
-    put(*result, Gff::Field::newCExoLocString("Description", item._description.id(), item._description.str()));
-    put(*result, Gff::Field::newCExoLocString("DescIdentified", item._descIdentified.id(), item._descIdentified.str()));
+    put(*result, locStringField("LocalizedName", item._localizedName, _game));
+    put(*result, locStringField("Description", item._description, _game));
+    put(*result, locStringField("DescIdentified", item._descIdentified, _game));
     put(*result, Gff::Field::newByte("Charges", item._charges));
     put(*result, Gff::Field::newByte("MaxCharges", item._maxCharges));
     put(*result, Gff::Field::newDword("Cost", item.cost()));
@@ -1308,8 +1339,8 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
 void ModuleSnapshotBuilder::writePlayerEntry(Gff &record, const Creature &player) const {
     put(record, Gff::Field::newCExoString("Mod_CommntyName", _game._services.resource.strings.getText(0)));
     put(record, Gff::Field::newByte("Mod_IsPrimaryPlr", 1));
-    put(record, Gff::Field::newCExoLocString("Mod_FirstName", player._firstName.id(), player._firstName.str()));
-    put(record, Gff::Field::newCExoLocString("Mod_LastName", player._lastName.id(), player._lastName.str()));
+    put(record, locStringField("Mod_FirstName", player._firstName, _game));
+    put(record, locStringField("Mod_LastName", player._lastName, _game));
 }
 
 void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &creature) const {
@@ -1323,8 +1354,8 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     // or template to give its name back. One that holds no name keeps its
     // record's.
     if (!creature._firstName.str().empty() || !creature._lastName.str().empty()) {
-        put(record, Gff::Field::newCExoLocString("FirstName", creature._firstName.id(), creature._firstName.str()));
-        put(record, Gff::Field::newCExoLocString("LastName", creature._lastName.id(), creature._lastName.str()));
+        put(record, locStringField("FirstName", creature._firstName, _game));
+        put(record, locStringField("LastName", creature._lastName, _game));
     }
     put(record, Gff::Field::newByte("IsPC", creature._isPC));
     // The party identity is written by the module's player and party lists
@@ -1476,7 +1507,7 @@ void ModuleSnapshotBuilder::writeCreatureState(Gff &record, const Creature &crea
     }
     put(record, Gff::Field::newByte(
                     "MovementRate", static_cast<uint8_t>(std::clamp(creature._walkRate, 0, 255))));
-    put(record, Gff::Field::newByte("Listening", creature._listening));
+    put(record, Gff::Field::newByte("Listening", savedFlagByte(creature._listening)));
     if (creature._listenExpressions.empty()) {
         removeSaveField(record, "ExpressionList");
     } else {
@@ -1685,7 +1716,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeDoor(
     // pose the finished swing leaves it in.
     put(*result, Gff::Field::newByte(
                      "OpenState", static_cast<uint8_t>(door.actionState())));
-    put(*result, Gff::Field::newByte("Locked", door.lock().isLocked()));
+    put(*result, Gff::Field::newByte("Locked", savedFlagByte(door.lock().locked())));
     put(*result, Gff::Field::newByte("Lockable", door.lock().isLockable()));
     put(*result, Gff::Field::newShort("HP", door._hitPoints));
     put(*result, Gff::Field::newShort("CurrentHP", currentPointsField(door._currentHitPoints)));
@@ -1711,8 +1742,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeDoor(
     put(*result, Gff::Field::newByte("LinkedToFlags", door._linkedToFlags));
     put(*result, Gff::Field::newCExoString("LinkedTo", door._linkedTo));
     put(*result, Gff::Field::newResRef("LinkedToModule", door._linkedToModule));
-    put(*result, Gff::Field::newCExoLocString(
-        "TransitionDestin", -1, door._transitionDestin.str()));
+    put(*result, locStringField("TransitionDestin", door._transitionDestin, _game));
     put(*result, Gff::Field::newByte("UseTweakColor", door._useTweakColor));
     put(*result, Gff::Field::newDword("TweakColor", door._tweakColor));
     return result;
@@ -1726,7 +1756,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     put(*result, Gff::Field::newInt("Animation", placeable._animation));
     put(*result, Gff::Field::newByte("Open", placeable._open));
     put(*result, Gff::Field::newDword("Faction", static_cast<uint32_t>(placeable._faction)));
-    put(*result, Gff::Field::newByte("Locked", placeable.lock().isLocked()));
+    put(*result, Gff::Field::newByte("Locked", savedFlagByte(placeable.lock().locked())));
     put(*result, Gff::Field::newByte("Lockable", placeable.lock().isLockable()));
     put(*result, Gff::Field::newShort("HP", placeable._hitPoints));
     put(*result, Gff::Field::newShort("CurrentHP", currentPointsField(placeable._currentHitPoints)));
@@ -1754,13 +1784,13 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writePlaceable(
     } else {
         put(*result, Gff::Field::newResRef("Portrait", placeable._portrait));
     }
-    put(*result, Gff::Field::newByte("LightState", static_cast<uint8_t>(placeable.lightState())));
+    put(*result, Gff::Field::newByte("LightState", savedFlagByte(placeable.lightState())));
     // A body bag is made at runtime with no blueprint, so it carries all of
     // its own fields.
     if (placeable._isBodyBag) {
         put(*result, Gff::Field::newDword("Appearance", placeable._appearance));
-        put(*result, Gff::Field::newCExoLocString("LocName", placeable._locName.id(), placeable._locName.str()));
-        put(*result, Gff::Field::newCExoLocString("Description", placeable._description.id(), placeable._description.str()));
+        put(*result, locStringField("LocName", placeable._locName, _game));
+        put(*result, locStringField("Description", placeable._description, _game));
         put(*result, Gff::Field::newByte("OpenLockDC", placeable.lock().openDC()));
         put(*result, Gff::Field::newByte("Hardness", placeable._hardness));
         put(*result, Gff::Field::newByte("Fort", placeable._fort));
@@ -1785,7 +1815,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeTrigger(
     auto result = objectBase(trigger, ResType::Utt, 1);
     writeObjectState(*result, trigger, ids);
     putTransform(*result, trigger);
-    put(*result, Gff::Field::newCExoLocString("LocalizedName", trigger._locName.id(), trigger._locName.str()));
+    put(*result, locStringField("LocalizedName", trigger._locName, _game));
     put(*result, Gff::Field::newResRef("ScriptOnEnter", trigger._onEnter));
     put(*result, Gff::Field::newResRef("ScriptOnExit", trigger._onExit));
     put(*result, Gff::Field::newResRef("OnClick", trigger._onClick));
@@ -1817,8 +1847,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeTrigger(
     put(*result, Gff::Field::newByte("LinkedToFlags", trigger._linkedToFlags));
     put(*result, Gff::Field::newCExoString("LinkedTo", trigger._linkedTo));
     put(*result, Gff::Field::newResRef("LinkedToModule", trigger._linkedToModule));
-    put(*result, Gff::Field::newCExoLocString(
-                     "TransitionDestin", trigger._transitionDestin.id(), trigger._transitionDestin.str()));
+    put(*result, locStringField("TransitionDestin", trigger._transitionDestin, _game));
     return result;
 }
 
@@ -1827,7 +1856,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeEncounter(
     auto result = objectBase(encounter, ResType::Ute, 7);
     writeObjectState(*result, encounter, ids);
     putTransform(*result, encounter);
-    put(*result, Gff::Field::newByte("Active", encounter._active));
+    put(*result, Gff::Field::newByte("Active", savedFlagByte(encounter._active)));
     put(*result, Gff::Field::newByte("Reset", encounter._reset));
     put(*result, Gff::Field::newInt("ResetTime", encounter._resetTime));
     put(*result, Gff::Field::newInt("Respawns", encounter._respawns));
@@ -1951,7 +1980,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeStore(
     const auto direction = glm::vec3(-std::sin(store.getFacing()), std::cos(store.getFacing()), 0.0f);
     put(*result, Gff::Field::newFloat("XOrientation", direction.x));
     put(*result, Gff::Field::newFloat("YOrientation", direction.y));
-    put(*result, Gff::Field::newCExoLocString("LocName", store._locName.id(), store._locName.str()));
+    put(*result, locStringField("LocName", store._locName, _game));
     put(*result, Gff::Field::newInt("MarkDown", store._markDown));
     put(*result, Gff::Field::newInt("MarkUp", store._markUp));
     put(*result, Gff::Field::newResRef("OnOpenStore", store._onOpenStore));
@@ -2071,6 +2100,18 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildGit(
     put(*result, Gff::Field::newByte("TransPendNextID", area._transitionPendingNextId));
     put(*result, Gff::Field::newByte("TransPendCurrID", area._transitionPendingCurrentId));
 
+    // The weather the area may have, 1 for rain and 2 for snow, and whether the
+    // last roll brought it; then whether it falls, as a script may have started
+    // or stopped it since, and the seconds until the next roll.
+    if (_game.isTSL()) {
+        const bool snows = area._chanceRain == 0 && area._chanceSnow != 0;
+        const bool rains = area._chanceRain != 0 || (!snows && area._chanceLightning != 0);
+        put(*result, Gff::Field::newByte("CurrentWeather", snows ? 2 : (rains ? 1 : 0)));
+        put(*result, Gff::Field::newByte("WeatherStarted", area._weatherRolled));
+        put(*result, Gff::Field::newByte("WeatherOn", area._weatherOn));
+        put(*result, Gff::Field::newFloat("WeatherTimer", area._weatherTimer));
+    }
+
     // The area properties carry the music and ambient sound settings and the
     // stealth experience, then the area flags and the fog colour; what is
     // playing is not saved. Whether stealth experience is paid is saved as on
@@ -2175,7 +2216,7 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::buildIfo(
     const Area &area = *module._area;
     put(*result, Gff::Field::newByte("Mod_IsSaveGame", 1));
     put(*result, Gff::Field::newResRef("Mod_ResRef", module._name));
-    put(*result, Gff::Field::newCExoString("Mod_Tag", module._tag.empty() ? module._name : module._tag));
+    put(*result, Gff::Field::newCExoString("Mod_Tag", module._tag));
     put(*result, Gff::Field::newResRef("Mod_Entry_Area", area._name));
     put(*result, Gff::Field::newDword("Mod_Area", ids.objectId(area)));
     put(*result, Gff::Field::newFloat("Mod_Entry_X", module._info.entryPosition.x));

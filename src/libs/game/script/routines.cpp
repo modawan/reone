@@ -74,11 +74,14 @@ EffectConstructorStamp getEffectConstructorStamp(const std::string &name) {
 }
 
 // Whether an effect constructor stamps an effect of no type it yields: a
-// creator-only constructor, EffectBeam, EffectConcealment and
-// EffectMissChance do not.
+// creator-only constructor, EffectBeam, EffectConcealment, EffectMissChance,
+// EffectSpellImmunity, EffectInvisibility, EffectSpellLevelAbsorption and
+// EffectModifyAttacks do not.
 bool stampsTypelessEffect(const std::string &name, EffectConstructorStamp stamp) {
-    return stamp != EffectConstructorStamp::CreatorOnly && name != "EffectBeam" && name != "EffectConcealment" &&
-           name != "EffectMissChance";
+    static const std::set<std::string> kTypelessUnstamped {
+        "EffectBeam", "EffectConcealment", "EffectMissChance", "EffectSpellImmunity",
+        "EffectInvisibility", "EffectSpellLevelAbsorption", "EffectModifyAttacks"};
+    return stamp != EffectConstructorStamp::CreatorOnly && kTypelessUnstamped.count(name) == 0;
 }
 
 } // namespace

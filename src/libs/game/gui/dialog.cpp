@@ -918,7 +918,8 @@ void DialogGUI::applyPlaceableAnimation(const std::string &participant, Placeabl
                 warn("Dialog: stunt model has no animation: " + cut->name, LogChannel::GameConversation);
                 return;
             }
-            const float scale = model.animationScaleFor(*animation);
+            // The clip is the stunt model's own: its chain has a scale for it.
+            const auto scale = model.animationScaleFor(*animation);
             placeable.playStuntAnimation(std::move(animation), scale, cut->id, cut->looping);
             return;
         }

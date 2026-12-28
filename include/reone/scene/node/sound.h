@@ -42,8 +42,6 @@ public:
             resourceSvc) {
     }
 
-    void update(float dt) override;
-
     /**
      * @param pitch the sound's pitch, in place of its group's playback
      *        variance; none takes the group's
@@ -55,6 +53,8 @@ public:
     void stopSound();
     /** Scales the playing sound's gain from the gain it started with. */
     void setGainScale(float scale);
+    /** Plays the playing sound on at \p pitch. */
+    void setPitch(float pitch);
 
     float maxDistance() const { return _maxDistance; }
     /** A positional sound is heard only within its maximum distance; any other is heard everywhere. */

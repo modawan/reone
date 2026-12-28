@@ -381,6 +381,17 @@ TEST(MdlReader, should_set_up_a_mesh_with_no_vertices_without_a_negative_stride)
     EXPECT_TRUE(std::ranges::all_of(gl.attributes, [](const auto &attribute) { return attribute.stride >= 0; }));
 }
 
+TEST(MdlReader, should_not_draw_a_mesh_without_faces) {
+    const test::FileNode mesh {.number = 1,
+                               .name = "mesh",
+                               .flags = MdlNodeFlags::dummy | MdlNodeFlags::mesh,
+                               .writeKind = [](test::ModelFileWriter &file) { file.writeMesh(3); }};
+
+    const auto model = readModel(test::modelFiles("room_model", test::FileNode {0, {}, {mesh}}));
+
+    EXPECT_FALSE(model->getNodeByName("mesh")->mesh()->render);
+}
+
 // The model's root holds 4096 controller values, which are read as floats
 // and made into keyframes.
 TEST(MdlReader, should_hold_what_a_model_is_read_into_and_give_up_when_there_is_no_room) {

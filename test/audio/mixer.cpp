@@ -8,6 +8,7 @@
 #include "reone/audio/clip.h"
 #include "reone/audio/context.h"
 #include "reone/audio/mixer.h"
+#include "reone/system/framerate.h"
 #include "reone/system/threadutil.h"
 
 #include "al.h"
@@ -31,6 +32,22 @@ TEST(AudioMixer, missing_or_empty_clip_is_not_started) {
         std::nullopt));
 }
 
+TEST(AudioMixer, mutes_over_half_a_second_of_its_clock) {
+    AudioOptions options;
+    MockContext context;
+    std::chrono::steady_clock::time_point now;
+    AudioMixer mixer(options, context, [&now]() { return now; });
+    testing::InSequence order;
+    EXPECT_CALL(context, setListenerGain(testing::FloatEq(0.5f)));
+    EXPECT_CALL(context, setListenerGain(testing::FloatEq(0.0f)));
+
+    mixer.setMuted(true);
+    now += std::chrono::milliseconds(250);
+    mixer.render();
+    now += std::chrono::milliseconds(250);
+    mixer.render();
+}
+
 TEST(AudioMixer, source_made_for_a_clip_with_no_frames_never_plays) {
     markMainThread();
     AudioSource source(std::make_shared<AudioClip>());
@@ -43,6 +60,20 @@ TEST(AudioMixer, source_made_for_a_clip_with_no_frames_never_plays) {
 }
 
 namespace {
+
+// Music at the rate of the games' own, whose decoder gives a run for each MP3
+// frame.
+std::shared_ptr<TestSound> makeMusic(int seconds) {
+    TestSound::Script script;
+    script.sampleRate = 44100;
+    script.length = static_cast<size_t>(script.sampleRate) * seconds;
+    script.runLength = 1152;
+    return std::make_shared<TestSound>(script);
+}
+
+std::shared_ptr<IncrementalClip> clipOf(TestSound &sound, JobService &jobs, MockClock &clock) {
+    return std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound.source()}, jobs, clock);
+}
 
 // What a wet sound sends to the reverb.
 float wetSend() {
@@ -462,6 +493,64 @@ TEST(AudioMixer, source_whose_decoding_gives_nothing_to_play_ends) {
     EXPECT_FALSE(source->isPlaying());
 }
 
+// More than the device holds, played faster than real time.
+TEST(AudioMixer, keeps_a_stepped_sound_decoded_as_it_plays_in_sound) {
+#ifndef R_ENABLE_EFX
+    GTEST_SKIP() << "only OpenAL Soft has a stepped device";
+#endif
+    Context openAL;
+    if (!openTestContext(openAL, /*stepped=*/true)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    options.stepped = true;
+    NiceMock<MockContext> context;
+    JobServiceOptions workers;
+    workers.workers = 1;
+    JobService jobs(workers);
+    MockClock clock;
+    AudioMixer mixer(options, context);
+    constexpr int kSeconds = 3 * static_cast<int>(IncrementalClip::kDeviceSeconds);
+    auto sound = makeMusic(kSeconds);
+    auto clip = clipOf(*sound, jobs, clock);
+    auto source = mixer.playIncremental(clip, AudioType::Music, std::nullopt, 0.0f);
+    ASSERT_TRUE(source);
+
+    const int length = static_cast<int>(kSeconds * kReferenceFrameRate);
+    int frames = 0;
+    while (source->isPlaying() && frames < 2 * length) {
+        openAL.advance(kReferenceFrameTime);
+        mixer.render();
+        ++frames;
+        letWorkersFinish(jobs);
+    }
+
+    EXPECT_EQ(0, source->incrementalStats().underruns);
+    // The first frames have it decoded and started, and the last learns that it has ended.
+    EXPECT_GE(frames, length);
+    EXPECT_LE(frames, length + 4);
+}
+
+TEST(AudioMixer, ends_a_stepped_source_kept_past_it) {
+    Context openAL;
+    if (!openTestContext(openAL, /*stepped=*/true)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    options.stepped = true;
+    NiceMock<MockContext> context;
+    JobService jobs;
+    MockClock clock;
+    auto mixer = std::make_unique<AudioMixer>(options, context);
+    auto sound = makeMusic(1);
+    auto source = mixer->playIncremental(clipOf(*sound, jobs, clock), AudioType::Music, std::nullopt);
+    ASSERT_TRUE(source->isPlaying());
+
+    mixer.reset();
+
+    EXPECT_FALSE(source->isPlaying());
+}
+
 TEST(AudioMixer, stopping_a_source_lets_go_of_the_clip_being_decoded) {
     Context openAL;
     if (!openTestContext(openAL)) {
@@ -495,12 +584,8 @@ TEST(AudioMixer, sound_decoded_as_it_plays_stays_in_sound_while_the_mixer_is_not
     JobService jobs(workers);
     MockClock clock;
     AudioMixer mixer(options, context);
-    TestSound::Script script;
-    script.length = 44100 * 4;
-    script.sampleRate = 44100;
-    script.runLength = 1152;
-    auto sound = std::make_shared<TestSound>(script);
-    auto clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, jobs, clock);
+    auto sound = makeMusic(4);
+    auto clip = clipOf(*sound, jobs, clock);
 
     auto source = mixer.playIncremental(clip, AudioType::Music, std::nullopt, 0.0f);
     ASSERT_TRUE(source);
@@ -559,12 +644,8 @@ protected:
     }
 
     std::shared_ptr<IncrementalClip> clip() {
-        TestSound::Script script;
-        script.length = 44100 * 60;
-        script.sampleRate = 44100;
-        script.runLength = 1152;
-        sound = std::make_shared<TestSound>(script);
-        return std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {sound->source()}, *jobs, clock);
+        sound = makeMusic(60);
+        return clipOf(*sound, *jobs, clock);
     }
 
     /**
@@ -611,13 +692,7 @@ protected:
         return testing::AssertionSuccess();
     }
 
-    /** Waits until the workers have nothing in hand. */
-    void letWorkersFinish() {
-        for (int i = 0; i < 5000 && jobs->stats().running > 0; ++i) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        ASSERT_EQ(0, jobs->stats().running);
-    }
+    void letWorkersFinish() { audio::letWorkersFinish(*jobs); }
 
     AudioOptions options;
     Context openAL;

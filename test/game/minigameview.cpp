@@ -64,7 +64,7 @@ struct HudFixture : TestScene {
         node->init();
     }
 
-    float dial() const { return node->getNodeByName("dial")->localTransform()[3].x; }
+    float dial() const { return NamedNode(*node, "dial").localTransform()[3].x; }
 };
 
 } // namespace

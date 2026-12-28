@@ -78,9 +78,10 @@ int Item::cost() const {
     if (plotFlag()) {
         return 0;
     }
-    const float scaled = static_cast<float>(static_cast<int32_t>(_addCost)) * _game.party().itemCostMultiplier(*this);
+    // The cost is multiplied in double precision.
+    const double scaled = static_cast<double>(static_cast<int32_t>(_addCost)) * _game.party().itemCostMultiplier(*this);
     // KotOR raises a negative cost to 0; TSL keeps it.
-    const float kept = _game.isTSL() ? scaled : std::max(scaled, 0.0f);
+    const double kept = _game.isTSL() ? scaled : std::max(scaled, 0.0);
     const auto value = static_cast<int>(std::clamp<double>(
         kept,
         std::numeric_limits<int>::min(),

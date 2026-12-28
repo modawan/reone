@@ -174,3 +174,20 @@ TEST(TwoDAReaderDelimiters, a_truncated_table_still_fails_rather_than_over_alloc
 
     EXPECT_ANY_THROW(readTwoDa(buf));
 }
+
+TEST(TwoDAReader, reads_tables_that_are_text_and_values_of_any_length) {
+    const std::string text {"2DA V2.0\r\nDefault: 7\r\n    name  value\r\n0   \"a b\" ****\r\n1   c\r\n"};
+    const auto table = readTwoDa(ByteBuffer(text.begin(), text.end()));
+
+    EXPECT_EQ(2, table->getColumnCount());
+    ASSERT_EQ(2, table->getRowCount());
+    EXPECT_EQ("a b", table->getString(0, "name"));
+    EXPECT_EQ(-1, table->getInt(0, "value", -1));
+    EXPECT_EQ("c", table->getString(1, "name"));
+    EXPECT_EQ(7, table->getInt(1, "value", -1));
+
+    // The last value of the table is made longer than any of the game's.
+    auto binary = tabDelimitedTwoDa();
+    binary.insert(binary.end() - 1, 300, 'd');
+    EXPECT_EQ(302, readTwoDa(binary)->getString(1, "value").size());
+}

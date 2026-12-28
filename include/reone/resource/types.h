@@ -78,6 +78,7 @@ enum class ResType : uint16_t {
     Ndb = 2064,
     Ptm = 2065,
     Ptt = 2066,
+    Ogg = 2078,
     Lyt = 3000,
     Vis = 3001,
     Pth = 3003,
@@ -89,6 +90,7 @@ enum class ResType : uint16_t {
     // Mods and engine-specific
     Mp3 = 0x1000,
     Glsl = 0x1001,
+    Flac = 0x1002,
 
     // Windows executable
     Cursor = 0x2000,

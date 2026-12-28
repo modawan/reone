@@ -17,6 +17,11 @@
 
 #include "reone/resource/format/2dareader.h"
 
+#include <algorithm>
+#include <sstream>
+
+#include <boost/algorithm/string/predicate.hpp>
+
 #include "reone/resource/2da.h"
 #include "reone/system/checkutil.h"
 #include "reone/system/exception/validation.h"
@@ -26,8 +31,38 @@ namespace reone {
 
 namespace resource {
 
+static constexpr char kTextSignature[] = "2DA V2.0";
+/** Starts the line of a text table that gives the value of the cells its rows lack. */
+static constexpr std::string_view kDefaultLineKey {"DEFAULT:"};
+/** Stands for a blank cell in a text table. */
+static constexpr char kBlankCell[] = "****";
+
+// The words of a line, apart from each other by blanks. One in quotation marks
+// can have blanks in it.
+static std::vector<std::string> wordsOf(const std::string &line) {
+    std::vector<std::string> words;
+    std::istringstream stream {line};
+    std::string word;
+    while (stream >> std::ws && !stream.eof()) {
+        if (stream.peek() == '"') {
+            stream.get();
+            std::getline(stream, word, '"');
+        } else {
+            stream >> word;
+        }
+        words.push_back(word);
+    }
+    return words;
+}
+
 void TwoDAReader::load() {
-    checkEqual("2DA signature", _reader.readString(8), std::string("2DA V2.b", 8));
+    const std::string signature {_reader.readString(8)};
+    if (signature == kTextSignature) {
+        loadText();
+        loadTable();
+        return;
+    }
+    checkEqual("2DA signature", signature, std::string("2DA V2.b", 8));
 
     _reader.skipBytes(1); // newline
     _columns = readTokens();
@@ -36,6 +71,42 @@ void TwoDAReader::load() {
 
     loadRows();
     loadTable();
+}
+
+void TwoDAReader::loadText() {
+    std::istringstream text {readRest()};
+    std::string line;
+    std::string defaultValue;
+    bool titled = false;
+    while (std::getline(text, line)) {
+        auto words = wordsOf(line);
+        if (words.empty()) {
+            continue;
+        }
+        if (!titled) {
+            if (boost::istarts_with(words[0], kDefaultLineKey)) {
+                defaultValue = words[0].substr(kDefaultLineKey.size());
+                if (defaultValue.empty() && words.size() > 1) {
+                    defaultValue = words[1];
+                }
+            } else {
+                _columns = std::move(words);
+                titled = true;
+            }
+            continue;
+        }
+        TwoDA::Row row;
+        row.label = words[0];
+        row.values.assign(words.begin() + 1, words.end());
+        row.values.resize(_columns.size(), defaultValue);
+        std::replace(row.values.begin(), row.values.end(), std::string(kBlankCell), std::string());
+        _rows.push_back(std::move(row));
+    }
+}
+
+std::string TwoDAReader::readRest() {
+    const auto bytes = _reader.readBytes(static_cast<int>(_reader.bytesLeft()));
+    return std::string(bytes.begin(), bytes.end());
 }
 
 void TwoDAReader::loadRows() {
@@ -51,8 +122,8 @@ void TwoDAReader::loadRows() {
         offsets[i] = _reader.readUint16();
     }
 
-    uint16_t dataSize = _reader.readUint16();
-    size_t pos = _reader.position();
+    _reader.readUint16(); // size of the values
+    const std::string values {readRest()};
 
     for (int i = 0; i < _rowCount; ++i) {
         TwoDA::Row row;
@@ -61,8 +132,8 @@ void TwoDAReader::loadRows() {
         row.label = i < static_cast<int>(_labels.size()) ? _labels[i] : std::to_string(i);
         for (int j = 0; j < columnCount; ++j) {
             int cellIdx = i * columnCount + j;
-            size_t off = pos + offsets[cellIdx];
-            row.values.push_back(_reader.readCStringAt(off, 128));
+            const size_t off = std::min<size_t>(offsets[cellIdx], values.size());
+            row.values.push_back(values.substr(off, values.find('\0', off) - off));
         }
         _rows.push_back(row);
     }

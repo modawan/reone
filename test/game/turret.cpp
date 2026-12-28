@@ -541,8 +541,8 @@ TEST(TurretProjectile, a_bolt_flies_with_its_emitters_off) {
     const auto shot = TestGameModule::acquireBulletNode(turret, "mgb_bolt");
 
     ASSERT_TRUE(shot);
-    EXPECT_FALSE(shot->getNodeByName("burst")->isEnabled());
-    EXPECT_TRUE(shot->getNodeByName("bolt")->isEnabled());
+    EXPECT_FALSE(shot->findPart("burst")->isEnabled());
+    EXPECT_TRUE(shot->findPart("bolt")->isEnabled());
 }
 
 // A destroyed fighter keeps its authored "die" animation on screen for that
@@ -679,7 +679,7 @@ struct RailFixture : FighterFixture {
     }
 
     void moveRail(const glm::vec3 &to) {
-        rail->getNodeByName("modelhook")->setLocalTransform(glm::translate(to));
+        holdNode(*rail, "modelhook", {.place = to});
     }
 };
 
@@ -759,8 +759,8 @@ TEST(TurretDestruction, detaching_leaves_the_death_effects_running) {
     // Only the engine flare goes out. The explosion emitter, the hull and the
     // wreck itself must all survive the detach so the blast can play.
     EXPECT_TRUE(fixture.node->isEnabled());
-    EXPECT_TRUE(fixture.node->getNodeByName("explode")->isEnabled());
-    EXPECT_TRUE(fixture.node->getNodeByName("sith_wing")->isEnabled());
+    EXPECT_TRUE(fixture.node->findPart("explode")->isEnabled());
+    EXPECT_TRUE(fixture.node->findPart("sith_wing")->isEnabled());
     EXPECT_FALSE(fixture.flare->isEnabled());
 }
 
@@ -783,8 +783,8 @@ TEST(TurretDestruction, the_hull_survives_for_its_death_animation) {
     // attachments are switched off.
     EXPECT_TRUE(fighter.node->isEnabled());
     EXPECT_TRUE(fighter.gun->isEnabled());
-    EXPECT_TRUE(fighter.node->getNodeByName("sith_wing")->isEnabled());
-    EXPECT_TRUE(fighter.node->getNodeByName("explode")->isEnabled());
+    EXPECT_TRUE(fighter.node->findPart("sith_wing")->isEnabled());
+    EXPECT_TRUE(fighter.node->findPart("explode")->isEnabled());
 }
 
 TEST(TurretDestruction, disabling_the_flare_twice_is_harmless) {

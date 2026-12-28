@@ -895,9 +895,12 @@ public:
     void setFacing(float facing) override;
     /**
      * Turns the facing at once and lets the model follow: the facing wanted
-     * and the movement facing become it, and the model takes one step.
+     * and the movement facing become it, and the model turns to it from the
+     * next update on.
      */
     void turnTo(float facing);
+    /** Says where one whose facing is set bit by bit (setFacing) is steered to, for the body to show it. Good for one update. */
+    void setSteeredFacing(float facing);
     void turnToward(const glm::vec3 &point);
     void turnToward(const Object &object);
     void turnAwayFrom(const Object &object);
@@ -987,6 +990,12 @@ public:
     bool actsAsPC() const { return _actsAsPC; }
     /** Whether a click to talk leaves the creature facing the way it was. */
     bool isNotReorienting() const { return _notReorienting; }
+    /** A faction modifier holds the creature: a click doesn't talk to it. */
+    bool isConfused() const { return _confused; }
+    /** The object DoDoorAction told the creature to ignore, a door or not: its walls don't stop the creature's walk. */
+    uint32_t ignoredObject() const { return _ignoredObject; }
+    void setIgnoredObject(uint32_t door) { _ignoredObject = door; }
+    void setConfused(bool confused) { _confused = confused; }
     void setNotReorienting(bool notReorienting) { _notReorienting = notReorienting; }
     /** Queues a camera command that sets the facing alone. */
     void queueCameraFacing(float facing);
@@ -2634,7 +2643,7 @@ private:
         scene::AnimationProperties properties;
         bool stateDriven {true};
         AnimationSource source;
-        /** A clip of another model, played as it is; none for the model's own. */
+        /** A clip of another model, played as it is at the scale the properties carry; none for the model's own. */
         std::shared_ptr<graphics::Animation> external;
     };
 
@@ -2682,6 +2691,8 @@ private:
     std::optional<std::string> _livingName;
     EffectId _activePoisonEffectId {kUnassignedEffectId};
     bool _notReorienting {false};
+    bool _confused {false};
+    uint32_t _ignoredObject {script::kObjectInvalid};
     uint8_t _bodyVariation {0};
     /** The texture variation a creature's look starts from. */
     static constexpr int kFirstTextureVariation = 1;
@@ -2810,6 +2821,16 @@ private:
     float _presentationFacing {0.0f};
     float _desiredFacing {0.0f};
     float _movementFacing {0.0f};
+    /** The facing taken at once in hostile combat that the model is still turning to. */
+    std::optional<float> _modelCombatFacing;
+    /** The facing the model was last told to turn to, until it is there. */
+    std::optional<float> _unfinishedTurn;
+    /** How often it was told so since the last update. */
+    int _turnSteps {0};
+    /** The facing the creature was last steered to, if it was since the last update. Taking a facing on the way there leaves it. */
+    std::optional<float> _steeredFacing;
+    /** How fast the model turns to it, in radians a second, to the left. */
+    float _turnSpeed {0.0f};
     /**
      * The time this update covers on the creature's own clock, in
      * milliseconds; 0 while the clock stands still.
@@ -3014,6 +3035,8 @@ private:
     RuntimeObjectRef<Object> _lookAtTarget;
     float _lookAtDistance {0.0f};
     bool _lookAtRunning {false};
+    /** The head looks where the body is turning to. */
+    bool _looksAlongTurn {false};
     /** The buffer lookAtModels() fills. */
     mutable std::vector<std::reference_wrapper<scene::ModelSceneNode>> _lookAtModels;
     bool _headLookSuspended {false};
@@ -3243,6 +3266,15 @@ private:
     AnimationUpdater animationUpdater() const;
     void updateTurning();
     void rotateStep(float target);
+    /** Has the model alone turn to a facing in this update. */
+    void tellModel(float facing);
+    void updateCombatTurn();
+    /** Turns the model on to where it was told to turn to. */
+    void turnModel();
+    /** Has the head show where a turn goes before the body is there. */
+    void leadTurn();
+    /** Has the head look where a turn goes that has \p left radians to go, to the left, unless it has something else to look at. */
+    void lookAlongTurn(float left);
     bool isHostileCombatTurn() const;
     void playTurnAnimation(float sign);
     void updateFidget();
@@ -3690,9 +3722,13 @@ private:
     void renewPureAlignmentPowers(const LoadedPools &before);
     /** The pools as loaded, until followLiveMaxima is done with them. */
     std::optional<LoadedPools> _poolsAwaitingEffects;
-    /** Takes \p amount from the creature's vitality. */
+    /**
+     * Takes \p amount from the creature's vitality. A \p kill takes all of it,
+     * whatever the difficulty settings; a min-1-HP creature is still left at
+     * 1 hit point.
+     */
     void applyHitPointDamage(int amount, const std::shared_ptr<Object> &damager,
-                             std::optional<DamageReaction> reaction = std::nullopt);
+                             std::optional<DamageReaction> reaction = std::nullopt, bool kill = false);
     /**
      * Whether the difficulty settings keep this creature at 1 hit point: they
      * may for a player character.

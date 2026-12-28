@@ -128,6 +128,7 @@ void Engine::init() {
     if (_options.graphics.headless) {
         _options.graphics.winScale = 100;
         _options.audio.muted = true;
+        _options.audio.stepped = true;
     }
     _window = std::make_unique<Window>(_options.graphics);
     _window->init();
@@ -440,8 +441,9 @@ int Engine::run() {
             _game->framePresented();
         });
         R_PROFILE_FRAME_MARK();
-        _profiler->measure(kMainThreadName, kProfilerRenderAudioTimeIndex, [this]() {
+        _profiler->measure(kMainThreadName, kProfilerRenderAudioTimeIndex, [this, frameTime]() {
             R_PROFILE_ZONE("audio");
+            _audioModule->context().advance(frameTime);
             _services->audio.mixer.render();
         });
     }

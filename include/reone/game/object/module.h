@@ -179,6 +179,9 @@ public:
     bool isHostileToPartyLeader(const Creature &creature) const;
 
     const std::string &name() const { return _name; }
+    /** The module's name in the letter case it was asked for in. */
+    const std::string &requestedName() const { return _requestedName.empty() ? _name : _requestedName; }
+    void setRequestedName(std::string name) { _requestedName = std::move(name); }
     const ModuleItemEvents &itemEvents() const { return _itemEvents; }
     void addWorldJournalEntry(WorldJournalEntry entry) { _worldJournal.push_back(std::move(entry)); }
     /**
@@ -257,6 +260,7 @@ private:
     friend class TestGameModule;
 
     std::string _name;
+    std::string _requestedName;
     std::string _localizedName;
     ModuleInfo _info;
     ModuleItemEvents _itemEvents;
