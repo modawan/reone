@@ -919,7 +919,7 @@ void DialogGUI::applyPlaceableAnimation(const std::string &participant, Placeabl
                 return;
             }
             // The clip is the stunt model's own: its chain has a scale for it.
-            const float scale = model.animationScaleFor(*animation).value_or(1.0f);
+            const auto scale = model.animationScaleFor(*animation);
             placeable.playStuntAnimation(std::move(animation), scale, cut->id, cut->looping);
             return;
         }

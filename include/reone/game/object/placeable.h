@@ -113,12 +113,13 @@ public:
     void playDialogAnimation(int id, bool looping);
     /**
      * Shows \p animation, a clip of the stunt model a conversation gives the
-     * placeable, for animation \p id at the stunt model's \p scale: as a loop,
-     * or once and then the default pose. A world-space cut clip plays with
-     * the model at the world origin. The placeable keeps the clip until
-     * showStateAnimation drops it.
+     * placeable, for animation \p id at the stunt model's \p scale for it: as
+     * a loop, or once and then the default pose. A clip that comes with no
+     * scale is not played. A world-space cut clip plays with the model at the
+     * world origin. The placeable keeps the clip until showStateAnimation
+     * drops it.
      */
-    void playStuntAnimation(std::shared_ptr<graphics::Animation> animation, float scale, int id, bool looping);
+    void playStuntAnimation(std::shared_ptr<graphics::Animation> animation, std::optional<float> scale, int id, bool looping);
     /**
      * The placeable takes animation \p animation as its state. When the model
      * has the state's loop and does not show it already, the swing from the
