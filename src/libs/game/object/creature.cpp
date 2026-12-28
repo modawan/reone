@@ -1637,10 +1637,6 @@ void Creature::loadAppearance() {
     _oneShot.reset();
     _animFireForget = false;
     _animDirty = true;
-    if (auto model = std::static_pointer_cast<ModelSceneNode>(_sceneNode)) {
-        updateModelAnimation();
-        model->update(0.0f);
-    }
 }
 
 Creature::ModelType Creature::parseModelType(const std::string &s) const {
