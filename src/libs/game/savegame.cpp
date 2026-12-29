@@ -383,6 +383,12 @@ std::filesystem::path Game::autoSaveDirectory() const {
     return saveTarget({SaveKind::Auto, kAutoSaveSlot, kAutoSaveName}).directory;
 }
 
+void Game::recoverInterruptedSaves() {
+    for (const auto &line : SaveSlotPublisher().recoverPending(savedGamesDirectory(_path))) {
+        warn(line, LogChannel::Game);
+    }
+}
+
 void Game::processPendingSave() {
     if (!_pendingSave) return;
     R_PROFILE_ZONE("Game::processPendingSave");

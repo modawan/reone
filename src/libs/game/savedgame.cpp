@@ -9,6 +9,7 @@
 #include <boost/algorithm/string.hpp>
 #include <boost/format.hpp>
 
+#include "reone/game/saveslotpublisher.h"
 #include "reone/resource/format/erfreader.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/gff.h"
@@ -377,6 +378,15 @@ bool deleteSavedGame(
     if (ec || slot.archive.parent_path() != slot.directory ||
         target.filename() != slot.directory.filename() ||
         !slotOfFolder(target.filename().string())) {
+        return false;
+    }
+    // A save of the slot left unfinished has the slot's other save beside it,
+    // out of the list. It is settled first: deleting the folder alone would
+    // bring that one back, or leave what blocks the next save of the slot.
+    // The slot's archive may be named in another case than a save names it.
+    const resource::SaveSlotDescriptor settled {slot.directory, slot.directory / "SAVEGAME.sav"};
+    SaveSlotPublisher publisher;
+    if (publisher.interrupted(settled) && publisher.recover(settled).error != SaveSlotPublishError::None) {
         return false;
     }
     return std::filesystem::remove_all(target, ec) > 0 && !ec;

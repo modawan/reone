@@ -9,6 +9,7 @@
 #include <boost/algorithm/string.hpp>
 
 #include "reone/graphics/format/tgawriter.h"
+#include "reone/game/savedgame.h"
 #include "reone/game/saveslotpublisher.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffreader.h"
@@ -946,6 +947,39 @@ ByteBuffer oldArchiveBytes() {
 
 } // namespace
 
+// The game was ended between any two steps of a save over another: when it
+// next starts the slot holds its old save if the new one had not taken its
+// place or does not pass the check, and the new one otherwise. Nothing of the
+// save is left beside it, and a second look finds nothing to do.
+TEST(SaveSlotPublisher, unfinished_saves_are_settled_when_the_game_starts) {
+    for (auto checkpoint : {
+             SaveSlotPublishCheckpoint::AfterCandidateValidation,
+             SaveSlotPublishCheckpoint::AfterTargetBackup,
+             SaveSlotPublishCheckpoint::AfterTargetPublish,
+             SaveSlotPublishCheckpoint::CorruptPublishedTarget}) {
+        SCOPED_TRACE(static_cast<int>(checkpoint));
+        PreparedSave prepared;
+        const auto &saves = prepared.rootDirectory.path;
+        auto target = descriptor(saves / "000002 - Game1");
+        makeSlot(target, oldArchiveBytes());
+        interruptSaveAt(prepared, target, checkpoint);
+        ASSERT_TRUE(hasTransactionArtifact(saves));
+
+        auto report = SaveSlotPublisher().recoverPending(saves);
+
+        EXPECT_EQ(report.size(), 1u);
+        EXPECT_FALSE(hasTransactionArtifact(saves));
+        if (checkpoint == SaveSlotPublishCheckpoint::AfterTargetPublish) {
+            auto state = std::make_shared<const SaveWorkingState>(target.archive);
+            EXPECT_EQ(state->find({"module_b", ResType::Sav})->data, prepared.module.archiveBytes);
+        } else {
+            EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+        }
+        EXPECT_TRUE(SaveSlotPublisher().recoverPending(saves).empty());
+        EXPECT_TRUE(SaveSlotPublisher().publish(prepared.input(target)));
+    }
+}
+
 // The old save is the player's, whatever made it: one the check a new save is
 // put to would not pass is put back all the same.
 TEST(SaveSlotPublisher, old_save_the_check_would_not_pass_is_put_back_all_the_same) {
@@ -1011,6 +1045,43 @@ TEST(SaveSlotPublisher, save_failing_after_the_old_save_was_moved_aside_puts_it_
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
+// Once the new save is in place and has been read back whole it is the
+// slot's, even if the marker of that cannot be written, as on a full disk.
+TEST(SaveSlotPublisher, save_read_back_whole_is_kept_when_its_last_marker_cannot_be_written) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "last-marker-fails");
+    makeSlot(target, oldArchiveBytes());
+    auto input = prepared.input(target);
+    std::filesystem::path blocked;
+    input.onStep = [&]() {
+        if (!blocked.empty() || transactionFolders(saves, "backup").empty() || !transactionFolders(saves, "staging").empty()) {
+            return;
+        }
+        // The new save has taken its place: a folder where the next marker is written fails its writing.
+        for (const auto &entry : std::filesystem::directory_iterator(saves)) {
+            if (entry.path().extension() == ".marker") {
+                blocked = entry.path();
+                blocked += ".next";
+            }
+        }
+        std::filesystem::create_directory(blocked);
+    };
+
+    auto result = SaveSlotPublisher().publish(std::move(input));
+
+    ASSERT_FALSE(blocked.empty());
+    EXPECT_TRUE(result) << result.message;
+    EXPECT_EQ(result.error, SaveSlotPublishError::CleanupFailure);
+    EXPECT_TRUE(result.cleanupPending);
+    auto archive = readBytes(target.archive);
+    EXPECT_NE(archive, oldArchiveBytes());
+    EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
+    EXPECT_EQ(SaveSlotPublisher().recoverPending(saves).size(), 1u);
+    EXPECT_EQ(readBytes(target.archive), archive);
+    EXPECT_FALSE(hasTransactionArtifact(saves));
+}
+
 // A save of a new slot left unfinished is all there is of the slot. It is
 // kept where it was being written, and does not fail the next save of the
 // slot.
@@ -1066,6 +1137,68 @@ TEST(SaveSlotPublisher, old_save_that_cannot_be_removed_does_not_fail_later_save
     std::filesystem::permissions(backups.front(), std::filesystem::perms::owner_all);
 }
 
+// Deleting a save settles what an unfinished save of its slot left, so that
+// nothing of the slot stays out of sight and the slot can be saved to again.
+TEST(SaveSlotPublisher, deleting_a_save_settles_what_an_unfinished_save_left) {
+    PreparedSave prepared;
+    const auto saves = prepared.rootDirectory.path / "saves";
+    std::filesystem::create_directory(saves);
+    auto target = descriptor(saves / "000002 - Game1");
+    makeSlot(target, oldArchiveBytes());
+    auto input = prepared.input(target);
+    input.failureInjector = [](SaveSlotPublishCheckpoint checkpoint) {
+        return checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup;
+    };
+    ASSERT_TRUE(SaveSlotPublisher().publish(std::move(input)));
+    ASSERT_TRUE(hasTransactionArtifact(saves));
+
+    // The list names the archive as the folder has it, whatever the case.
+    EXPECT_TRUE(deleteSavedGame(prepared.rootDirectory.path, {target.directory, target.directory / "savegame.SAV"}));
+
+    EXPECT_FALSE(std::filesystem::exists(target.directory));
+    EXPECT_FALSE(hasTransactionArtifact(saves));
+    auto again = SaveSlotPublisher().publish(prepared.input(target));
+    EXPECT_TRUE(again) << again.message;
+}
+
+// Several slots, each left at another step, are settled in one look. Folders
+// that no marker tells of may be all there is of a save: they are kept and
+// told of, at every start.
+TEST(SaveSlotPublisher, several_unfinished_saves_are_settled_and_what_no_marker_tells_of_is_kept) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto first = descriptor(saves / "000002 - Game1");
+    auto second = descriptor(saves / "000003 - Game2");
+    auto third = descriptor(saves / "000004 - Game3");
+    for (const auto &slot : {first, second, third}) {
+        makeSlot(slot, oldArchiveBytes());
+    }
+    interruptSaveAt(prepared, first, SaveSlotPublishCheckpoint::AfterCandidateValidation);
+    interruptSaveAt(prepared, second, SaveSlotPublishCheckpoint::AfterTargetBackup);
+    interruptSaveAt(prepared, third, SaveSlotPublishCheckpoint::AfterTargetPublish);
+    const auto strayStaging = saves / ".000005 - Game4.save-staging-0123456789abcdef0123456789abcdef";
+    const auto strayBackup = saves / ".000006 - Game5.save-backup-0123456789abcdef0123456789abcdef";
+    makeSlot(descriptor(strayStaging), oldArchiveBytes());
+    makeSlot(descriptor(strayBackup), oldArchiveBytes());
+
+    auto report = SaveSlotPublisher().recoverPending(saves);
+
+    EXPECT_EQ(report.size(), 5u);
+    EXPECT_EQ(readBytes(first.archive), oldArchiveBytes());
+    EXPECT_EQ(readBytes(second.archive), oldArchiveBytes());
+    EXPECT_NE(readBytes(third.archive), oldArchiveBytes());
+    EXPECT_EQ(transactionFolders(saves, "staging"), std::vector<std::filesystem::path> {strayStaging});
+    EXPECT_EQ(transactionFolders(saves, "backup"), std::vector<std::filesystem::path> {strayBackup});
+    EXPECT_EQ(readBytes(strayStaging / "SAVEGAME.sav"), oldArchiveBytes());
+    EXPECT_EQ(readBytes(strayBackup / "SAVEGAME.sav"), oldArchiveBytes());
+
+    auto secondLook = SaveSlotPublisher().recoverPending(saves);
+
+    EXPECT_EQ(secondLook.size(), 2u);
+    EXPECT_TRUE(std::filesystem::exists(strayStaging));
+    EXPECT_TRUE(std::filesystem::exists(strayBackup));
+}
+
 // Whatever fails after the new save was read back whole, it stays the slot's.
 // An old save half removed by then is not put back, even once the new one has
 // been taken away.
@@ -1100,6 +1233,42 @@ TEST(SaveSlotPublisher, nothing_after_the_last_look_brings_the_old_save_back) {
         EXPECT_FALSE(std::filesystem::exists(target.directory));
         EXPECT_EQ(transactionFolders(saves, "backup").size(), overwrite ? 1u : 0u);
         EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+    }
+}
+
+// The first save of a slot, in place and damaged, is listed as any folder of a
+// slot is. Looking at it, again and again, neither fails nor removes it, and
+// the slot can be saved over or deleted.
+TEST(SaveSlotPublisher, damaged_first_save_can_be_listed_saved_over_and_deleted) {
+    for (const std::string file : {"SAVEGAME.sav", "savenfo.res", "PARTYTABLE.res", "Screen.tga"}) {
+        for (bool replace : {true, false}) {
+            SCOPED_TRACE(file + (replace ? ", saved over" : ", deleted"));
+            PreparedSave prepared;
+            const auto &game = prepared.rootDirectory.path;
+            const auto saves = game / "saves";
+            std::filesystem::create_directory(saves);
+            auto target = descriptor(saves / "000002 - Game1");
+            interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
+            writeBytes(target.directory / file, {'b', 'a', 'd'});
+
+            EXPECT_EQ(SaveSlotPublisher().recoverPending(saves).size(), 1u);
+            EXPECT_TRUE(SaveSlotPublisher().recoverPending(saves).empty());
+            EXPECT_FALSE(SaveSlotPublisher().recover(target));
+
+            EXPECT_EQ(readBytes(target.directory / file), (ByteBuffer {'b', 'a', 'd'}));
+            auto listed = discoverSavedGames(game);
+            ASSERT_EQ(listed.size(), 1u);
+            EXPECT_NO_THROW(savedGameCharacterName(listed.front()));
+            EXPECT_EQ(nextManualSaveSlot(usedSaveSlots(game)), 3u);
+            if (replace) {
+                auto again = SaveSlotPublisher().publish(prepared.input(target));
+                EXPECT_TRUE(again) << again.message;
+            } else {
+                EXPECT_TRUE(deleteSavedGame(game, listed.front().descriptor));
+                EXPECT_FALSE(std::filesystem::exists(target.directory));
+            }
+            EXPECT_FALSE(hasTransactionArtifact(saves));
+        }
     }
 }
 
