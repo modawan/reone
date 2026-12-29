@@ -241,6 +241,7 @@ glm::mat4 ModelSceneNode::nodeTransformOnParent(uint32_t index) const {
 
 void ModelSceneNode::update(float dt) {
     moveClips(dt);
+    moveLooks(dt);
     moveParts(dt);
 }
 
@@ -261,6 +262,26 @@ void ModelSceneNode::moveClips(float dt) {
     }
     updateAnimations(dt);
     _skipTransitions = false;
+}
+
+void ModelSceneNode::moveLooks(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::moveLooks");
+    if (!_enabled) {
+        return;
+    }
+    if (_lookAt) {
+        const glm::mat4 place {absoluteTransform()};
+        const auto turn = [this, dt, &place](const NodePose &shown, const glm::mat4 &parent) { return turnLook(dt, shown, place * parent); };
+        poseNodes(_posed, _lookAt->node, turn);
+    } else if (!_culled && !_animChannels.empty()) {
+        // Only what is in view is posed.
+        poseNodes(_posed);
+    }
+    for (const auto &below : _below) {
+        if (auto *model = below.model()) {
+            model->moveLooks(dt);
+        }
+    }
 }
 
 void ModelSceneNode::moveParts(float dt) {
@@ -858,16 +879,19 @@ void ModelSceneNode::updateAnimations(float dt) {
     }
 
     // A frozen channel comes in no further: its nodes stay where they are.
+    bool arrived = false;
     for (auto &channel : _animChannels) {
         if (channel.anim && !channel.freeze) {
+            const bool pulled = channel.left > 0.0f;
             updateAnimationChannel(channel, dt);
+            arrived = arrived || (!channel.isLayer() && pulled && channel.left <= 0.0f);
         }
     }
-
-    // Pose the nodes only when this model is not culled
-    if (!_culled) {
-        pose(dt);
+    findTracks();
+    if (arrived) {
+        dropStood();
     }
+    setValues();
 }
 
 // Head look-at
@@ -887,6 +911,7 @@ bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV
     }
     LookAt look;
     look.bone = bone;
+    look.node = node->index();
     look.arcH = std::min(kMaxLookAtArc, std::abs(arcH));
     look.arcV = std::min(kMaxLookAtArc, std::abs(arcV));
     look.returnViaRest = returnViaRest;
@@ -922,8 +947,8 @@ void ModelSceneNode::endLookAt() {
 // faces to where the point lies, and the pitch the point's height. The bone
 // closes the gap over the look's time constant, so it turns at the same pace at
 // any frame rate.
-ModelSceneNode::NodePose ModelSceneNode::applyLookAt(float dt, const NodePose &shown, const glm::mat4 &parent) {
-    R_PROFILE_ZONE("ModelSceneNode::applyLookAt");
+ModelSceneNode::NodePose ModelSceneNode::turnLook(float dt, const NodePose &shown, const glm::mat4 &parent) {
+    R_PROFILE_ZONE("ModelSceneNode::turnLook");
     auto &look = *_lookAt;
     // The look turns the bone; it keeps the bone's place and size.
     const auto turned = [&look, &shown]() {
@@ -1361,55 +1386,45 @@ static NodePose mixPoses(const NodePose &from, const NodePose &to, float share, 
             .scale = glm::mix(from.scale, to.scale, share)};
 }
 
-// The nodes and animated values of a model as clips are laid over them, the
-// base clips and then the layers, the oldest first.
-struct ModelSceneNode::Posing {
-    template <class Value>
-    struct Slot {
-        Value value {};
-        Value stood {};       /**< where what moves it now started, and once noted, where what moves it next starts */
-        bool moved {false};   /**< by a clip, now or before */
-        bool base {false};    /**< by a base clip, now or before */
-        bool covered {false}; /**< by a base clip, now or before, or by a layer now: a layer over it mixes */
-        bool inFull {false};  /**< by a base clip, so that where it stood does not show */
-        bool noted {false};
+// A node or an animated value of a model as clips are laid over it, the base
+// clips and then the layers, the oldest first.
+template <class Value>
+struct ModelSceneNode::Slot {
+    Value value {};
+    Value stood {};       /**< where what moves it now started, and once noted, where what moves it next starts */
+    bool moved {false};   /**< by a clip, now or before */
+    bool base {false};    /**< by a base clip, now or before */
+    bool covered {false}; /**< by a base clip, now or before, or by a layer now: a layer over it mixes */
+    bool inFull {false};  /**< by a base clip, so that where it stood does not show */
+    bool noted {false};
 
-        Slot() = default;
-        Slot(Value stood, bool base) :
-            value(stood), stood(std::move(stood)), moved(true), base(base), covered(base) {
+    Slot() = default;
+    Slot(Value stood, bool base) :
+        value(stood), stood(std::move(stood)), moved(true), base(base), covered(base) {
+    }
+
+    // How much of its way to what the clip gives it goes.
+    float shareOf(const AnimationChannel &clip) const {
+        return clip.isLayer() && covered ? clip.weight : 1.0f - clip.left;
+    }
+
+    void lay(bool byBase, float share, Value laid) {
+        value = std::move(laid);
+        moved = true;
+        base = base || byBase;
+        covered = true;
+        inFull = inFull || (byBase && share >= 1.0f);
+    }
+
+    void note() {
+        if (!noted) {
+            stood = value;
+            noted = true;
         }
-
-        // How much of its way to what the clip gives it goes.
-        float shareOf(const AnimationChannel &clip) const {
-            return clip.isLayer() && covered ? clip.weight : 1.0f - clip.left;
-        }
-
-        void lay(bool byBase, float share, Value laid) {
-            value = std::move(laid);
-            moved = true;
-            base = base || byBase;
-            covered = true;
-            inFull = inFull || (byBase && share >= 1.0f);
-        }
-
-        void note() {
-            if (!noted) {
-                stood = value;
-                noted = true;
-            }
-        }
-    };
-
-    std::vector<Slot<NodePose>> nodes; /**< by index (ModelNode::index) */
-    std::vector<Slot<glm::vec3>> values;
-
-    void forEachSlot(auto &&visit) {
-        std::ranges::for_each(nodes, visit);
-        std::ranges::for_each(values, visit);
     }
 };
 
-ModelSceneNode::Posing &ModelSceneNode::startPosing() {
+void ModelSceneNode::findTracks() {
     for (auto &channel : _animChannels) {
         if (channel.shows() && !channel.tracks) {
             channel.tracks.emplace();
@@ -1419,29 +1434,31 @@ ModelSceneNode::Posing &ModelSceneNode::startPosing() {
             }
         }
     }
-    // One for all models, as a thread poses one at a time.
-    static thread_local Posing posing;
-    posing.nodes.assign(_model->nodes().size(), {});
-    for (const auto &stood : _stood) {
-        posing.nodes[stood.node] = {stood.pose, stood.base};
-    }
-    posing.values.clear();
-    for (const auto &value : _values) {
-        posing.values.emplace_back(value.stood, value.base);
-    }
-    return posing;
 }
 
-bool ModelSceneNode::layClip(const AnimationChannel &clip, Posing &posing, bool note) const {
+ModelSceneNode::NodeSlots &ModelSceneNode::standingNodes() const {
+    // One for all models, as a thread poses one at a time.
+    static thread_local NodeSlots nodes;
+    nodes.assign(_model->nodes().size(), {});
+    for (const auto &stood : _stood) {
+        nodes[stood.node] = {stood.pose, stood.base};
+    }
+    return nodes;
+}
+
+ModelSceneNode::ValueSlots &ModelSceneNode::standingValues() const {
+    static thread_local ValueSlots values;
+    values.clear();
+    for (const auto &value : _values) {
+        values.emplace_back(value.stood, value.base);
+    }
+    return values;
+}
+
+bool ModelSceneNode::layNodes(const AnimationChannel &clip, NodeSlots &nodes, bool note) const {
     if (!clip.shows()) {
         return false;
     }
-    const auto lay = [&clip, note](auto &slot, float share, auto &&laid) {
-        slot.lay(!clip.isLayer(), share, std::move(laid));
-        if (note) {
-            slot.note();
-        }
-    };
     const ClipSample now(clip, clip.time);
     const ClipSample ahead(clip, clip.wayTime);
     bool rootMoved = false;
@@ -1452,42 +1469,55 @@ bool ModelSceneNode::layClip(const AnimationChannel &clip, Posing &posing, bool 
             continue;
         }
         rootMoved = rootMoved || !node.parent();
-        auto &slot = posing.nodes[tracks.node];
+        auto &slot = nodes[tracks.node];
         if (!slot.moved) {
             slot = {restPose(node), false};
         }
         const float share = slot.shareOf(clip);
         if (share >= 1.0f) {
-            lay(slot, share, NodePose(*given));
+            slot.lay(!clip.isLayer(), share, *given);
         } else {
             const auto way = clip.isLayer() && slot.covered ? given : ahead.pose(tracks, node);
-            lay(slot, share, mixPoses(slot.value, *given, share, way.value_or(*given).rotation));
+            slot.lay(!clip.isLayer(), share, mixPoses(slot.value, *given, share, way.value_or(*given).rotation));
+        }
+        if (note) {
+            slot.note();
         }
     }
+    return rootMoved;
+}
+
+void ModelSceneNode::layValues(const AnimationChannel &clip, ValueSlots &values, bool note) const {
+    if (!clip.shows()) {
+        return;
+    }
+    const ClipSample now(clip, clip.time);
     for (const auto &[index, track] : clip.tracks->values) {
-        auto &slot = posing.values[index];
+        auto &slot = values[index];
         const float share = slot.shareOf(clip);
         const glm::vec3 given = now.value(*track);
-        lay(slot, share, share >= 1.0f ? given : glm::mix(slot.value, given, share));
+        slot.lay(!clip.isLayer(), share, share >= 1.0f ? given : glm::mix(slot.value, given, share));
+        if (note) {
+            slot.note();
+        }
     }
-    return rootMoved;
 }
 
 // The model's root is placed by any base clip that moves it, as a clip of
 // another model placed on it does (see matchTracks). One that does not brings
 // it back to rest over its transition, from where the last such clip left it.
 // Layers mix over it whether a base clip has moved it or not.
-void ModelSceneNode::layBaseClips(Posing &posing) const {
+void ModelSceneNode::layBaseClips(NodeSlots &nodes) const {
     const size_t layers = layerCount();
     bool rootMoved = false;
     for (size_t i = _animChannels.size(); i-- > layers;) {
-        rootMoved = layClip(_animChannels[i], posing, /*note=*/false) || rootMoved;
+        rootMoved = layNodes(_animChannels[i], nodes, /*note=*/false) || rootMoved;
     }
     if (rootMoved) {
         return;
     }
     const NodePose rest = restPose(*_model->rootNode());
-    auto &root = posing.nodes.front();
+    auto &root = nodes.front();
     if (!root.moved) {
         root = {rest, false};
     }
@@ -1501,11 +1531,20 @@ void ModelSceneNode::settle(FunctionRef<bool(const AnimationChannel &)> goes) {
         return;
     }
     const bool baseGoes = std::ranges::any_of(_animChannels, [&goes](const auto &channel) { return !channel.isLayer() && goes(channel); });
-    Posing &posing = startPosing();
-    layBaseClips(posing);
+    const size_t layers = layerCount();
+    NodeSlots &nodes = standingNodes();
+    ValueSlots &values = standingValues();
+    const auto forEachSlot = [&nodes, &values](auto &&visit) {
+        std::ranges::for_each(nodes, visit);
+        std::ranges::for_each(values, visit);
+    };
+    layBaseClips(nodes);
+    for (size_t i = _animChannels.size(); i-- > layers;) {
+        layValues(_animChannels[i], values, /*note=*/false);
+    }
     // What layers mix over starts from where it is beneath them, or, under a
     // base clip that stays, goes on from where it started.
-    posing.forEachSlot([baseGoes](auto &slot) {
+    forEachSlot([baseGoes](auto &slot) {
         if (slot.covered && baseGoes) {
             slot.stood = slot.value;
         }
@@ -1514,21 +1553,23 @@ void ModelSceneNode::settle(FunctionRef<bool(const AnimationChannel &)> goes) {
     // What only layers have moved starts from where the lowest one that stays
     // has it, as those above go on mixing over that, or else from where it
     // shows. One that has faded out counts as gone.
-    for (size_t i = layerCount(); i-- > 0;) {
+    for (size_t i = layers; i-- > 0;) {
         const AnimationChannel &layer = _animChannels[i];
-        layClip(layer, posing, /*note=*/layer.weight > 0.0f && !goes(layer));
+        const bool note = layer.weight > 0.0f && !goes(layer);
+        layNodes(layer, nodes, note);
+        layValues(layer, values, note);
     }
-    posing.forEachSlot([](auto &slot) { slot.note(); });
+    forEachSlot([](auto &slot) { slot.note(); });
 
     _stood.clear();
-    for (uint32_t index = 0; index < posing.nodes.size(); ++index) {
-        if (const auto &slot = posing.nodes[index]; slot.moved && (baseGoes || !slot.inFull)) {
+    for (uint32_t index = 0; index < nodes.size(); ++index) {
+        if (const auto &slot = nodes[index]; slot.moved && (baseGoes || !slot.inFull)) {
             _stood.push_back({.node = index, .base = slot.base, .pose = slot.stood});
         }
     }
     for (size_t i = 0; i < _values.size(); ++i) {
-        _values[i].base = posing.values[i].base;
-        _values[i].stood = posing.values[i].stood;
+        _values[i].base = values[i].base;
+        _values[i].stood = values[i].stood;
     }
     for (auto &channel : _animChannels) {
         if (channel.isLayer()) {
@@ -1537,44 +1578,73 @@ void ModelSceneNode::settle(FunctionRef<bool(const AnimationChannel &)> goes) {
     }
 }
 
-void ModelSceneNode::pose(float dt) {
-    Posing &posing = startPosing();
-    layBaseClips(posing);
-    for (size_t i = layerCount(); i-- > 0;) {
-        layClip(_animChannels[i], posing, /*note=*/false);
+void ModelSceneNode::dropStood() {
+    NodeSlots &nodes = standingNodes();
+    layBaseClips(nodes);
+    std::erase_if(_stood, [&nodes](const StoodNode &stood) { return nodes[stood.node].inFull; });
+    _stood.shrink_to_fit();
+}
+
+void ModelSceneNode::setValues() {
+    if (_values.empty()) {
+        return;
     }
-    const auto lookingBone = _lookAt ? _model->getNodeByName(_lookAt->bone) : nullptr;
-    const auto &nodes = _model->nodes();
-    _posed.resize(nodes.size());
-    for (size_t index = 0; index < nodes.size(); ++index) {
-        const ModelNode &node = *nodes[index];
-        const auto &slot = posing.nodes[index];
-        // A skinned mesh stands under the model itself. It follows its bones
-        // alone, also when a clip shrinks the node it is below to nothing.
-        const bool skinned = node.isSkinMesh();
-        const ModelNode *parent = skinned ? nullptr : node.parent();
-        glm::mat4 onParent;
-        if (&node == lookingBone.get()) {
-            const glm::mat4 above {parent ? glm::mat4(_posed[parent->index()]) : glm::mat4(1.0f)};
-            onParent = joinNodePose(applyLookAt(dt, slot.moved ? slot.value : restPose(node), absoluteTransform() * above));
-        } else if (slot.moved) {
-            onParent = joinNodePose(slot.value);
-        } else {
-            onParent = skinned ? node.absoluteTransform() : node.localTransform();
-        }
-        _posed[index] = parent ? _posed[parent->index()] * onParent : glm::mat4x3(onParent);
+    ValueSlots &values = standingValues();
+    for (size_t i = _animChannels.size(); i-- > 0;) {
+        layValues(_animChannels[i], values, /*note=*/false);
     }
     for (size_t i = 0; i < _values.size(); ++i) {
         const AnimatedValue &value = _values[i];
-        const glm::vec3 &shown = posing.values[i].value;
+        const glm::vec3 &shown = values[i].value;
         if (value.vector) {
             setAnimatedVector(*_parts[value.part], value.type, shown);
         } else {
             setAnimatedFloat(*_parts[value.part], value.type, shown.x);
         }
     }
-    if (std::erase_if(_stood, [&posing](const auto &stood) { return posing.nodes[stood.node].inFull; }) > 0) {
-        _stood.shrink_to_fit();
+}
+
+void ModelSceneNode::pose() {
+    if (!_lookAt) {
+        poseNodes(_posed);
+        return;
+    }
+    const auto held = [this](const NodePose &shown, const glm::mat4 &) {
+        return NodePose {.translation = shown.translation, .rotation = _lookAt->rotation, .scale = shown.scale};
+    };
+    poseNodes(_posed, _lookAt->node, held);
+}
+
+void ModelSceneNode::poseNodes(std::vector<glm::mat4x3> &posed) const {
+    // No node has the index, so none is turned.
+    poseNodes(posed, std::numeric_limits<uint32_t>::max(), [](const NodePose &shown, const glm::mat4 &) { return shown; });
+}
+
+void ModelSceneNode::poseNodes(std::vector<glm::mat4x3> &posed, uint32_t bone, BoneTurn turn) const {
+    NodeSlots &slots = standingNodes();
+    layBaseClips(slots);
+    for (size_t i = layerCount(); i-- > 0;) {
+        layNodes(_animChannels[i], slots, /*note=*/false);
+    }
+    const auto &nodes = _model->nodes();
+    posed.resize(nodes.size());
+    for (size_t index = 0; index < nodes.size(); ++index) {
+        const ModelNode &node = *nodes[index];
+        const auto &slot = slots[index];
+        // A skinned mesh stands under the model itself. It follows its bones
+        // alone, also when a clip shrinks the node it is below to nothing.
+        const bool skinned = node.isSkinMesh();
+        const ModelNode *parent = skinned ? nullptr : node.parent();
+        glm::mat4 onParent;
+        if (index == bone) {
+            const glm::mat4 above {parent ? glm::mat4(posed[parent->index()]) : glm::mat4(1.0f)};
+            onParent = joinNodePose(turn(slot.moved ? slot.value : restPose(node), above));
+        } else if (slot.moved) {
+            onParent = joinNodePose(slot.value);
+        } else {
+            onParent = skinned ? node.absoluteTransform() : node.localTransform();
+        }
+        posed[index] = parent ? posed[parent->index()] * onParent : glm::mat4x3(onParent);
     }
 }
 
@@ -1605,6 +1675,9 @@ void ModelSceneNode::setAnimationTime(float time) {
     channel.freeze = false;
     updateAnimations(0.0f);
     channel.freeze = frozen;
+    if (!_culled) {
+        pose();
+    }
 }
 
 void ModelSceneNode::setAnimationSpeed(const std::string &name, float speed) {
@@ -1652,8 +1725,12 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     // A look carries over, turned as it was, to a model with its bone, and
     // ends on one without.
-    if (_lookAt && !_model->getNodeByName(_lookAt->bone)) {
-        _lookAt.reset();
+    if (_lookAt) {
+        if (const auto bone = _model->getNodeByName(_lookAt->bone)) {
+            _lookAt->node = bone->index();
+        } else {
+            _lookAt.reset();
+        }
     }
 }
 

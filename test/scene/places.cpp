@@ -204,29 +204,29 @@ TEST(Places, a_line_meets_a_mesh_where_a_clip_has_it) {
     EXPECT_FALSE(fixture.body->findSegmentHit(glm::vec3(0.0f), glm::vec3(1.0f)));
 }
 
-TEST(Places, what_hangs_from_a_looking_head_turns_with_it) {
-    TestScene test;
+TEST(Places, what_hangs_from_a_looking_head_turns_with_it_in_view_or_not) {
     const glm::vec3 neck(0.0f, 0.0f, 1.5f);
     const glm::vec3 hat(0.0f, 0.5f, 0.25f);
-    auto root = graphics::makeNode(0, "root", true, nullptr);
-    root->addChild(std::make_shared<ModelNode>(1, "neck", neck, kUnturned, true, root.get()));
-    // Only a model that plays something looks.
-    const std::vector<std::shared_ptr<Animation>> clips {makeStanceClip("stand", {})};
-    auto body = test.scene->newModel(std::make_shared<Model>("body", 0, root, clips, "", 1.0f), ModelUsage::Creature);
-    auto mask = test.scene->newModel(makeHookedModel("mask", {{"hat", hat}}), ModelUsage::Equipment);
-    body->attach("neck", mask);
-    body->playAnimation("stand", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    for (const bool culled : {false, true}) {
+        TestScene test;
+        auto root = graphics::makeNode(0, "root", true, nullptr);
+        root->addChild(std::make_shared<ModelNode>(1, "neck", neck, kUnturned, true, root.get()));
+        auto body = test.scene->newModel(std::make_shared<Model>("body", 0, root, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Creature);
+        auto mask = test.scene->newModel(makeHookedModel("mask", {{"hat", hat}}), ModelUsage::Equipment);
+        body->attach("neck", mask);
+        body->setCulled(culled);
 
-    ASSERT_TRUE(body->beginLookAt("neck", 80.0f, 30.0f, false));
-    // Level with the neck and to its right.
-    body->setLookAtPoint(neck + glm::vec3(10.0f, 10.0f, 0.0f));
-    for (int frame = 0; frame < 120; ++frame) {
-        body->update(kReferenceFrameTime);
+        ASSERT_TRUE(body->beginLookAt("neck", 80.0f, 30.0f, false));
+        // Level with the neck and to its right.
+        body->setLookAtPoint(neck + glm::vec3(10.0f, 10.0f, 0.0f));
+        for (int frame = 0; frame < 120; ++frame) {
+            body->update(kReferenceFrameTime);
+        }
+
+        // An eighth of a turn to the right, but for the little that is left of it.
+        const auto turned = glm::angleAxis(-glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+        EXPECT_LT(glm::distance(neck + turned * hat, mask->findHook("hat").origin()), 1e-3f) << (culled ? "out of view" : "in view");
     }
-
-    // An eighth of a turn to the right, but for the little that is left of it.
-    const auto turned = glm::angleAxis(-glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
-    EXPECT_LT(glm::distance(neck + turned * hat, mask->findHook("hat").origin()), 1e-3f);
 }
 
 TEST(Places, a_worn_head_looks_from_where_a_clip_has_the_neck) {
@@ -238,12 +238,10 @@ TEST(Places, a_worn_head_looks_from_where_a_clip_has_the_neck) {
     auto body = test.scene->newModel(std::make_shared<Model>("body", 0, root, std::vector<std::shared_ptr<Animation>> {makeStanceClip("bow", {{neck.get(), bowed}})}, "", 1.0f), ModelUsage::Creature);
     auto headRoot = graphics::makeNode(0, "root", true, nullptr);
     graphics::makeNode(1, "skull", true, headRoot.get());
-    // Only a model that plays something looks.
-    auto head = test.scene->newModel(std::make_shared<Model>("head", 0, headRoot, std::vector<std::shared_ptr<Animation>> {makeStanceClip("stand", {})}, "", 1.0f), ModelUsage::Creature);
+    auto head = test.scene->newModel(std::make_shared<Model>("head", 0, headRoot, std::vector<std::shared_ptr<Animation>>(), "", 1.0f), ModelUsage::Creature);
     body->setLocalTransform(glm::translate(glm::vec3(10.0f, 20.0f, 30.0f)));
     body->attach("neck", head);
     body->playAnimation("bow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-    head->playAnimation("stand", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 
     // Level with the head as it is bowed, ahead and to its right.
     const glm::vec3 point(body->absoluteTransform() * bowed.transform() * glm::vec4(5.0f, 10.0f, 0.0f, 1.0f));
