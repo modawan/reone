@@ -44,7 +44,7 @@ void EmitterSceneNode::init() {
     for (ControllerType type : kAnimatedVectors) {
         glm::vec3 value;
         if (_modelNode.vectorValueAtTime(type, 0.0f, value)) {
-            setAnimatedVector(type, value);
+            setAnimatedValue(type, value);
         }
     }
     _modelNode.floatValueAtTime(ControllerTypes::mass, 0.0f, _mass);
@@ -162,14 +162,16 @@ void EmitterSceneNode::setAnimatedFloat(ControllerType type, float value) {
     }
 }
 
-glm::vec3 EmitterSceneNode::animatedVector(ControllerType type) const {
-    auto member = animatedVectorMember(type);
-    return member ? *member : glm::vec3(0.0f);
+glm::vec3 EmitterSceneNode::animatedValue(ControllerType type) const {
+    const auto vector = animatedVectorMember(type);
+    return vector ? *vector : glm::vec3(animatedFloat(type), 0.0f, 0.0f);
 }
 
-void EmitterSceneNode::setAnimatedVector(ControllerType type, glm::vec3 value) {
-    if (auto member = animatedVectorMember(type)) {
-        *member = std::move(value);
+void EmitterSceneNode::setAnimatedValue(ControllerType type, const glm::vec3 &value) {
+    if (auto vector = animatedVectorMember(type)) {
+        *vector = value;
+    } else {
+        setAnimatedFloat(type, value.x);
     }
 }
 

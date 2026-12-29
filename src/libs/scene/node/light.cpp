@@ -46,6 +46,24 @@ void LightSceneNode::init() {
     _modelNode.floatValueAtTime(ControllerTypes::multiplier, 0.0f, _multiplier);
 }
 
+AnimatedKeys LightSceneNode::animatedKeys() const {
+    static constexpr ControllerType kFloats[] {ControllerTypes::radius, ControllerTypes::multiplier};
+    static constexpr ControllerType kVectors[] {ControllerTypes::color};
+    return {.floats = kFloats, .vectors = kVectors};
+}
+
+glm::vec3 LightSceneNode::animatedValue(ControllerType type) const {
+    return type == ControllerTypes::color ? _color : glm::vec3(type == ControllerTypes::radius ? _radius : _multiplier, 0.0f, 0.0f);
+}
+
+void LightSceneNode::setAnimatedValue(ControllerType type, const glm::vec3 &value) {
+    if (type == ControllerTypes::color) {
+        _color = value;
+    } else {
+        (type == ControllerTypes::radius ? _radius : _multiplier) = value.x;
+    }
+}
+
 void LightSceneNode::update(float dt) {
     // Fading
     bool fading = _modelNode.light()->fading;

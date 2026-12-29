@@ -1133,25 +1133,25 @@ TEST(ModelSceneNode, should_key_an_emitters_alpha_and_colour_and_blend_them_in) 
     // A clip with no transition sets both at once.
     node->playAnimation("from", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
     node->update(frameTime);
-    EXPECT_FLOAT_EQ(0.0f, emitter.animatedFloat(ControllerTypes::alphaStart));
-    EXPECT_EQ(glm::vec3(0.0f), emitter.animatedVector(ControllerTypes::colorStart));
+    EXPECT_FLOAT_EQ(0.0f, emitter.animatedValue(ControllerTypes::alphaStart).x);
+    EXPECT_EQ(glm::vec3(0.0f), emitter.animatedValue(ControllerTypes::colorStart));
 
     // One frame into the next clip's transition, both have moved part of the
     // way, by the same share.
     node->playAnimation("to", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
     node->update(frameTime);
-    const float share = emitter.animatedFloat(ControllerTypes::alphaStart);
+    const float share = emitter.animatedValue(ControllerTypes::alphaStart).x;
     EXPECT_GT(share, 0.0f);
     EXPECT_LT(share, 1.0f);
-    const glm::vec3 color = emitter.animatedVector(ControllerTypes::colorStart);
+    const glm::vec3 color = emitter.animatedValue(ControllerTypes::colorStart);
     for (int i = 0; i < 3; ++i) {
         EXPECT_NEAR(share * toColor[i], color[i], 1e-5f) << "component " << i;
     }
 
     // Once the transition is over, both are the clip's.
     node->update(0.5f);
-    EXPECT_FLOAT_EQ(1.0f, emitter.animatedFloat(ControllerTypes::alphaStart));
-    EXPECT_EQ(toColor, emitter.animatedVector(ControllerTypes::colorStart));
+    EXPECT_FLOAT_EQ(1.0f, emitter.animatedValue(ControllerTypes::alphaStart).x);
+    EXPECT_EQ(toColor, emitter.animatedValue(ControllerTypes::colorStart));
 }
 
 // A clip replaced in the frame it started never posed, and the clip that
@@ -1219,7 +1219,7 @@ struct BlendFixture : TestScene {
 
     /** The alpha the spark's particles start at. */
     float alpha() const {
-        return static_cast<EmitterSceneNode &>(*node->findPart("spark")).animatedFloat(ControllerTypes::alphaStart);
+        return static_cast<EmitterSceneNode &>(*node->findPart("spark")).animatedValue(ControllerTypes::alphaStart).x;
     }
 
     /** The way the arm points, in degrees about z. */
@@ -1648,7 +1648,7 @@ TEST(ModelSceneNode, should_pull_from_where_the_model_has_what_a_clip_keys) {
     const float left = shareLeft(frames, transitionFrames);
     EXPECT_NEAR(armRest + 1.0f - left, fixture.x("arm"), 1e-5);
     const auto &spark = static_cast<EmitterSceneNode &>(*fixture.node->findPart("spark"));
-    EXPECT_NEAR(5.0f - 4.0f * left, spark.animatedFloat(ControllerTypes::lifeExp), 1e-5);
+    EXPECT_NEAR(5.0f - 4.0f * left, spark.animatedValue(ControllerTypes::lifeExp).x, 1e-5);
 }
 
 // Its light still falls on what is in view.

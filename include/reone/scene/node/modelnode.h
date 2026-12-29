@@ -17,7 +17,10 @@
 
 #pragma once
 
+#include <span>
+
 #include "reone/graphics/modelnode.h"
+#include "reone/graphics/types.h"
 
 #include "../types.h"
 
@@ -40,6 +43,12 @@ namespace scene {
 class ISceneGraph;
 class ModelSceneNode;
 
+/** The values that clips key on a part besides its transform, by their controllers. */
+struct AnimatedKeys {
+    std::span<const graphics::ControllerType> floats;
+    std::span<const graphics::ControllerType> vectors;
+};
+
 /** A part of a model at one of its nodes. It has no place of its own: it is where its model has the node. */
 class ModelNodeSceneNode : boost::noncopyable {
 public:
@@ -60,6 +69,11 @@ public:
     glm::mat4 absoluteTransform() const;
     glm::mat4 absoluteTransformInverse() const;
     glm::vec3 origin() const;
+
+    virtual AnimatedKeys animatedKeys() const = 0;
+    /** One of the values above, a single number in the first of the three. */
+    virtual glm::vec3 animatedValue(graphics::ControllerType type) const = 0;
+    virtual void setAnimatedValue(graphics::ControllerType type, const glm::vec3 &value) = 0;
 
 protected:
     ModelSceneNode &_model;

@@ -1112,117 +1112,6 @@ void ModelSceneNode::rearmSingleEmitters(const std::string &animationRoot) {
     }
 }
 
-// The values besides the transform an animation keys on each kind of part; an
-// emitter lists its own.
-static constexpr ControllerType kMeshFloatKeys[] {ControllerTypes::alpha};
-static constexpr ControllerType kMeshVectorKeys[] {ControllerTypes::selfIllumColor};
-static constexpr ControllerType kLightFloatKeys[] {ControllerTypes::radius, ControllerTypes::multiplier};
-static constexpr ControllerType kLightVectorKeys[] {ControllerTypes::color};
-
-struct AnimatedKeys {
-    std::span<const ControllerType> floats;
-    std::span<const ControllerType> vectors;
-};
-
-static AnimatedKeys animatedKeys(SceneNodeType kind) {
-    switch (kind) {
-    case SceneNodeType::Mesh:
-        return {.floats = kMeshFloatKeys, .vectors = kMeshVectorKeys};
-    case SceneNodeType::Light:
-        return {.floats = kLightFloatKeys, .vectors = kLightVectorKeys};
-    case SceneNodeType::Emitter:
-        return {.floats = EmitterSceneNode::kAnimatedFloats, .vectors = EmitterSceneNode::kAnimatedVectors};
-    default:
-        return {};
-    }
-}
-
-// A value of a part an animation keys, by its controller (animatedKeys); a
-// controller the part's kind does not take reads 0 and sets nothing.
-static float animatedFloat(const ModelNodeSceneNode &node, ControllerType type) {
-    switch (node.type()) {
-    case SceneNodeType::Mesh:
-        return type == ControllerTypes::alpha ? static_cast<const MeshSceneNode &>(node).alpha() : 0.0f;
-    case SceneNodeType::Light: {
-        auto &light = static_cast<const LightSceneNode &>(node);
-        switch (type) {
-        case ControllerTypes::radius:
-            return light.radius();
-        case ControllerTypes::multiplier:
-            return light.multiplier();
-        default:
-            return 0.0f;
-        }
-    }
-    case SceneNodeType::Emitter:
-        return static_cast<const EmitterSceneNode &>(node).animatedFloat(type);
-    default:
-        return 0.0f;
-    }
-}
-
-static glm::vec3 animatedVector(const ModelNodeSceneNode &node, ControllerType type) {
-    switch (node.type()) {
-    case SceneNodeType::Mesh:
-        return type == ControllerTypes::selfIllumColor ? static_cast<const MeshSceneNode &>(node).selfIllumColor() : glm::vec3(0.0f);
-    case SceneNodeType::Light:
-        return type == ControllerTypes::color ? static_cast<const LightSceneNode &>(node).color() : glm::vec3(0.0f);
-    case SceneNodeType::Emitter:
-        return static_cast<const EmitterSceneNode &>(node).animatedVector(type);
-    default:
-        return glm::vec3(0.0f);
-    }
-}
-
-static void setAnimatedFloat(ModelNodeSceneNode &node, ControllerType type, float value) {
-    switch (node.type()) {
-    case SceneNodeType::Mesh:
-        if (type == ControllerTypes::alpha) {
-            static_cast<MeshSceneNode &>(node).setAlpha(value);
-        }
-        break;
-    case SceneNodeType::Light: {
-        auto &light = static_cast<LightSceneNode &>(node);
-        switch (type) {
-        case ControllerTypes::radius:
-            light.setRadius(value);
-            break;
-        case ControllerTypes::multiplier:
-            light.setMultiplier(value);
-            break;
-        default:
-            break;
-        }
-        break;
-    }
-    case SceneNodeType::Emitter:
-        static_cast<EmitterSceneNode &>(node).setAnimatedFloat(type, value);
-        break;
-    default:
-        break;
-    }
-}
-
-static void setAnimatedVector(ModelNodeSceneNode &node, ControllerType type, const glm::vec3 &value) {
-    switch (node.type()) {
-    case SceneNodeType::Mesh:
-        if (type == ControllerTypes::selfIllumColor) {
-            static_cast<MeshSceneNode &>(node).setSelfIllumColor(value);
-        }
-        break;
-    case SceneNodeType::Light:
-        if (type == ControllerTypes::color) {
-            static_cast<LightSceneNode &>(node).setColor(value);
-        }
-        break;
-    case SceneNodeType::Emitter:
-        static_cast<EmitterSceneNode &>(node).setAnimatedVector(type, value);
-        break;
-    default:
-        break;
-    }
-}
-
 // An animation's nodes pair with a model's by node number, walking down from
 // the roots, which always pair: a model node takes the track of the animation
 // node with its number among the children of the animation node its parent
@@ -1250,15 +1139,15 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree
         // numbers.
         if (!modelNode.isDummy()) {
             const uint32_t part = partAt(modelNode.index());
-            const AnimatedKeys keys = animatedKeys(_parts[part]->type());
+            const AnimatedKeys keys = _parts[part]->animatedKeys();
             for (const ControllerType type : keys.floats) {
                 if (auto *track = animTree.findTrack<float>(animNode, type)) {
-                    tracks.values.push_back({.value = valueIndex(part, type, false), .track = track});
+                    tracks.values.push_back({.value = valueIndex(part, type), .track = track});
                 }
             }
             for (const ControllerType type : keys.vectors) {
                 if (auto *track = animTree.findTrack<glm::vec3>(animNode, type)) {
-                    tracks.values.push_back({.value = valueIndex(part, type, true), .track = track});
+                    tracks.values.push_back({.value = valueIndex(part, type), .track = track});
                 }
             }
         }
@@ -1270,15 +1159,11 @@ void ModelSceneNode::matchTracks(const ModelNode &modelNode, const AnimationTree
     }
 }
 
-uint32_t ModelSceneNode::valueIndex(uint32_t part, ControllerType type, bool vector) {
+uint32_t ModelSceneNode::valueIndex(uint32_t part, ControllerType type) {
     const auto known = std::ranges::find_if(_values, [part, type](const auto &value) { return value.part == part && value.type == type; });
     if (known == _values.end()) {
         // No clip has changed it yet.
-        const auto &owner = *_parts[part];
-        _values.push_back({.part = part,
-                           .type = type,
-                           .vector = vector,
-                           .stood = vector ? animatedVector(owner, type) : glm::vec3(animatedFloat(owner, type), 0.0f, 0.0f)});
+        _values.push_back({.part = part, .type = type, .stood = _parts[part]->animatedValue(type)});
         return static_cast<uint32_t>(_values.size() - 1);
     }
     return static_cast<uint32_t>(known - _values.begin());
@@ -1594,13 +1479,7 @@ void ModelSceneNode::setValues() {
         layValues(_animChannels[i], values, /*note=*/false);
     }
     for (size_t i = 0; i < _values.size(); ++i) {
-        const AnimatedValue &value = _values[i];
-        const glm::vec3 &shown = values[i].value;
-        if (value.vector) {
-            setAnimatedVector(*_parts[value.part], value.type, shown);
-        } else {
-            setAnimatedFloat(*_parts[value.part], value.type, shown.x);
-        }
+        _parts[_values[i].part]->setAnimatedValue(_values[i].type, values[i].value);
     }
 }
 

@@ -110,6 +110,24 @@ void MeshSceneNode::refreshAdditionalTextures() {
     });
 }
 
+AnimatedKeys MeshSceneNode::animatedKeys() const {
+    static constexpr ControllerType kFloats[] {ControllerTypes::alpha};
+    static constexpr ControllerType kVectors[] {ControllerTypes::selfIllumColor};
+    return {.floats = kFloats, .vectors = kVectors};
+}
+
+glm::vec3 MeshSceneNode::animatedValue(ControllerType type) const {
+    return type == ControllerTypes::selfIllumColor ? _selfIllumColor : glm::vec3(_alpha, 0.0f, 0.0f);
+}
+
+void MeshSceneNode::setAnimatedValue(ControllerType type, const glm::vec3 &value) {
+    if (type == ControllerTypes::selfIllumColor) {
+        _selfIllumColor = value;
+    } else {
+        _alpha = value.x;
+    }
+}
+
 void MeshSceneNode::update(float dt) {
     std::shared_ptr<ModelNode::TriangleMesh> mesh(_modelNode.mesh());
     if (mesh) {
