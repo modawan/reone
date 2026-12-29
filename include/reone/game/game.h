@@ -455,6 +455,8 @@ public:
      * entering a module, clear it too.
      */
     bool isLeftButtonHeld() const { return _leftButtonHeld; }
+    /** The left press being handled is used up: its release does nothing, whatever comes on screen before it. */
+    void useUpLeftPress() { _leftPressUsedUp = true; }
     /**
      * Whether the right button or a Ctrl key holds mouse look. The hold
      * outlasts areas and modules. In KotOR only the right button, the Ctrl
@@ -2639,6 +2641,8 @@ private:
     std::optional<uint64_t> _quickSaveKeyMicros;
     /** See isLeftButtonHeld. */
     bool _leftButtonHeld {false};
+    /** See useUpLeftPress. */
+    bool _leftPressUsedUp {false};
     /** See isMouseLookHeld. */
     bool _mouseLookHeld {false};
     float _followCameraZoom {1.0f};

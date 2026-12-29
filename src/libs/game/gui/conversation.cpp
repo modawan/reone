@@ -1503,9 +1503,10 @@ bool Conversation::handleConversationInput(const input::Event &event) {
 
 // A click skips the line only while the conversation has the keys. The
 // press is used up, so that its release cannot choose a reply listed
-// meanwhile.
+// meanwhile or end a movie the next script plays.
 bool Conversation::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button == input::MouseButton::Left && _game.inputClass() == InputClass::Dialog && acceptsSkip()) {
+        _game.useUpLeftPress();
         requestSkip();
         return true;
     }

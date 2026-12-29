@@ -1392,6 +1392,12 @@ bool Game::handleInput(const input::Event &event) {
     if ((event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp) &&
         event.button.button == input::MouseButton::Left) {
         _leftButtonHeld = event.type == input::EventType::MouseButtonDown;
+        // The release of a press used up reaches nothing, whatever has come
+        // on screen meanwhile.
+        if (std::exchange(_leftPressUsedUp, false) && !_leftButtonHeld) {
+            _pointer->setPressed(false);
+            return true;
+        }
     }
     // A minigame hears of every key let go as well, whatever is open over it:
     // the key is no longer held once it closes.
