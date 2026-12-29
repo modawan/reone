@@ -1325,3 +1325,27 @@ TEST_F(ConversationInputTest, a_line_just_shown_holds_no_click_back_from_the_mov
     press();
     release();
 }
+
+TEST_F(ConversationInputTest, return_skips_lines_at_once_and_waits_to_choose_a_reply) {
+    show(linesThenReplies(2));
+    key(input::KeyCode::Return);
+    // A held key skips one line.
+    key(input::KeyCode::Return, true);
+    ASSERT_EQ(2, _listed->entryLoadCount());
+    key(input::KeyCode::Return);
+    ASSERT_TRUE(_listed->listsReplies());
+
+    wait(499);
+    key(input::KeyCode::Return);
+    EXPECT_EQ(0, _listed->chosenReplies());
+    wait(1);
+    key(input::KeyCode::Return);
+    EXPECT_EQ(1, _listed->chosenReplies());
+}
+
+TEST_F(ConversationInputTest, a_number_key_chooses_a_reply_at_once) {
+    show(linesThenReplies(1));
+    key(input::KeyCode::Return);
+    key(input::KeyCode::Key1);
+    EXPECT_EQ(1, _listed->chosenReplies());
+}
