@@ -2333,6 +2333,12 @@ public:
      */
     std::string substituteCustomTokens(std::string str) const;
     /**
+     * As substituteCustomTokens, for conversation and bark text, whose tokens
+     * are those of the player character, or of the companion put in its place,
+     * whoever leads the party.
+     */
+    std::string substituteDialogTokens(std::string str) const;
+    /**
      * An interface string: the talk-table string of strRef resolved as
      * substituteCustomTokens does. Talk-table strings read any other way keep
      * their tokens and {...} notes as written.
