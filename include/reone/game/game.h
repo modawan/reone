@@ -3076,6 +3076,11 @@ private:
      */
     uint64_t _estimatedSaveSize {0};
     std::optional<SaveResult> _lastSaveResult;
+    /**
+     * The state the session was left on by its last save, whose saved modules
+     * have all been parsed; none before the first.
+     */
+    std::shared_ptr<const resource::SaveWorkingState> _parsedWorkingState;
     uint64_t _nextSaveRequestId {1};
     bool _saveInProgress {false};
     bool _transitionInProgress {false};

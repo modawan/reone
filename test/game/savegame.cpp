@@ -302,6 +302,7 @@ struct SaveFixture : Test {
         };
         seams.publish = [this](SaveSlotPackageInput input) {
             packageCommitted.push_back(input.committedWorkingState);
+            packageParsed.push_back(input.parsedWorkingState);
             packageTargets.push_back(input.target);
             packageScreenshots.push_back(std::move(input.screenshot));
             packageLoosePassthrough.push_back(std::move(input.loosePassthrough));
@@ -336,6 +337,7 @@ struct SaveFixture : Test {
     std::vector<std::string> capturedGroups;
     std::vector<SaveMetadataInput> capturedMetadata;
     std::vector<std::shared_ptr<const SaveWorkingState>> packageCommitted;
+    std::vector<std::shared_ptr<const SaveWorkingState>> packageParsed;
     std::vector<SaveSlotDescriptor> packageTargets;
     std::vector<std::optional<ByteBuffer>> packageScreenshots;
     std::vector<std::map<std::string, ByteBuffer>> packageLoosePassthrough;
@@ -710,6 +712,44 @@ TEST_F(SaveFixture, durable_cleanup_pending_is_successfully_adopted) {
     EXPECT_TRUE(game->lastSaveResult()->cleanupPending);
     EXPECT_EQ(1, publishedAdoptions);
     ASSERT_EQ(1, terminalResults.size());
+}
+
+// Each save is told of the state the last one left the game on: the one read
+// back or, for an autosave on the way into a module, the one it was made of. A
+// save that fails changes nothing of that, and a session's end drops it.
+TEST_F(SaveFixture, a_save_is_told_of_the_state_the_last_one_left_the_game_on) {
+    auto save = [this](std::optional<TemplateWorldSave> world = std::nullopt) {
+        SaveRequest request {SaveKind::Developer, 46, "Parsed", false};
+        request.templateWorld = std::move(world);
+        ASSERT_EQ(SaveStatus::Accepted, game->requestSave(std::move(request)).status);
+        TestGameModule::processPendingSave(*game);
+    };
+
+    save();
+    EXPECT_FALSE(packageParsed.back());
+    const auto readBack = committed;
+
+    publicationFailure = true;
+    save();
+    EXPECT_EQ(readBack, packageParsed.back());
+
+    publicationFailure = false;
+    cleanupPending = true;
+    TestGameModule::setSnapshotModuleName(*game, "module_a");
+    committed = TestGameModule::prepareCurrentModuleWorkingState(*game);
+    const auto leaving = committed;
+    TemplateWorldSave world;
+    world.enteringModule = true;
+    save(world);
+    EXPECT_EQ(readBack, packageParsed.back());
+
+    save();
+    EXPECT_EQ(leaving, packageParsed.back());
+
+    std::weak_ptr<const SaveWorkingState> last = committed;
+    committed.reset();
+    game->retireRuntimeSession();
+    EXPECT_TRUE(last.expired());
 }
 
 TEST_F(SaveFixture, retirement_terminalizes_pending_request_without_snapshot) {
