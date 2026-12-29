@@ -135,6 +135,20 @@ public:
 
 } // namespace
 
+TEST(MeshSceneNode, should_leave_cloth_behind_as_a_clip_moves_it_off) {
+    MeshFixture fixture;
+    fixture.addStrand(1, glm::vec3(0.0f));
+    fixture.build();
+    // Half a step over, as cloth is drawn between its last two steps.
+    fixture.node->update(1.5f * kReferenceFrameTime);
+
+    holdNode(*fixture.node, "strand", {.place = {0.5f, 0.0f, 0.0f}});
+    DanglyDrawRecorder pass;
+    fixture.meshNode("strand").render(pass);
+
+    EXPECT_LT(pass.place.x, 0.4f);
+}
+
 TEST(MeshSceneNode, should_render_mesh_with_embedded_diffuse_texture) {
     // given
     MeshFixture fixture;

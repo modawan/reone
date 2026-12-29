@@ -363,7 +363,7 @@ void EmitterSceneNode::rearmSingle() {
         return;
     }
     if (_particles.empty()) {
-        spawnParticle();
+        _spawned = false;
     } else {
         restartParticle(_particles.front());
     }

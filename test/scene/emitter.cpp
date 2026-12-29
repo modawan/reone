@@ -89,7 +89,7 @@ TEST(EmitterSceneNode, looping_model_animation_rearms_single_emitter_after_parti
     test.scene->update(0.1f);
     EXPECT_EQ(1, particlesOf(*single).size());
 
-    test.scene->update(0.0f);
+    test.scene->update(0.01f);
     EXPECT_EQ(1, particlesOf(*single).size());
 }
 
@@ -198,12 +198,9 @@ TEST(EmitterSceneNode, a_looping_clip_detonates_each_time_round) {
     BlastFixture test({{0.05f, "detonate"}});
     test.model->playAnimation("impact", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 
-    // The burst comes in the update after the detonation.
     test.scene->update(0.5f);
-    test.scene->update(0.01f);
     EXPECT_EQ(20, particlesOf(*test.explosion).size());
     test.scene->update(0.75f);
-    test.scene->update(0.01f);
     EXPECT_EQ(40, particlesOf(*test.explosion).size());
 }
 
@@ -684,9 +681,7 @@ TEST(EmitterParticles, and_the_wind_leave_the_games_dice_alone) {
     EXPECT_NE(0.0f, particlesOf(*crooked.bolt).front().origin.x);
 }
 
-// A model's nodes are updated before its animation, so the keys of a frame
-// show on its particles in the next.
-TEST(EmitterParticles, look_as_the_keys_of_the_frame_before_had_them) {
+TEST(EmitterParticles, look_as_the_keys_of_the_frame_have_them) {
     auto clipRoot = std::make_shared<ModelNode>(0, "root", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, nullptr);
     auto clipEmitter = std::make_shared<ModelNode>(1, "emitter", glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), false, clipRoot.get());
     clipEmitter->floatTracks()[ControllerTypes::alphaStart].add(0.0f, 0.25f);
@@ -698,8 +693,6 @@ TEST(EmitterParticles, look_as_the_keys_of_the_frame_before_had_them) {
         auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, lifeExpectancy, 0.0f, {clip}), false);
         fixture.model->playAnimation("dim");
 
-        fixture.scene->update(0.0f);
-        EXPECT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().alpha);
         fixture.scene->update(0.0f);
         EXPECT_FLOAT_EQ(0.25f, particlesOf(*emitter).front().alpha);
     }
@@ -726,50 +719,55 @@ TEST(EmitterParticles, stay_as_they_last_were_for_the_update_they_die_in) {
     EXPECT_TRUE(particlesOf(*emitter).empty());
 }
 
-// The model starts a Single emitter again after its nodes are updated, so the
-// particle is drawn once at its start with the look it had at the end.
-TEST(EmitterParticles, started_again_by_a_looping_clip_keep_their_look_until_the_next_update) {
+TEST(EmitterParticles, started_again_by_a_looping_clip_look_as_at_their_start_at_once) {
     auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     EmitterScene fixture;
     auto source = newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 2.0f, 0.0f, {clip});
     source->rootNode()->children().front()->floatTracks()[ControllerTypes::velocity].add(0.0f, 1.0f);
     auto emitter = fixture.build(source, false);
     fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
-    fixture.scene->update(0.5f);
-    ASSERT_FLOAT_EQ(0.5f, particlesOf(*emitter).front().origin.z);
+    fixture.scene->update(1.0f);
+    ASSERT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().origin.z);
 
-    // The clip comes round when the particle is 1.25 of its 2 seconds old, a
-    // quarter of the way from the middle keys to the last.
-    fixture.scene->update(0.75f);
+    // A quarter of the way from the first keys, at its birth, to the middle
+    // ones, a second later.
+    fixture.scene->update(0.25f);
 
     const auto again = particlesOf(*emitter);
     ASSERT_EQ(1u, again.size());
-    EXPECT_EQ(0.0f, again[0].lifetime);
-    EXPECT_EQ(0.0f, again[0].origin.z);
-    EXPECT_FLOAT_EQ(0.375f, again[0].alpha);
-    fixture.scene->update(0.0f);
-    EXPECT_FLOAT_EQ(1.0f, particlesOf(*emitter).front().alpha);
+    EXPECT_EQ(0.25f, again[0].lifetime);
+    EXPECT_EQ(0.25f, again[0].origin.z);
+    EXPECT_FLOAT_EQ(0.875f, again[0].alpha);
 }
 
-// The clip comes round in an update that has already removed the dead
-// particle, so the new one has not been updated when it is drawn.
 TEST(EmitterParticles, started_again_by_a_looping_clip_once_dead_look_new_at_once) {
     auto clip = newClip("default", 1.0f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
     EmitterScene fixture;
     auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 0.5f, 0.0f, {clip}), false);
     fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
 
-    for (const float dt : {0.25f, 0.25f, 0.25f}) {
-        fixture.scene->update(dt);
+    for (int i = 0; i < 4; ++i) {
+        fixture.scene->update(0.25f);
     }
     ASSERT_TRUE(particlesOf(*emitter).empty());
-    fixture.scene->update(0.5f);
+    // A quarter of its half second of life, halfway to the middle keys.
+    fixture.scene->update(0.125f);
 
     const auto particles = particlesOf(*emitter);
     ASSERT_EQ(1u, particles.size());
-    EXPECT_EQ(0.0f, particles[0].lifetime);
-    EXPECT_EQ(1.0f, particles[0].alpha);
-    EXPECT_EQ(glm::vec3(1.0f, 0.0f, 0.0f), particles[0].color);
+    EXPECT_EQ(0.125f, particles[0].lifetime);
+    EXPECT_FLOAT_EQ(0.75f, particles[0].alpha);
+}
+
+TEST(EmitterParticles, of_a_single_emitter_start_once_when_a_clip_comes_round_in_its_first_update) {
+    EmitterScene fixture;
+    auto clip = newClip("default", 0.05f, 0.0f, "root", nullptr, std::vector<Animation::Event>());
+    auto emitter = fixture.build(newEmitterModel("single", ModelNode::Emitter::UpdateMode::Single, 1.0f, 1.0f, 0.0f, {clip}), false);
+    fixture.model->playAnimation("default", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    fixture.scene->update(0.1f);
+
+    EXPECT_EQ(1u, particlesOf(*emitter).size());
 }
 
 TEST(EmitterParticles, without_a_life_are_seen_once_as_they_start) {
