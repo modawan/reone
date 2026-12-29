@@ -883,6 +883,8 @@ std::shared_ptr<Creature> PartySelection::memberCreature(ISceneGraph &sceneGraph
     creature->setPresentation(presentation);
     creature->setGoodEvil(member.goodEvil());
     creature->loadAppearance();
+    // The view's poses are not in every model. One without them stands idle.
+    creature->updateModelAnimation();
     return creature;
 }
 

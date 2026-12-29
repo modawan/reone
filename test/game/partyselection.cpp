@@ -43,6 +43,10 @@ public:
     static void toggle(PartySelection &selection, int npc) { selection.toggleNpc(npc); }
 
     static void back(PartySelection &selection) { selection.back(); }
+
+    static std::shared_ptr<Creature> memberCreature(const PartySelection &selection, scene::ISceneGraph &graph, const Creature &member) {
+        return selection.memberCreature(graph, member);
+    }
 };
 
 PartySelection &reone::game::TestGameModule::loadPartySelection(Game &game) {
@@ -349,6 +353,24 @@ TEST_F(PartySelectionRules, tsl_allow_cancel_lets_back_leave_the_party_as_it_was
     EXPECT_EQ(Game::Screen::InGame, game->currentScreen());
     EXPECT_FALSE(game->party().isMember(0));
     EXPECT_FALSE(game->party().isMember(1));
+}
+
+// TSL's view plays a companion one of three poses, and G0-T0 has none of them.
+TEST_F(PartySelectionRules, tsl_shows_a_companion_without_the_poses_of_the_view_in_its_pause) {
+    start(GameID::TSL);
+    scene::TestScene shown;
+    EXPECT_CALL(scene.graphs(), get(_)).WillRepeatedly(ReturnRef(*shown.scene));
+    EXPECT_CALL(resources.twoDas(), get(_)).WillRepeatedly(Return(std::shared_ptr<resource::TwoDA>(resource::TwoDA::Builder().build())));
+    EXPECT_CALL(resources.twoDas(), get("appearance"))
+        .WillRepeatedly(Return(std::shared_ptr<resource::TwoDA>(
+            resource::TwoDA::Builder().columns({"modeltype", "race"}).row({"F", "droid"}).build())));
+    EXPECT_CALL(resources.models(), get("droid"))
+        .WillRepeatedly(Return(scene::makeHookedModel(
+            "droid", {}, {graphics::newClip("pause1", 1.0f, 0.0f, "root", graphics::makeNode(0, "root", false, nullptr), {})})));
+
+    const auto droid = PartySelectionTestAccess::memberCreature(*selection, *shown.scene, *game->newCreature());
+
+    EXPECT_EQ("pause1", std::static_pointer_cast<scene::ModelSceneNode>(droid->sceneNode())->activeAnimationName());
 }
 
 TEST_F(PartySelectionRules, back_gives_the_world_back) {
