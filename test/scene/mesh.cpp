@@ -367,6 +367,8 @@ TEST(MeshSceneNode, should_blend_by_its_textures_alpha_unless_that_masks_a_refle
     // given
     MeshFixture fixture;
     fixture.texture->setPixelFormat(PixelFormat::DXT5);
+    // Arbitrary, but below one.
+    fixture.texture->setAlphaMean(0.5f);
     fixture.addMesh(1, "torso_g", "some_texture");
     fixture.build();
     auto &mesh = fixture.meshNode("torso_g");
@@ -383,6 +385,27 @@ TEST(MeshSceneNode, should_blend_by_its_textures_alpha_unless_that_masks_a_refle
 
     // then
     EXPECT_TRUE(mesh.isTransparent());
+}
+
+TEST(MeshSceneNode, should_blend_where_its_texture_is_see_through_however_lit_it_is) {
+    // given
+    MeshFixture fixture;
+    fixture.texture->setPixelFormat(PixelFormat::DXT5);
+    fixture.addMesh(1, "panel", "some_texture");
+    fixture.build(ModelUsage::Room);
+    auto &mesh = fixture.meshNode("panel");
+
+    // The first and last are unlit and fully lit, the middle one is arbitrary.
+    for (float light : {0.0f, 0.5f, 1.0f}) {
+        mesh.setAnimatedValue(ControllerTypes::selfIllumColor, glm::vec3(light));
+
+        fixture.texture->setAlphaMean(1.0f);
+        EXPECT_FALSE(mesh.isTransparent()) << light;
+
+        // Arbitrary, but below one.
+        fixture.texture->setAlphaMean(0.5f);
+        EXPECT_TRUE(mesh.isTransparent()) << light;
+    }
 }
 
 TEST(MeshSceneNode, should_blend_a_hologram_without_a_shadow_and_leave_out_the_meshes_hidden_in_one) {

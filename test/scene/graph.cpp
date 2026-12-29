@@ -126,7 +126,8 @@ struct PassFixture : GraphFixture {
             made->setFeatures(features);
             textures[name] = made;
         };
-        texture("blended", PixelFormat::RGBA8, Texture::Blending::None);
+        // Arbitrary, but below one.
+        addBlendedTexture("blended", 0.5f);
         texture("additive", PixelFormat::RGBA8, Texture::Blending::Additive);
         texture("opaque", PixelFormat::RGB8, Texture::Blending::None);
         ON_CALL(resourceModule.textures(), get(_, _)).WillByDefault([this](const std::string &name, TextureUsage) {
@@ -380,13 +381,8 @@ TEST(SceneGraph, blended_models_are_drawn_doors_first_then_the_rest_then_charact
 
 TEST(SceneGraph, a_rooms_blended_surfaces_are_drawn_by_texture_from_the_most_solid_to_the_least) {
     PassFixture fixture;
-    fixture.textures.at("blended")->setAlphaMean(0.5f);
-    for (const auto &[name, mean] : std::map<std::string, float> {{"faint", 0.1f}, {"solid", 0.9f}}) {
-        auto texture = std::make_shared<Texture>(name, TextureType::TwoDim, Texture::Properties {});
-        texture->setPixelFormat(PixelFormat::RGBA8);
-        texture->setAlphaMean(mean);
-        fixture.textures[name] = texture;
-    }
+    fixture.addBlendedTexture("faint", 0.1f);
+    fixture.addBlendedTexture("solid", 0.9f);
     auto &faint = fixture.addModel("room_faint", ModelUsage::Room, "faint");
     auto &solid = fixture.addModel("room_solid", ModelUsage::Room, "solid");
     auto &middle = fixture.addModel("room_middle", ModelUsage::Room, "blended");

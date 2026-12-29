@@ -46,7 +46,6 @@ set(GRAPHICS_HEADERS
     ${GRAPHICS_INCLUDE_DIR}/imagequad.h
     ${GRAPHICS_INCLUDE_DIR}/keyframetrack.h
     ${GRAPHICS_INCLUDE_DIR}/lipanimation.h
-    ${GRAPHICS_INCLUDE_DIR}/lumautil.h
     ${GRAPHICS_INCLUDE_DIR}/material.h
     ${GRAPHICS_INCLUDE_DIR}/mesh.h
     ${GRAPHICS_INCLUDE_DIR}/meshregistry.h
