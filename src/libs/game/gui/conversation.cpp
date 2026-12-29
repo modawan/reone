@@ -787,7 +787,7 @@ void Conversation::loadEntry(int index, bool start) {
     _replies.clear();
     _autoPickFirstReply = false;
 
-    std::string entryText(_game.substituteCustomTokens(_currentEntry->text));
+    std::string entryText(_game.substituteDialogTokens(_currentEntry->text));
     if (oneLiner) {
         debug("Dialog: finish (one-liner)", LogChannel::GameConversation);
 
@@ -1145,7 +1145,7 @@ void Conversation::loadVoiceOver(const std::string &sound) {
 static float getSpokenTime(const std::string &text, const Game &game) {
     std::string spoken(text);
     if (game.isTSL()) {
-        spoken = game.substituteCustomTokens(spoken);
+        spoken = game.substituteDialogTokens(spoken);
         spoken.erase(0, spoken.find_first_not_of(' '));
         spoken.erase(spoken.find_last_not_of(' ') + 1);
     }
@@ -1310,7 +1310,7 @@ void Conversation::stopVoice() {
 // A reply as listed and logged: its tokens resolved and, in TSL, its leading
 // and trailing spaces trimmed.
 static std::string getParsedReplyText(const Dialog::EntryReply &reply, const Game &game) {
-    std::string text(game.substituteCustomTokens(reply.text));
+    std::string text(game.substituteDialogTokens(reply.text));
     if (game.isTSL()) {
         text.erase(0, text.find_first_not_of(' '));
         text.erase(text.find_last_not_of(' ') + 1);

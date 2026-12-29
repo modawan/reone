@@ -8480,6 +8480,12 @@ std::string Game::substituteCustomTokens(std::string str) const {
     return parseTokens(str, _customTokens, Creature::asCreature(leader), false, hidden);
 }
 
+std::string Game::substituteDialogTokens(std::string str) const {
+    bool hidden = false;
+    const auto player = _party.player();
+    return parseTokens(str, _customTokens, Creature::asCreature(player), false, hidden);
+}
+
 std::string Game::getInterfaceText(int strRef) const {
     return substituteCustomTokens(_services.resource.strings.getText(strRef));
 }
@@ -12649,13 +12655,13 @@ void Game::setBarkBubbleVoice(std::shared_ptr<audio::AudioSource> voice) {
 }
 
 void Game::bark(Object &speaker, int strRef) {
-    const std::string text = getInterfaceText(strRef);
+    const std::string text = substituteDialogTokens(_services.resource.strings.getText(strRef));
     setBarkBubbleText(text, Conversation::spokenLineSeconds(text), speaker.id());
     setBarkBubbleVoice(playBarkSound(speaker, _services.resource.strings.getSound(strRef)));
 }
 
 void Game::bark(int strRef) {
-    const std::string text = getInterfaceText(strRef);
+    const std::string text = substituteDialogTokens(_services.resource.strings.getText(strRef));
     setBarkBubbleText(text, Conversation::spokenLineSeconds(text));
     setBarkBubbleVoice(startBarkVoice(_services.resource.strings.getSound(strRef), std::nullopt));
 }
