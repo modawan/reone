@@ -172,6 +172,10 @@ public:
     const std::vector<AnimationChannel> &channels() const { return _channels; }
     std::optional<std::reference_wrapper<const AnimationChannel>> baseChannel() const;
 
+    /** Changes whenever the clips can have a node elsewhere than before. */
+    uint32_t revision() const { return _revision; }
+    /** Whether a clip has ever moved the node of \p index or one above it. Any other is where the model's file has it. */
+    bool hasMoved(uint32_t index) const { return !_moved.empty() && _moved[index]; }
     /** Works out where the clips have each node on the model, by its index (ModelNode::index). */
     void pose(std::vector<glm::mat4x3> &posed) const;
     /** The same, with the bone of the index turned by \p turn. */
@@ -219,6 +223,8 @@ private:
     std::vector<AnimationChannel> _channels;
     BlendMode _blendMode {BlendMode::Single};
     bool _skipTransitions {false};
+    uint32_t _revision {0};
+    std::vector<bool> _moved; /**< by the index of the node; see hasMoved */
 
     /**
      * The nodes that clips have moved, but for those that a base clip in full
@@ -240,6 +246,8 @@ private:
     void moveOn(AnimationChannel &channel, float dt);
     /** Finds what the clips key that have come to show. */
     void findTracks();
+    /** Notes the nodes that \p tracks move, and those below them. */
+    void noteMoved(const ClipTracks &tracks);
     /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
     void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
     /** The place in _values of a value of the part at \p node, which is added there if no clip has keyed it before. */

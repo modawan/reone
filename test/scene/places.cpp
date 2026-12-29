@@ -138,17 +138,22 @@ TEST(Places, a_hand_and_all_that_is_in_it_go_with_the_body_before_the_next_updat
     fixture.expectAllAt(kReachingHandOnBody);
 }
 
-// Out of view a model keeps the pose it had.
-TEST(Places, a_hand_out_of_view_goes_with_the_body_in_the_pose_it_had) {
+TEST(Places, a_hand_out_of_view_is_where_a_clip_has_it) {
     ArmedBody fixture;
     fixture.body->setCulled(true);
 
     fixture.reach();
-    fixture.expectAllAt(kRestingHandOnBody);
+    fixture.expectAllAt(kReachingHandOnBody);
     fixture.body->setLocalTransform(glm::translate(glm::vec3(-4.0f, 5.0f, 6.0f)));
-    fixture.expectAllAt(kRestingHandOnBody);
+    fixture.expectAllAt(kReachingHandOnBody);
+}
 
-    fixture.body->setCulled(false);
+TEST(Places, a_hand_no_clip_holds_any_more_stays_where_the_last_one_left_it) {
+    ArmedBody fixture;
+    fixture.reach();
+    fixture.body->removeAnimation("reach");
+    fixture.expectAllAt(kReachingHandOnBody);
+
     fixture.body->update(kReferenceFrameTime);
     fixture.expectAllAt(kReachingHandOnBody);
 }
@@ -227,6 +232,30 @@ TEST(Places, what_hangs_from_a_looking_head_turns_with_it_in_view_or_not) {
         const auto turned = glm::angleAxis(-glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
         EXPECT_LT(glm::distance(neck + turned * hat, mask->findHook("hat").origin()), 1e-3f) << (culled ? "out of view" : "in view");
     }
+}
+
+// The bone is another node of the new model, and what that model's file refers
+// to is placed as soon as the model is made.
+TEST(Places, a_new_model_has_only_its_own_looking_bone_turned) {
+    TestScene test;
+    const auto bag = makeHookedModel("bag", {});
+    EXPECT_CALL(test.resourceModule.models(), get("bag")).WillRepeatedly(testing::Return(bag));
+    auto body = test.scene->newModel(makeHookedModel("body", {{"neck", glm::vec3(0.0f, 0.0f, 1.5f)}}), ModelUsage::Creature);
+    ASSERT_TRUE(body->beginLookAt("neck", 80.0f, 30.0f, false));
+    body->setLookAtPoint(glm::vec3(10.0f, 10.0f, 1.5f));
+    for (int frame = 0; frame < 120; ++frame) {
+        body->update(kReferenceFrameTime);
+    }
+    const glm::vec3 packPlace(0.0f, -0.5f, 1.0f);
+    const auto other = makeHookedModel("other", {{"pack", packPlace}, {"neck", glm::vec3(0.0f, 0.0f, 1.75f)}});
+    auto reference = std::make_shared<ModelNode::Reference>();
+    reference->modelName = "bag";
+    other->getNodeByName("pack")->setReference(std::move(reference));
+
+    body->setModel(other);
+
+    expectAt(glm::translate(packPlace), hungModels(*body).at(0)->absoluteTransform(), "the bag");
+    EXPECT_GT(body->findHook("neck").transform()[1].x, 0.5f) << "the head is still turned";
 }
 
 TEST(Places, a_worn_head_looks_from_where_a_clip_has_the_neck) {

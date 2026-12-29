@@ -175,12 +175,24 @@ void ModelSceneNode::forEachModel(FunctionRef<void(const ModelSceneNode &)> visi
     }
 }
 
+const glm::mat4x3 *ModelSceneNode::posedNode(uint32_t index) const {
+    if (!_lookAt && !_clips->hasMoved(index)) {
+        return nullptr;
+    }
+    if (_posed.empty() || _posedRevision != _clips->revision()) {
+        pose();
+    }
+    return &_posed[index];
+}
+
 glm::mat4 ModelSceneNode::nodeTransformOnModel(uint32_t index) const {
-    return _posed.empty() ? _model->nodes()[index]->absoluteTransform() : glm::mat4(_posed[index]);
+    const auto posed = posedNode(index);
+    return posed ? glm::mat4(*posed) : _model->nodes()[index]->absoluteTransform();
 }
 
 glm::mat4 ModelSceneNode::nodeTransformOnModelInverse(uint32_t index) const {
-    return _posed.empty() ? _model->nodes()[index]->absoluteTransformInverse() : glm::affineInverse(glm::mat4(_posed[index]));
+    const auto posed = posedNode(index);
+    return posed ? glm::affineInverse(glm::mat4(*posed)) : _model->nodes()[index]->absoluteTransformInverse();
 }
 
 glm::mat4 ModelSceneNode::nodeTransform(uint32_t index) const {
@@ -193,7 +205,7 @@ glm::mat4 ModelSceneNode::nodeTransformInverse(uint32_t index) const {
 
 glm::mat4 ModelSceneNode::nodeTransformOnParent(uint32_t index) const {
     const ModelNode &node = *_model->nodes()[index];
-    if (_posed.empty()) {
+    if (!posedNode(index)) {
         return node.localTransform();
     }
     if (!node.parent()) {
@@ -235,12 +247,10 @@ void ModelSceneNode::moveLooks(float dt) {
         const glm::mat4 place {absoluteTransform()};
         const auto turn = [this, dt, &place](const NodePose &shown, const glm::mat4 &parent) { return _lookAt->turn(dt, shown, place * parent); };
         _clips->pose(_posed, _lookingNode, turn);
+        _posedRevision = _clips->revision();
         if (_lookAt->isOver()) {
             _lookAt.reset();
         }
-    } else if (!_culled && !_clips->channels().empty()) {
-        // Only what is in view is posed.
-        _clips->pose(_posed);
     }
     for (const auto &below : _below) {
         if (auto *model = below.model()) {
@@ -655,9 +665,6 @@ void ModelSceneNode::resumeAnimation() {
 
 void ModelSceneNode::setAnimationTime(float time) {
     _clips->setTime(time);
-    if (!_culled && !_clips->channels().empty()) {
-        pose();
-    }
 }
 
 void ModelSceneNode::setAnimationSpeed(const std::string &name, float speed) {
@@ -778,7 +785,9 @@ void ModelSceneNode::setAnimatedValue(uint32_t node, ControllerType type, const 
     _parts[partAt(node)]->setAnimatedValue(type, value);
 }
 
-void ModelSceneNode::pose() {
+void ModelSceneNode::pose() const {
+    R_PROFILE_ZONE("ModelSceneNode::pose");
+    _posedRevision = _clips->revision();
     if (!_lookAt) {
         _clips->pose(_posed);
         return;
@@ -803,11 +812,9 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
 
     _clips = std::make_unique<ClipPlayer>(*_model, static_cast<IClipHost &>(*this));
 
-    buildParts();
-    computeAABB();
-
     // A look carries over, turned as it was, to a model with its bone, and
-    // ends on one without.
+    // ends on one without. It is settled before the model's size asks where
+    // what is on it stands.
     if (_lookAt) {
         if (const auto bone = _model->getNodeByName(lookingBone)) {
             _lookingNode = bone->index();
@@ -815,6 +822,9 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
             _lookAt.reset();
         }
     }
+
+    buildParts();
+    computeAABB();
 }
 
 } // namespace scene
