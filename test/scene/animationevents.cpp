@@ -21,6 +21,7 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/camera.h"

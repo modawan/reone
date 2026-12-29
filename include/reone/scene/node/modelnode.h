@@ -17,11 +17,9 @@
 
 #pragma once
 
-#include <span>
-
 #include "reone/graphics/modelnode.h"
-#include "reone/graphics/types.h"
 
+#include "../cliphost.h"
 #include "../types.h"
 
 namespace reone {
@@ -42,12 +40,6 @@ namespace scene {
 
 class ISceneGraph;
 class ModelSceneNode;
-
-/** The values that clips key on a part besides its transform, by their controllers. */
-struct AnimatedKeys {
-    std::span<const graphics::ControllerType> floats;
-    std::span<const graphics::ControllerType> vectors;
-};
 
 /** A part of a model at one of its nodes. It has no place of its own: it is where its model has the node. */
 class ModelNodeSceneNode : boost::noncopyable {

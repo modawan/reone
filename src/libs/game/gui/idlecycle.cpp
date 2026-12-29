@@ -21,6 +21,7 @@
 
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/node/model.h"
 #include "reone/system/randomutil.h"
 

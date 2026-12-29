@@ -24,14 +24,13 @@
 #include <utility>
 #include <vector>
 
-#include "reone/graphics/animation.h"
-#include "reone/graphics/lipanimation.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/types.h"
 #include "reone/system/functionref.h"
 
 #include "../animeventlistener.h"
 #include "../animproperties.h"
+#include "../cliphost.h"
 #include "../node.h"
 #include "../types.h"
 
@@ -39,6 +38,8 @@ namespace reone {
 
 namespace graphics {
 
+class Animation;
+class LipAnimation;
 class ModelNode;
 class Texture;
 
@@ -46,20 +47,17 @@ class Texture;
 
 namespace scene {
 
+class ClipPlayer;
 class EmitterSceneNode;
 class Hook;
 class LightSceneNode;
 class MeshSceneNode;
 class ModelNodeSceneNode;
+struct AnimationChannel;
+struct NodePose;
 
-class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode> {
+class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode>, private IClipHost {
 public:
-    enum class AnimationBlendMode {
-        Single,
-        Blend,
-        Overlay
-    };
-
     /**
      * How the model looks under Force Sight: grey, grey and see-through, or
      * glowing in its glow colour.
@@ -98,13 +96,6 @@ public:
         const MeshSceneNode *mesh {nullptr};
     };
 
-    /** A node's place, turn and size, as its parent has them. */
-    struct NodePose {
-        glm::vec3 translation {0.0f};
-        glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
-        float scale {1.0f};
-    };
-
     /** What is below a model: a part of it, or what hangs from it. Exactly one of the two is set. */
     struct Below {
         ModelNodeSceneNode *part {nullptr};
@@ -113,64 +104,6 @@ public:
 
         /** What hangs there, if it is a model, or null. */
         ModelSceneNode *model() const;
-    };
-
-    /** The tracks of a node's transform in a clip, each null if the clip has none. */
-    struct NodeTracks {
-        uint32_t node {0}; /**< by its index (ModelNode::index) */
-        const graphics::AnimationTree::Track *position {nullptr};
-        const graphics::AnimationTree::Track *orientation {nullptr};
-        const graphics::AnimationTree::Track *scale {nullptr};
-    };
-
-    /** The track of a value a clip keys on a part besides its transform. */
-    struct ValueTrack {
-        uint32_t value {0}; /**< by its place among the model's animated values */
-        const graphics::AnimationTree::Track *track {nullptr};
-    };
-
-    /** What a clip keys on the model. */
-    struct ClipTracks {
-        std::vector<NodeTracks> nodes; /**< by ascending index */
-        std::vector<ValueTrack> values;
-    };
-
-    struct AnimationChannel {
-        std::shared_ptr<graphics::Animation> anim;
-        std::shared_ptr<graphics::LipAnimation> lipAnim;
-        AnimationProperties properties;
-        float time {0.0f};
-        bool startEventsDue {false}; /**< the channel has yet to move, and passes the events at the end it starts from when it does */
-        std::optional<ClipTracks> tracks; /**< found when the clip first poses the model */
-        bool freeze {false};     /**< channel time is not to be updated */
-        bool transition {false}; /**< blending in from where the nodes stood */
-        bool finished {false};   /**< finished channels will be erased from the queue */
-        float weight {0.0f};     /**< how far the channel has come in, from none before it first moves to in full; a layer mixes by it over what the base clips move */
-        float left {1.0f};       /**< how much of the way from where they stood the nodes the channel pulls have yet to go */
-        float wayTime {0.0f};    /**< the time of the clip by which those nodes pick their way round */
-
-        AnimationChannel(std::shared_ptr<graphics::Animation> anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties) :
-            anim(std::move(anim)),
-            lipAnim(std::move(lipAnim)),
-            properties(std::move(properties)) {
-            startAt(this->properties.startTime);
-        }
-
-        bool isLayer() const { return (properties.flags & AnimationFlags::layer) != 0; }
-        /** Whether the channel has moved since it was made, and so shows. */
-        bool shows() const { return weight > 0.0f || left < 1.0f; }
-
-        /**
-         * Puts the channel at a time from its start, a looping one's taken
-         * round its length. At none it starts from its start, which is its end
-         * when it plays backwards, and passes the events there when it first
-         * moves.
-         */
-        void startAt(float startTime);
-        /** Has the nodes it pulls start from where they stand now. */
-        void startPull();
-        /** Its time \p dt seconds on, and whether a loop runs past an end on the way. */
-        std::pair<float, bool> timeAfter(float dt) const;
     };
 
     ModelSceneNode(
@@ -189,7 +122,6 @@ public:
     void renderAABB(IRenderPass &pass);
 
     void computeAABB();
-    void signalEvent(const std::string &name);
 
     /**
      * Prewarm every continuous emitter in this model, so a scene that is shown
@@ -386,15 +318,14 @@ public:
 
     bool isAnimationPlaying(const std::string &name) const;
 
-    size_t animationChannelCount() const { return _animChannels.size(); }
+    size_t animationChannelCount() const;
 
     bool isAnimationFinished() const;
 
     std::string activeAnimationName() const;
 
-    const std::vector<AnimationChannel> &animationChannels() const {
-        return _animChannels;
-    }
+    /** The clips that play, the layers first and the newest leading. They go when the model shows another (setModel). */
+    const std::vector<AnimationChannel> &animationChannels() const;
 
     /** The front channel under any layers, if there is one. */
     std::optional<std::reference_wrapper<const AnimationChannel>> baseAnimationChannel() const;
@@ -549,43 +480,7 @@ private:
      */
     std::vector<glm::mat4x3> _posed;
 
-    // Animation
-
-    /**
-     * Layers lead the channels, newest first; the rest are the base channels,
-     * which the blend mode describes.
-     */
-    std::vector<AnimationChannel> _animChannels;
-    AnimationBlendMode _animBlendMode {AnimationBlendMode::Single};
-    bool _skipTransitions {false};
-
-    /**
-     * Where a node stood when the clips that move it last changed: beneath the
-     * layers if a base clip has ever moved it, and otherwise where the lowest
-     * layer that stayed had it, or the last to go left it.
-     */
-    struct StoodNode {
-        uint32_t node {0}; /**< by its index (ModelNode::index) */
-        bool base {false}; /**< a base clip has moved it */
-        NodePose pose;
-    };
-
-    /** A value besides the transform that a clip has keyed on a part (ModelNodeSceneNode::animatedKeys), and what it was, as StoodNode has it for a node. */
-    struct AnimatedValue {
-        uint32_t part {0}; /**< by its place among the model's parts */
-        graphics::ControllerType type {0};
-        bool base {false};   /**< a base clip has changed it */
-        glm::vec3 stood {0.0f};
-    };
-
-    /**
-     * The nodes that clips have moved, but for those that a base clip in full
-     * moves. Any other stands as the model has it.
-     */
-    std::vector<StoodNode> _stood;
-    std::vector<AnimatedValue> _values;
-
-    // END Animation
+    std::unique_ptr<ClipPlayer> _clips; /**< never null */
 
     // Head look-at
 
@@ -637,75 +532,24 @@ private:
     void moveLooks(float dt);
     void moveParts(float dt);
 
-    // Animation
-
-    /** A node or a value as clips are laid over it. */
-    template <class Value>
-    struct Slot;
-    using NodeSlots = std::vector<Slot<NodePose>>;
-    using ValueSlots = std::vector<Slot<glm::vec3>>;
-
-    /**
-     * Turns a bone from how the clips have it, on its parent, which is at a place
-     * on the model. It is asked in the midst of a pose, so it can't ask a model
-     * where something is.
-     */
-    using BoneTurn = FunctionRef<NodePose(const NodePose &shown, const glm::mat4 &parent)>;
-
-    /** Plays \p anim as a layer over the base channels. */
-    void playLayer(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
-    /** Plays \p anim in the base channels, under the layers. */
-    void playBase(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
-    /** The number of layers leading the channels. */
-    size_t layerCount() const;
-    /** Takes out the channels that \p goes picks. Whether there were any. */
-    bool eraseChannels(FunctionRef<bool(const AnimationChannel &)> goes);
-
-    /** Moves the clips on, and has the model's state follow: what they key, the values and where nodes stood. Places are for pose. */
-    void updateAnimations(float dt);
-    void updateAnimationChannel(AnimationChannel &channel, float dt);
-    void rearmSingleEmitters(const std::string &animationRoot);
-    /** Finds what the clips key that have come to show. */
-    void findTracks();
-    /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
-    void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
-    /** The place in _values of a value of a part, which is added there if no clip has keyed it before. */
-    uint32_t valueIndex(uint32_t part, graphics::ControllerType type);
-
-    /**
-     * Notes where the nodes and values that clips have moved stand, for what
-     * moves them next to start from. Call it before the clips change; \p goes
-     * picks those that go, start over or change places.
-     */
-    void settle(FunctionRef<bool(const AnimationChannel &)> goes);
-    /** Lets go of where nodes stood that a base clip now has in full. */
-    void dropStood();
-    /** Sets the values of the parts as the clips have them now. */
-    void setValues();
     /** Poses the nodes as the clips have them now, a looking bone as it was last turned. */
     void pose();
-    /** Works out where the clips have each node on the model. */
-    void poseNodes(std::vector<glm::mat4x3> &posed) const;
-    /** The same, with the bone of the index turned by \p turn. */
-    void poseNodes(std::vector<glm::mat4x3> &posed, uint32_t bone, BoneTurn turn) const;
-    /** Every node where it stood. The next call reuses what it returns, as the one for values does. */
-    NodeSlots &standingNodes() const;
-    ValueSlots &standingValues() const;
-    void layBaseClips(NodeSlots &nodes) const;
-    /** Lays what a clip keys over what is there, and with \p note notes that as where it stands. Whether it moved the model's root. */
-    bool layNodes(const AnimationChannel &clip, NodeSlots &nodes, bool note) const;
-    void layValues(const AnimationChannel &clip, ValueSlots &values, bool note) const;
-
-    static AnimationBlendMode getAnimationBlendMode(int flags);
-
-    // END Animation
-
     /**
      * Turns the look by \p dt seconds. \p shown is how the clips have the bone
      * on its parent, which stands at \p parent in the world. Gives how the bone
      * is posed with the look, and ends one that has let go of it.
      */
     NodePose turnLook(float dt, const NodePose &shown, const glm::mat4 &parent);
+
+    // IClipHost
+
+    void onClipEvent(const std::string &name) override;
+    void onClipLooped(const std::string &root) override;
+    AnimatedKeys animatedKeys(uint32_t node) const override;
+    glm::vec3 animatedValue(uint32_t node, graphics::ControllerType type) const override;
+    void setAnimatedValue(uint32_t node, graphics::ControllerType type, const glm::vec3 &value) override;
+
+    // END IClipHost
 };
 
 } // namespace scene
