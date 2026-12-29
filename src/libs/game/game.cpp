@@ -3636,6 +3636,7 @@ void Game::retireRuntimeSession() {
         cancelled.message = "Runtime session retired before save execution";
         finalizeSaveRequest(request, std::move(cancelled));
     }
+    _parsedWorkingState.reset();
     ++_runtimeSessionGeneration;
     // What was read ahead for a load the session did not finish is let go.
     _services.resource.models.endPreparation();

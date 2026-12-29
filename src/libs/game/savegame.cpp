@@ -745,7 +745,8 @@ SaveResult Game::publishSave(
              " E3e complete; preparing durable publication",
          LogChannel::Game);
 
-    package.committedWorkingState = std::move(workingState);
+    package.committedWorkingState = workingState;
+    package.parsedWorkingState = _parsedWorkingState;
     package.saveWide = std::move(*wideResult.snapshot);
     package.target = saveTarget(request);
     package.screenshot = std::move(screenshot);
@@ -772,6 +773,8 @@ SaveResult Game::publishSave(
                 published.error, published.message, published.publishedSlot,
                 published.durable, published.cleanupPending};
     }
+
+    _parsedWorkingState = enteringModule ? std::move(workingState) : published.committedWorkingState;
 
     // An autosave written on the way into a module leaves the session on the
     // working state the transition goes on to adopt, and fills its share of
