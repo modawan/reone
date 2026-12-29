@@ -989,6 +989,36 @@ TEST(SavedAction, active_forced_move_preserves_absolute_world_time) {
     EXPECT_EQ(std::get<int32_t>(exported->parameters[12].payload), 12345);
 }
 
+// The saved identifier of an area need not be the one it has in the game. A
+// restored walk, to an object or to a point, is in the area it was saved in,
+// and says so when it is saved again.
+TEST(SavedAction, restored_walk_is_saved_again_in_its_area) {
+    TestEngine &engine = testEngine();
+    StubConsole console;
+    Game game(GameID::TSL, "", engine.options(), engine.services(), console);
+    auto area = game.newArea();
+    auto target = game.newCreature();
+    const uint32_t savedAreaId = area->id() + 1000;
+    registerModuleIdentity(game, savedAreaId, area);
+    registerModuleIdentity(game, target->id(), target);
+    for (bool toObject : {true, false}) {
+        SCOPED_TRACE(toObject);
+        auto saved = moveToPointAction(savedAreaId, glm::vec3(8.0f), 1, 0.0f, 4, 12345);
+        auto record = SavedActionRecord::fromGff(*saved, savedRuntimeIdentityContext());
+        if (toObject) {
+            record.parameters[4].payload = SavedObjectReference::fromSerializedId(target->id(), savedRuntimeIdentityContext());
+        }
+        ASSERT_TRUE(record.bindObjectReferences(game));
+        auto runtime = record.toRuntimeAction(game);
+        ASSERT_EQ(std::dynamic_pointer_cast<MoveToObjectAction>(runtime) != nullptr, toObject);
+
+        auto again = runtime->saveFacingState();
+
+        ASSERT_TRUE(again);
+        EXPECT_EQ(std::get<SavedObjectReference>(again->parameters[3].payload).id, area->id());
+    }
+}
+
 TEST(SavedAction, forced_move_deadline_round_trips_across_a_day_boundary) {
     // Split the absolute deadline into a saved day/time pair and reconstruct it
     // without loss, including deadlines beyond a day boundary.

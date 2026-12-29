@@ -6409,6 +6409,34 @@ TEST(CreatureBlockedByCreature, a_forced_move_to_a_point_past_a_creature_runs_to
     EXPECT_NEAR(walker->position().x, destination.x, 0.1f);
 }
 
+// A forced move that was under way when its area was left, or the game saved,
+// ends as any other once it is out of time: the walker is put down where the
+// move was to take it.
+TEST(CreatureBlockedByCreature, a_restored_forced_move_out_of_time_puts_the_walker_down_at_its_end) {
+    BlockedDoorFixtureBase fixture;
+    testSceneGraph(fixture.engine);
+    auto walker = fixture.addCreature("");
+    const glm::vec3 destination {6.0f, 0.0f, 0.0f};
+    auto move = fixture.game.newAction<MoveToLocationAction>(std::make_shared<Location>(destination, 0.0f), false, true, 30.0f);
+    TestGameModule::setAreaRuntimeStraightPath(*walker, fixture.area->pathfinder(), destination);
+    move->execute(move, *walker, 0.0f);
+    auto record = move->saveFacingState();
+    ASSERT_TRUE(record);
+    const auto graph = SerializedIdentityContext::moduleGraph("test-module");
+    const uint32_t savedAreaId = fixture.area->id() + 1000;
+    fixture.game.registerSavedObjectIdentity(savedAreaId, fixture.area, graph);
+    record->parameters[3].payload = SavedObjectReference::fromSerializedId(savedAreaId, graph);
+    ASSERT_TRUE(record->bindObjectReferences(fixture.game));
+    auto restored = record->toRuntimeAction(fixture.game);
+    ASSERT_TRUE(restored);
+    TestGameModule::advanceWorldTime(fixture.game, 31.0f);
+
+    restored->execute(restored, *walker, 0.0f);
+
+    EXPECT_TRUE(restored->isCompleted());
+    EXPECT_NEAR(walker->position().x, destination.x, 0.1f);
+}
+
 // A forced move to the point the walker already stands on ends at once, even
 // right after an earlier walk was ended by a creature in the way.
 TEST(CreatureBlockedByCreature, a_forced_move_to_where_the_walker_stands_ends_after_a_walk_a_creature_ended) {
