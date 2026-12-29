@@ -1504,6 +1504,13 @@ void Module::deliverDestruction(const std::shared_ptr<Object> &target, bool keep
             item->announceLoss(true);
         }
     }
+    // Nothing of the module has shown before the party has arrived, so what
+    // goes by then leaves no body: there is nothing to fade and no corpse to
+    // keep.
+    if (_game.isArrivalPending()) {
+        target->setKeepCorpse(false);
+        target->setDeleteNoFade(true);
+    }
     _area->destroyObject(*target);
 }
 

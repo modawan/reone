@@ -370,7 +370,9 @@ private:
     void deliverSafeProjectile(const SavedEventRecord &event);
     /**
      * Destroys the target. A destruction a script did not order takes the
-     * death fade; \p keepsCallerFade keeps the fade the script set.
+     * death fade; \p keepsCallerFade keeps the fade the script set. While the
+     * party's arrival is still to come, the target leaves no body whatever
+     * its fade.
      */
     void deliverDestruction(const std::shared_ptr<Object> &target, bool keepsCallerFade);
     void deliverBodyBag(const SavedBodyBag &spawn, Area &area);

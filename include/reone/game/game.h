@@ -1307,6 +1307,12 @@ public:
      * the loading picture; input and command files wait for the load's end.
      */
     bool isTransitionPending() const { return _transition || _load; }
+    /**
+     * Whether the party's arrival in the module is still to come: it is being
+     * built, or its first live frame is not over. Nothing of the module has
+     * shown yet.
+     */
+    bool isArrivalPending() const { return static_cast<bool>(_fadeArrival); }
 
     /**
      * Load a savegame. The slot is the durable identity discovered by
