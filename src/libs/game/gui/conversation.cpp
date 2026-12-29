@@ -1570,8 +1570,7 @@ bool Conversation::handleKeyDown(const input::KeyEvent &event) {
     }
     const auto index = static_cast<size_t>(code - key1);
     if (index < listedReplyCount()) {
-        _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
-        pickReply(static_cast<int>(index));
+        pickReplyByKey(static_cast<int>(index));
     }
     return true;
 }
@@ -1580,14 +1579,22 @@ std::shared_ptr<ListBox> Conversation::replyList() const {
     return nullptr;
 }
 
-// The selected row's reply is chosen with the click sound.
+// The reply is chosen with the click sound. A row the mouse holds pressed
+// meanwhile is given up, so that letting go chooses no reply listed later.
+void Conversation::pickReplyByKey(int index) {
+    if (_game.isLeftButtonHeld()) {
+        _gui->clearSelection();
+    }
+    _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
+    pickReply(index);
+}
+
 void Conversation::pickSelectedReply() {
     const auto list = replyList();
     if (!list || list->selectedItemIndex() == -1) {
         return;
     }
-    _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
-    pickReply(std::stoi(list->getItemAt(list->selectedItemIndex()).tag));
+    pickReplyByKey(std::stoi(list->getItemAt(list->selectedItemIndex()).tag));
 }
 
 // The list moves its selection as an arrow key moves any list's, and the

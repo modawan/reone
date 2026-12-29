@@ -1349,3 +1349,22 @@ TEST_F(ConversationInputTest, a_number_key_chooses_a_reply_at_once) {
     key(input::KeyCode::Key1);
     EXPECT_EQ(1, _listed->chosenReplies());
 }
+
+TEST_F(ConversationInputTest, a_button_held_since_the_replies_before_chooses_no_reply) {
+    auto dialog = linesThenReplies(1);
+    // The line the replies lead to lists them again.
+    dialog->entries[1].replies = dialog->entries[0].replies;
+    show(dialog);
+    key(input::KeyCode::Return);
+    wait(500);
+    press();
+    key(input::KeyCode::Key1);
+    key(input::KeyCode::Return);
+    ASSERT_TRUE(_listed->listsReplies());
+    ASSERT_EQ(1, _listed->chosenReplies());
+
+    release();
+    frame();
+
+    EXPECT_EQ(1, _listed->chosenReplies());
+}
