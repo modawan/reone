@@ -19,6 +19,8 @@ set(SCENE_SOURCE_DIR ${CMAKE_SOURCE_DIR}/src/libs/scene)
 set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/animeventlistener.h
     ${SCENE_INCLUDE_DIR}/animproperties.h
+    ${SCENE_INCLUDE_DIR}/cliphost.h
+    ${SCENE_INCLUDE_DIR}/clipplayer.h
     ${SCENE_INCLUDE_DIR}/collision.h
     ${SCENE_INCLUDE_DIR}/di/module.h
     ${SCENE_INCLUDE_DIR}/di/services.h
@@ -52,6 +54,7 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/windproperties.h)
 
 set(SCENE_SOURCES
+    ${SCENE_SOURCE_DIR}/clipplayer.cpp
     ${SCENE_SOURCE_DIR}/di/module.cpp
     ${SCENE_SOURCE_DIR}/drawdebug.cpp
     ${SCENE_SOURCE_DIR}/graph.cpp

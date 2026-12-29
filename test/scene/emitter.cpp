@@ -5,6 +5,7 @@
 #include "reone/graphics/particles.h"
 #include "reone/graphics/texture.h"
 #include "reone/gui/sceneinitializer.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/emitter.h"

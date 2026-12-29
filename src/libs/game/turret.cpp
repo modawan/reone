@@ -41,6 +41,7 @@
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/layouts.h"
 #include "reone/resource/provider/models.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"

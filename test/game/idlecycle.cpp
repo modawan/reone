@@ -20,6 +20,7 @@
 #include "reone/game/gui/idlecycle.h"
 #include "reone/graphics/animation.h"
 #include "reone/graphics/model.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/node/model.h"
 
 #include "../fixtures/scene.h"

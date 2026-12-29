@@ -28,6 +28,7 @@
 #include "reone/resource/di/module.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/resources.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/di/module.h"
 #include "reone/scene/graphs.h"
 #include "reone/system/clock.h"

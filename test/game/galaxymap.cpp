@@ -27,6 +27,7 @@
 #include "reone/gui/control/button.h"
 #include "reone/gui/control/label.h"
 #include "reone/resource/2da.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/hook.h"
 #include "reone/game/script/routines.h"

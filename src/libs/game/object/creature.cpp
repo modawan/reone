@@ -132,6 +132,7 @@
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
 #include "reone/resource/strings.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/drawdebug.h"
 #include "reone/scene/graphs.h"
@@ -3665,7 +3666,7 @@ void Creature::animateFireAndForget(float dt) {
 // Keeps the lip sync of a line still being spoken on top of a newly started layer.
 static void keepHeadTalkOnTop(ModelSceneNode &model, const std::string &headTalk) {
     const auto &channels = model.animationChannels();
-    auto speaking = std::find_if(channels.begin(), channels.end(), [&headTalk](const ModelSceneNode::AnimationChannel &channel) {
+    auto speaking = std::find_if(channels.begin(), channels.end(), [&headTalk](const AnimationChannel &channel) {
         return channel.lipAnim && !channel.finished && channel.anim->name() == headTalk;
     });
     if (speaking != channels.end()) {

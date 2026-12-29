@@ -93,6 +93,7 @@
 #include "reone/resource/layout.h"
 #include "reone/resource/parser/gff/are.h"
 #include "reone/resource/provider/2das.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
 #include "reone/scene/node/light.h"
@@ -3106,7 +3107,7 @@ TEST(Creature, should_not_restart_a_stopped_line_across_a_model_swap) {
 
     speaker->changeAppearance(1);
 
-    const auto restarted = std::count_if(channels.begin(), channels.end(), [&newTalk](const auto &channel) {
+    const auto restarted = std::ranges::count_if(node->animationChannels(), [&newTalk](const auto &channel) {
         return channel.anim == newTalk;
     });
     EXPECT_EQ(restarted, 0);

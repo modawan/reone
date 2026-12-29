@@ -27,6 +27,7 @@
 #include "reone/graphics/lipanimation.h"
 #include "reone/graphics/mesh.h"
 #include "reone/gui/sceneinitializer.h"
+#include "reone/scene/clipplayer.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/hook.h"
@@ -2635,6 +2636,17 @@ TEST(ModelSceneNode, should_play_a_clip_of_another_model_at_a_scale_of_zero) {
     ASSERT_EQ(1ll, node->animationChannels().size());
     EXPECT_EQ(stunt, node->animationChannels().front().anim);
     EXPECT_NEAR(0.0f, rootX(*node), 1e-5);
+}
+
+// A model left without a clip starts its own, at its chain's scale for it.
+TEST(ModelSceneNode, should_start_its_default_clip_at_the_scale_of_its_chain) {
+    TestScene test;
+    auto node = test.scene->newModel(newScaledModel("body", {}, 3.0f, newScaledModel("super", {newMovingClip("default")}, 1.0f)), ModelUsage::Creature);
+
+    node->update(0.0f);
+    node->update(0.5f);
+
+    EXPECT_NEAR(1.5f, rootX(*node), 1e-5);
 }
 
 TEST(ModelSceneNode, should_keep_lip_animation_alive_for_channel_lifetime) {
