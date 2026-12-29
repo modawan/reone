@@ -21,6 +21,7 @@
 #include "reone/game/action/wait.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/dialog.h"
+#include "reone/game/modulesnapshot.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/module.h"
@@ -32,13 +33,16 @@
 #include "reone/game/types.h"
 #include "reone/gui/gui.h"
 #include "reone/resource/dialog.h"
+#include "reone/resource/format/gffreader.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/layout.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/model.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/executionstate.h"
 #include "reone/script/program.h"
+#include "reone/system/stream/memoryinput.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -116,6 +120,12 @@ std::shared_ptr<Gff> savedWaitAction() {
  * built into came off disk.
  */
 struct EntryLifecycleFixture : TestWithParam<GameID> {
+    /** A test runs in the engine the binary shares, unless it brings \p own. */
+    explicit EntryLifecycleFixture(std::unique_ptr<TestEngine> own = nullptr) :
+        ownEngine(std::move(own)),
+        engine(ownEngine ? *ownEngine : testEngine()) {
+    }
+
     void SetUp() override {
         // These tests are about which scripts a load dispatches, not about
         // what it draws. The engine fixture is shared, so the render setting
@@ -295,9 +305,13 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
         engine.options().graphics.sceneRender = sceneRenderWas;
     }
 
-    TestEngine &engine {testEngine()};
+    // Outlives everything built on it.
+    std::unique_ptr<TestEngine> ownEngine;
+    TestEngine &engine;
     bool sceneRenderWas {true};
     StubConsole console;
+    // Outlives the game, whose models stand in it.
+    std::unique_ptr<scene::TestScene> shownScene;
     std::unique_ptr<Game> game;
     std::unique_ptr<Routines> routines;
     std::shared_ptr<Creature> player;
@@ -1072,6 +1086,168 @@ TEST_P(EntryLifecycleFixture, failed_destination_retires_attached_session_creatu
     game->retireRuntimeSession();
 }
 
+/**
+ * For tests of what stands in a scene. They take an engine of their own: an
+ * expectation another suite leaves on the shared one would have the game show
+ * that suite's scene instead of the test's.
+ */
+struct ArrivalBodiesFixture : EntryLifecycleFixture {
+    ArrivalBodiesFixture() :
+        EntryLifecycleFixture(newEngine()) {
+    }
+
+    static std::unique_ptr<TestEngine> newEngine() {
+        auto engine = std::make_unique<TestEngine>();
+        engine->init();
+        return engine;
+    }
+
+    /** Has the game show a real scene, in which a test sees what stands. */
+    scene::SceneGraph &showScene() {
+        shownScene = std::make_unique<scene::TestScene>();
+        ON_CALL(engine.sceneModule().graphs(), get(_))
+            .WillByDefault(ReturnRef(*shownScene->scene));
+        return *shownScene->scene;
+    }
+
+    /** Gives the creature a body standing in the shown scene. */
+    std::shared_ptr<scene::ModelSceneNode> giveBody(Creature &creature) {
+        std::shared_ptr<scene::ModelSceneNode> body =
+            shownScene->scene->newModel(scene::makeHookedModel("body", {}), scene::ModelUsage::Creature);
+        body->setUser(creature);
+        TestGameModule::setAreaRuntimeSceneNode(creature, body);
+        shownScene->scene->addRoot(body);
+        return body;
+    }
+
+    /**
+     * Gives the creature vitality of its own. A new creature counts as a
+     * player character, which has only the hit points its levels record. A
+     * frame ends the game once every party member is down.
+     */
+    static void standUp(Creature &creature) {
+        creature.setPC(false);
+        creature.setMaxHitPoints(10);
+        creature.setCurrentHitPoints(10);
+    }
+
+    /** A living creature standing in the current area. */
+    std::shared_ptr<Creature> addCreature(const std::string &tag) {
+        auto creature = game->newCreature();
+        creature->setTag(tag);
+        standUp(*creature);
+        game->module()->area()->add(creature);
+        return creature;
+    }
+
+    const ObjectList &areaCreatures() const {
+        return game->module()->area()->getObjectsByType(ObjectType::Creature);
+    }
+
+    std::shared_ptr<Creature> areaCreature(const std::string &tag) const {
+        for (const auto &object : areaCreatures()) {
+            if (object->tag() == tag) {
+                return std::static_pointer_cast<Creature>(object);
+            }
+        }
+        return nullptr;
+    }
+
+    /** Serve the current module, as it stands now, to its next load. */
+    void serveModuleAsLeft() {
+        auto saved = ModuleSnapshotBuilder(*game, "module_b").build();
+        ASSERT_TRUE(saved) << saved.message;
+        const auto read = [](ByteBuffer &bytes) {
+            MemoryInputStream stream(bytes);
+            GffReader reader(stream);
+            reader.load();
+            return reader.root();
+        };
+        moduleIfo = read(saved.snapshot->ifoBytes);
+        areaGit = read(saved.snapshot->gitBytes);
+    }
+};
+
+// A script can destroy creatures and leave the module at once. The module is
+// saved with them alive and their destruction pending, so they go as the party
+// comes back, before anything of it has shown, and leave no body.
+TEST_P(ArrivalBodiesFixture, a_creature_destroyed_as_the_party_left_leaves_no_body_on_return) {
+    auto &scene = showScene();
+    standUp(*player);
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+    auto departed = addCreature("departed");
+    giveBody(*departed);
+    game->postObjectDestruction(*departed, script::kObjectInvalid, 0.0f, /*keepsCallerFade=*/true);
+    ASSERT_NO_FATAL_FAILURE(serveModuleAsLeft());
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+    auto restored = areaCreature("departed");
+    ASSERT_TRUE(restored);
+    giveBody(*restored);
+    game->update(0.0f);
+
+    EXPECT_THAT(areaCreatures(), ElementsAre(player));
+    EXPECT_THAT(scene::standingModels(scene), IsEmpty());
+}
+
+// Once the party has arrived, what is destroyed leaves its body: one a script
+// destroys stands while it fades, and any other stays as a corpse.
+TEST_P(ArrivalBodiesFixture, a_creature_destroyed_after_the_arrival_still_leaves_its_body) {
+    auto &scene = showScene();
+    standUp(*player);
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+    auto scripted = addCreature("scripted");
+    auto fading = giveBody(*scripted);
+    auto other = addCreature("other");
+    auto corpse = giveBody(*other);
+    game->update(0.0f);
+
+    game->postObjectDestruction(*scripted, script::kObjectInvalid, 0.0f, /*keepsCallerFade=*/true);
+    game->postObjectDestruction(*other, script::kObjectInvalid, 0.0f);
+    game->update(0.0f);
+
+    EXPECT_THAT(areaCreatures(), ElementsAre(player));
+    EXPECT_THAT(scene::standingModels(scene), UnorderedElementsAre(fading.get(), corpse.get()));
+}
+
+// A dead creature's body can fall due to go while the party is away. It leaves
+// no body on the return either, and its body bag is there with its loot.
+TEST_P(ArrivalBodiesFixture, a_dead_creature_overdue_to_go_on_return_leaves_only_its_body_bag) {
+    auto &scene = showScene();
+    standUp(*player);
+    serveModule(/*savedModuleSnapshot=*/false);
+    ASSERT_TRUE(game->loadModule("module_b"));
+    auto departed = addCreature("departed");
+    departed->setHeldCount(HeldCount::Credits, 5);
+    departed->setCurrentHitPoints(0);
+    giveBody(*departed);
+    game->postObjectDestruction(*departed, script::kObjectInvalid, 5.0f);
+    ASSERT_NO_FATAL_FAILURE(serveModuleAsLeft());
+    TestGameModule::advanceWorldTime(*game, 10.0f);
+
+    ASSERT_TRUE(game->loadModule("module_b"));
+    auto restored = areaCreature("departed");
+    ASSERT_TRUE(restored);
+    ASSERT_TRUE(restored->isDead());
+    giveBody(*restored);
+    game->update(0.0f);
+
+    EXPECT_THAT(areaCreatures(), ElementsAre(player));
+    EXPECT_THAT(scene::standingModels(scene), IsEmpty());
+
+    // The bag is due half a second after its body goes.
+    game->update(1.0f);
+
+    const auto &placeables = game->module()->area()->getObjectsByType(ObjectType::Placeable);
+    ASSERT_EQ(1u, placeables.size());
+    auto bag = std::static_pointer_cast<Placeable>(placeables.front());
+    EXPECT_TRUE(bag->isBodyBag());
+    EXPECT_FALSE(bag->isBodyBagHidden());
+    EXPECT_THAT(scene::standingModels(scene), IsEmpty());
+}
+
 TEST_P(EntryLifecycleFixture, failed_destination_before_party_placement_is_harmless) {
     serveModule(/*savedModuleSnapshot=*/false);
 
@@ -1121,10 +1297,9 @@ TEST(EntryLifecycleContexts, restoration_predicates_are_orthogonal) {
     EXPECT_TRUE(preservesSavedPlacement(ModuleLoadContext::InitialSaveRestore));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    BothGames,
-    EntryLifecycleFixture,
-    ::testing::Values(GameID::KotOR, GameID::TSL),
-    [](const ::testing::TestParamInfo<GameID> &info) {
-        return info.param == GameID::TSL ? "TSL" : "KotOR";
-    });
+static std::string gameName(const ::testing::TestParamInfo<GameID> &info) {
+    return info.param == GameID::TSL ? "TSL" : "KotOR";
+}
+
+INSTANTIATE_TEST_SUITE_P(BothGames, EntryLifecycleFixture, ::testing::Values(GameID::KotOR, GameID::TSL), gameName);
+INSTANTIATE_TEST_SUITE_P(BothGames, ArrivalBodiesFixture, ::testing::Values(GameID::KotOR, GameID::TSL), gameName);
