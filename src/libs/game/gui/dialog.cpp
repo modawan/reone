@@ -1318,10 +1318,12 @@ std::shared_ptr<ListBox> DialogGUI::replyList() const {
     return _controls.LB_REPLIES;
 }
 
-// The letterbox is drawn with the conversation, so its fade runs with it.
+// The letterbox is drawn with the conversation, so its fade runs with it. The
+// fade of a line that comes up in this update moves on before it is drawn, so
+// one without a length is over at once.
 void DialogGUI::update(float dt) {
-    advanceEntryFade(dt);
     Conversation::update(dt);
+    advanceEntryFade(dt);
     slideLetterbox(dt);
 
     // The dialog camera follows the pair of its shot once the first line is

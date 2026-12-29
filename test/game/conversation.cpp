@@ -27,6 +27,7 @@
 #include "reone/game/console.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/conversation.h"
+#include "reone/game/gui/dialog.h"
 #include "reone/game/object/creature.h"
 #include "reone/resource/dialog.h"
 
@@ -982,6 +983,56 @@ TEST_F(ConversationTest, a_line_of_more_than_eight_parts_is_left_whole) {
     const auto &shown = playLines({nine, eight, "", "", "", "", "", "", ""});
 
     EXPECT_EQ(shown, (std::vector<std::string> {nine, "1", "2", "3", "4", "5", "6", "7", "8"}));
+}
+
+// The dialogue screen's own update, over a mock GUI.
+class FadingDialogGUI : public DialogGUI {
+public:
+    FadingDialogGUI(Game &game, ServicesView &services) :
+        DialogGUI(game, services) {
+        auto gui = std::make_shared<NiceMock<gui::MockGUI>>();
+        // The bars of the letterbox.
+        _bar = std::make_shared<gui::Label>(*gui, services.scene.graphs, services.graphics, services.resource);
+        ON_CALL(*gui, findControl(_)).WillByDefault(Return(_bar));
+        _gui = std::move(gui);
+    }
+
+    float fadeAlpha() const { return entryFade().alpha; }
+    int entries {0};
+
+private:
+    std::shared_ptr<gui::Label> _bar;
+
+    void onStart() override {}
+    void onFinish() override {}
+    void onLoadEntry() override { ++entries; }
+    void onEntryEnded() override {}
+    void setMessage(std::string) override {}
+    void setReplyLines(std::vector<std::string>) override {}
+};
+
+TEST_F(ConversationTest, the_fade_of_a_line_has_moved_on_by_the_time_the_line_is_first_drawn) {
+    struct Fade {
+        int type;
+        float length;
+        float alpha;
+    };
+    // To the colour and away from it, at once, and away from it in the tenth
+    // of a second a fade starts with.
+    for (const Fade &fade : {Fade {1, 0.0f, 1.0f}, Fade {4, 0.0f, 1.0f}, Fade {3, 0.0f, 0.0f}, Fade {3, 0.1f, 0.0f}}) {
+        SCOPED_TRACE(testing::Message() << "type " << fade.type << ", length " << fade.length);
+        auto dialog = makeLineDialog({"first", "second", "third"});
+        dialog->entries[1].fadeType = fade.type;
+        dialog->entries[1].fadeLength = fade.length;
+        FadingDialogGUI gui(*_game, _engine.services());
+        gui.start(dialog, nullptr);
+        for (int i = 0; i < 10 && gui.entries < 2; ++i) {
+            gui.update(1.0f);
+        }
+        ASSERT_EQ(2, gui.entries);
+
+        EXPECT_FLOAT_EQ(fade.alpha, gui.fadeAlpha());
+    }
 }
 
 TEST_F(ConversationTest, parts_left_waiting_end_with_the_conversation) {
