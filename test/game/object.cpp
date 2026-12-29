@@ -274,6 +274,10 @@ public:
 
 } // namespace reone::game
 
+void reone::game::TestGameModule::updateSceneGraph(Game &game, float dt) {
+    game.updateSceneGraph(dt, dt, std::nullopt);
+}
+
 std::pair<std::string, std::string> reone::game::TestGameModule::scheduledTransition(const Game &game) {
     return {game._nextModule, game._nextEntry};
 }
@@ -1827,9 +1831,14 @@ TEST(Creature, turns_evenly_after_what_goes_round) {
 
 namespace {
 
-// A model that stands in its pause, with a node of the given name on its root.
+// A model that stands in its pause and can fall and lie, with a node of the
+// given name on its root.
 std::shared_ptr<graphics::Model> makeStandingModel(std::string name, const std::string &node) {
-    return scene::makeHookedModel(std::move(name), {{node, glm::vec3(0.0f)}}, {graphics::newClip("pause1", 1.0f, 0.0f, "root", graphics::makeNode(0, "root", false, nullptr), {})});
+    std::vector<std::shared_ptr<graphics::Animation>> clips;
+    for (const char *clip : {"pause1", "fall", "prone"}) {
+        clips.push_back(graphics::newClip(clip, 1.0f, 0.0f, "root", graphics::makeNode(0, "root", false, nullptr), {}));
+    }
+    return scene::makeHookedModel(std::move(name), {{node, glm::vec3(0.0f)}}, std::move(clips));
 }
 
 // A creature that stands and faces north, and turns its head to what it looks at.
@@ -1904,6 +1913,41 @@ TEST(Creature, looks_where_it_turns_to_with_a_head_it_gets_on_the_way) {
     standing.goOn(0.14f);
 
     EXPECT_GT(scene::degreesFaced(standing.head().findHook("hturn_g").transform()), standing.facingOf("root") + 20.0f);
+}
+
+// One made after everybody was updated has not picked an animation, but it isn't
+// drawn without one.
+TEST(Creature, takes_up_its_pose_by_the_end_of_the_frame_it_is_made_in) {
+    StandingHarness standing;
+    auto &game = *standing.harness.game;
+    auto &area = *game.module()->area();
+    area.initCameras(glm::vec3(0.0f), 0.0f);
+    const auto made = standing.harness.newCreature();
+    area.add(made);
+
+    TestGameModule::updateSceneGraph(game, kReferenceFrameTime);
+
+    EXPECT_EQ("pause1", std::static_pointer_cast<scene::ModelSceneNode>(made->sceneNode())->activeAnimationName());
+}
+
+// One whose spawn script has it lie lies there, and doesn't fall over first.
+TEST(Creature, is_in_the_pose_its_spawn_script_asks_for_at_once) {
+    static constexpr int kProneId = 10139;
+    static constexpr int kFallRow = 85;
+    StandingHarness standing;
+    auto &game = *standing.harness.game;
+    auto &area = *game.module()->area();
+    area.initCameras(glm::vec3(0.0f), 0.0f);
+    ON_CALL(static_cast<MockAnimations &>(standing.harness.engine.services().game.animations), getNameById(kFallRow))
+        .WillByDefault(Return("fall"));
+    const auto made = standing.harness.newCreature();
+    area.add(made);
+
+    made->playAnimation("prone", scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop), AnimationSource {kProneId});
+    made->update(0.0f);
+    TestGameModule::updateSceneGraph(game, kReferenceFrameTime);
+
+    EXPECT_EQ("prone", std::static_pointer_cast<scene::ModelSceneNode>(made->sceneNode())->activeAnimationName());
 }
 
 // One who is given something to look at on the way looks at that, and goes on so
