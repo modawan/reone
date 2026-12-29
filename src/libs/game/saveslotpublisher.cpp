@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <new>
 #include <random>
 #include <set>
 #include <sstream>
@@ -120,10 +121,17 @@ std::string digest(const ByteBuffer &bytes) {
     return stream.str();
 }
 
+/** Throws where there is no memory for what is put in, and would otherwise hold a part of it. */
+std::ostringstream wholeText() {
+    std::ostringstream stream;
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    return stream;
+}
+
 std::string uniqueSuffix() {
     static std::atomic<uint64_t> sequence {0};
     std::random_device random;
-    std::ostringstream stream;
+    auto stream = wholeText();
     stream << std::hex << std::setfill('0')
            << std::setw(8) << random()
            << std::setw(8) << random()
@@ -190,7 +198,7 @@ void writeFile(const std::filesystem::path &path, const ByteBuffer &bytes) {
 
 std::filesystem::path markerPath(const SaveSlotDescriptor &target) {
     auto name = target.directory.filename().string();
-    std::ostringstream hash;
+    auto hash = wholeText();
     hash << std::hex << fnv1a(name.data(), name.size());
     return target.directory.parent_path() /
            (".save-transaction-" + hash.str() + ".marker");
@@ -943,7 +951,7 @@ SaveSlotManifest makeManifest(
 
 void writeMarker(
     const std::filesystem::path &path, const TransactionMarker &marker) {
-    std::ostringstream text;
+    auto text = wholeText();
     text << kMarkerMagic << '\n'
          << static_cast<int>(marker.phase) << '\n'
          << marker.targetName << '\n'
@@ -982,6 +990,10 @@ TransactionMarker parseMarker(const ByteBuffer &bytes) {
         !std::getline(stream, marker.targetName) ||
         !std::getline(stream, marker.candidateName) ||
         !std::getline(stream, marker.backupName)) {
+        // A line there was no memory for ends the reading as a missing one does.
+        if (stream.bad()) {
+            throw std::bad_alloc();
+        }
         throw std::runtime_error("Malformed save transaction marker");
     }
     int value = 0;
@@ -989,9 +1001,9 @@ TransactionMarker parseMarker(const ByteBuffer &bytes) {
         size_t used = 0;
         value = std::stoi(phase, &used);
         if (used != phase.size()) {
-            throw std::runtime_error("phase");
+            throw std::invalid_argument("phase");
         }
-    } catch (...) {
+    } catch (const std::logic_error &) {
         throw std::runtime_error("Malformed save transaction phase");
     }
     if (value < static_cast<int>(TransactionPhase::CandidateValidated) ||
@@ -1037,6 +1049,8 @@ TransactionMarker readMarker(const std::filesystem::path &path) {
     TransactionMarker marker;
     try {
         marker = parseMarker(bytes);
+    } catch (const std::bad_alloc &) {
+        throw;
     } catch (const std::exception &e) {
         throw DamagedMarker(e.what());
     }
@@ -1218,13 +1232,15 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
         bool keepNew = newSaveVerified || recovery == Recovery::Found;
         if (keepNew && !newSaveVerified) {
             // The save that put it there did not get to its last look at it.
-            // One that cannot be read now is not judged: all stays as it is for
-            // another try.
+            // One that cannot be read now, or that there is no memory to look
+            // at, is not judged: all stays as it is for another try.
             try {
                 state = validateSlot(target.directory).state;
             } catch (const ReadFailure &) {
                 throw;
             } catch (const std::filesystem::filesystem_error &) {
+                throw;
+            } catch (const std::bad_alloc &) {
                 throw;
             } catch (const std::exception &) {
                 keepNew = false;
