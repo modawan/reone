@@ -7680,6 +7680,9 @@ void Game::updateSceneGraph(float dt, std::optional<float> worldDt,
         const auto model = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode());
         if (model && model->animationChannels().empty()) {
             creature->updateModelAnimation();
+            // An animation shows once it has been moved on, which nothing else
+            // does while the world is held.
+            model->update(0.0f);
         }
     }
     // While time is stopped only the excluded objects' models animate; a held

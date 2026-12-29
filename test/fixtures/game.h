@@ -482,7 +482,7 @@ public:
     static void setSnapshotMinutesPerHour(Game &game, uint8_t minutesPerHour);
     static void advanceWorldTime(Game &game, float dt);
     /** Runs the scene's part of a frame, which comes after everything else in it. */
-    static void updateSceneGraph(Game &game, float dt);
+    static void updateSceneGraph(Game &game, float dt, bool worldHeld = false);
     static void prepareWorldTimeFromIfo(Game &game, const resource::Gff &ifo);
     static void restoreAutosaveWorldTime(
         Game &game,
