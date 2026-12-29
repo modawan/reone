@@ -503,6 +503,7 @@ private:
     /** A bone turned toward a world point, or returning to rest from one. */
     struct LookAt {
         std::string bone;
+        uint32_t node {0}; /**< the bone by its index (ModelNode::index) */
         float arcH {0.0f};
         float arcV {0.0f};
         glm::vec3 point {0.0f};
@@ -631,14 +632,26 @@ private:
     void forEachWorn(FunctionRef<void(ModelSceneNode &)> visit) const;
 
     // The steps of an update. Each is done by this model and those on it before
-    // the next, as a part follows its node.
+    // the next, as a part follows its node and a head turns after what it is on.
 
     void moveClips(float dt);
+    void moveLooks(float dt);
     void moveParts(float dt);
 
     // Animation
 
-    struct Posing;
+    /** A node or a value as clips are laid over it. */
+    template <class Value>
+    struct Slot;
+    using NodeSlots = std::vector<Slot<NodePose>>;
+    using ValueSlots = std::vector<Slot<glm::vec3>>;
+
+    /**
+     * Turns a bone from how the clips have it, on its parent, which is at a place
+     * on the model. It is asked in the midst of a pose, so it can't ask a model
+     * where something is.
+     */
+    using BoneTurn = FunctionRef<NodePose(const NodePose &shown, const glm::mat4 &parent)>;
 
     /** Plays \p anim as a layer over the base channels. */
     void playLayer(const std::shared_ptr<graphics::Animation> &anim, std::shared_ptr<graphics::LipAnimation> lipAnim, AnimationProperties properties);
@@ -649,9 +662,12 @@ private:
     /** Takes out the channels that \p goes picks. Whether there were any. */
     bool eraseChannels(FunctionRef<bool(const AnimationChannel &)> goes);
 
+    /** Moves the clips on, and has the model's state follow: what they key, the values and where nodes stood. Places are for pose. */
     void updateAnimations(float dt);
     void updateAnimationChannel(AnimationChannel &channel, float dt);
     void rearmSingleEmitters(const std::string &animationRoot);
+    /** Finds what the clips key that have come to show. */
+    void findTracks();
     /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
     void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
     /** The place in _values of a value of a part, which is added there if no clip has keyed it before. */
@@ -663,13 +679,23 @@ private:
      * picks those that go, start over or change places.
      */
     void settle(FunctionRef<bool(const AnimationChannel &)> goes);
-    /** Poses the nodes and sets the values as the clips have them now, and turns the look-at bone by \p dt seconds. */
-    void pose(float dt);
-    /** Finds the tracks of the channels that show, and gives every node and value where it stood. The next call reuses what it returns. */
-    Posing &startPosing();
-    void layBaseClips(Posing &posing) const;
+    /** Lets go of where nodes stood that a base clip now has in full. */
+    void dropStood();
+    /** Sets the values of the parts as the clips have them now. */
+    void setValues();
+    /** Poses the nodes as the clips have them now, a looking bone as it was last turned. */
+    void pose();
+    /** Works out where the clips have each node on the model. */
+    void poseNodes(std::vector<glm::mat4x3> &posed) const;
+    /** The same, with the bone of the index turned by \p turn. */
+    void poseNodes(std::vector<glm::mat4x3> &posed, uint32_t bone, BoneTurn turn) const;
+    /** Every node where it stood. The next call reuses what it returns, as the one for values does. */
+    NodeSlots &standingNodes() const;
+    ValueSlots &standingValues() const;
+    void layBaseClips(NodeSlots &nodes) const;
     /** Lays what a clip keys over what is there, and with \p note notes that as where it stands. Whether it moved the model's root. */
-    bool layClip(const AnimationChannel &clip, Posing &posing, bool note) const;
+    bool layNodes(const AnimationChannel &clip, NodeSlots &nodes, bool note) const;
+    void layValues(const AnimationChannel &clip, ValueSlots &values, bool note) const;
 
     static AnimationBlendMode getAnimationBlendMode(int flags);
 
@@ -680,7 +706,7 @@ private:
      * on its parent, which stands at \p parent in the world. Gives how the bone
      * is posed with the look, and ends one that has let go of it.
      */
-    NodePose applyLookAt(float dt, const NodePose &shown, const glm::mat4 &parent);
+    NodePose turnLook(float dt, const NodePose &shown, const glm::mat4 &parent);
 };
 
 } // namespace scene

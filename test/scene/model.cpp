@@ -1651,6 +1651,26 @@ TEST(ModelSceneNode, should_pull_from_where_the_model_has_what_a_clip_keys) {
     EXPECT_NEAR(5.0f - 4.0f * left, spark.animatedFloat(ControllerTypes::lifeExp), 1e-5);
 }
 
+// Its light still falls on what is in view.
+TEST(ModelSceneNode, should_key_a_light_out_of_view) {
+    TestScene test;
+    auto root = graphics::makeNode(0, "root", true, nullptr);
+    graphics::makeNode(1, "lamp", true, root.get())->setLight(std::make_shared<ModelNode::Light>());
+    auto clipRoot = graphics::makeNode(0, "root", false, nullptr);
+    const auto clipLamp = graphics::makeNode(1, "lamp", false, clipRoot.get());
+    clipLamp->floatTracks()[ControllerTypes::radius].add(0.0f, 2.0f);
+    clipLamp->floatTracks()[ControllerTypes::radius].add(1.0f, 6.0f);
+    const std::vector<std::shared_ptr<Animation>> clips {newClip("flicker", 1.0f, 0.0f, "root", clipRoot, std::vector<Animation::Event>())};
+    auto node = test.scene->newModel(std::make_shared<Model>("some_model", 0, root, clips, "", 1.0f), ModelUsage::Placeable);
+    node->playAnimation("flicker", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    node->setCulled(true);
+
+    node->update(0.5f);
+    EXPECT_FLOAT_EQ(4.0f, node->lights().front()->radius());
+    node->update(0.25f);
+    EXPECT_FLOAT_EQ(5.0f, node->lights().front()->radius());
+}
+
 // The game gives some lights their colour, which their model does not know.
 TEST(ModelSceneNode, should_pull_a_light_from_the_colour_the_game_gave_it) {
     TestScene test;
@@ -2745,8 +2765,6 @@ TEST(ModelSceneNode, should_follow_the_new_lip_sync_of_a_replayed_talk) {
 TEST(ModelSceneNode, should_keep_looking_as_the_body_turns) {
     TestScene test;
     auto node = test.scene->newModel(makeHookedModel("body", {{"hturn_g", glm::vec3(0.0f)}}), ModelUsage::Creature);
-    // A look shows only while a clip plays.
-    holdNode(*node, "hturn_g", {});
     const auto head = node->findHook("hturn_g");
     const float angle = glm::radians(20.0f);
     ASSERT_TRUE(node->beginLookAt("hturn_g", 60.0f, 30.0f, false));
@@ -2768,7 +2786,7 @@ TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     TestScene test;
 
     // A body with a head bone, swapped mid-look for a suit without one, as a
-    // disguise does. The look is only applied while an animation plays.
+    // disguise does.
     const glm::quat identity {1.0f, 0.0f, 0.0f, 0.0f};
     auto bodyRoot = std::make_shared<ModelNode>(0, "body", glm::vec3(0.0f), identity, true, nullptr);
     bodyRoot->addChild(std::make_shared<ModelNode>(1, "hturn_g", glm::vec3(0.0f), identity, true, bodyRoot.get()));
