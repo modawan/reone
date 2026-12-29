@@ -1714,14 +1714,33 @@ void Creature::updateModel() {
     _oneShot.reset();
     _animFireForget = false;
     _animDirty = true;
+    // The talk or listen loop goes over the loop beneath it again once that
+    // one plays on the new model.
+    auto overlayLoop = std::exchange(_overlayLoop, std::nullopt);
     if (heldLoop) {
         playScriptAnimation(getScriptAnimation(*heldLoop), heldSpeed);
     }
     if (cutsceneClip) {
         model->playAnimation(cutsceneClip, nullptr, cutsceneProperties);
     }
-    if (!heldLoop && !cutsceneClip) {
+    if (overlayLoop) {
+        overlayLoop->shown = false;
+        _overlayLoop = std::move(overlayLoop);
+    }
+    // The swap ends a running one-shot, and the items it put away show again.
+    returnToStoredLoop();
+    // The creature's next update still chooses its pose afresh, so that a
+    // weapon or armour taken off to put on another ends no loop, drops nothing
+    // from the queue and leaves no injured pause behind.
+    if (_animDirty) {
+        auto storedLoop = _storedLoop;
+        auto queue = _fireForgetQueue;
+        const bool injuredIdle = _injuredIdle;
         updateModelAnimation();
+        _storedLoop = std::move(storedLoop);
+        _fireForgetQueue = std::move(queue);
+        _injuredIdle = injuredIdle;
+        _animDirty = true;
     }
     model->update(0.0f);
     // Visual effects and the visuals of a cast and of special attacks carry

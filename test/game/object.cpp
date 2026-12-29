@@ -10184,6 +10184,94 @@ TEST_F(ShownOnBody, a_rebuilt_body_takes_a_visual_back_on_the_hooks_it_has) {
     EXPECT_EQ(hookPlace("talkdummy"), placeOf("fx_head")) << "a later body has it again";
 }
 
+// A creature with two bodies to change between, as when it takes off what it
+// wears or puts something on. Each has a hand to hold something.
+struct ShownOnTwoBodies : ShownOnBody {
+    struct Body {
+        std::string modelType;
+        std::vector<std::string> clips;
+    };
+
+    // Serves the bodies for appearances 0 and 1, and stands the creature in the first.
+    void serveBodies(const Body &first, const Body &second) {
+        TwoDA::Builder appearances;
+        appearances.columns({"modeltype", "walkdist", "rundist", "footsteptype", "envmap", "race", "racetex"});
+        for (const auto &[body, name] : {std::pair(first, "body_a"), std::pair(second, "body_b")}) {
+            appearances.row({body.modelType, "1", "1", "-1", "", name, ""});
+            std::vector<std::shared_ptr<graphics::Animation>> clips;
+            for (const auto &clip : body.clips) {
+                clips.push_back(makeStillClip(clip, 1.0f));
+            }
+            serveModel(scene::makeHookedModel(name, {{"rhand", hookPlace("rhand")}}, std::move(clips)));
+        }
+        serveTable("appearance", appearances);
+        creature->setHitPointsForTest(10);
+        creature->changeAppearance(0);
+        creature->update(0.0f);
+    }
+};
+
+// A weapon or armour is taken off before another is put on, and the body in
+// between can stand another way. A creature model and a droid's do here.
+TEST_F(ShownOnTwoBodies, a_clip_waiting_its_turn_outlasts_a_body_shown_only_in_between) {
+    serveBodies({"S", {"cpause1", "wave"}}, {"F", {"pause1", "wave"}});
+    ASSERT_EQ("cpause1", modelNodeOf(creature)->activeAnimationName());
+    creature->addFireForgetAnimation("wave", 1000, 0.0f, false);
+
+    creature->changeAppearance(1);
+    EXPECT_EQ("pause1", modelNodeOf(creature)->activeAnimationName());
+    creature->changeAppearance(0);
+    creature->update(0.0f);
+
+    EXPECT_EQ("wave", modelNodeOf(creature)->activeAnimationName());
+}
+
+TEST_F(ShownOnTwoBodies, a_talk_loop_goes_on_over_the_pause_of_a_new_body) {
+    static constexpr int kTalkId = 10038; // plays as an overlay, as all talk loops do
+    serveBodies({"F", {"pause1", "tlknorm"}}, {"F", {"pause1", "tlknorm"}});
+    creature->playAnimation("tlknorm", scene::AnimationProperties::fromFlags(scene::AnimationFlags::loop), AnimationSource {kTalkId});
+    ASSERT_TRUE(modelNodeOf(creature)->isAnimationPlaying("tlknorm"));
+
+    creature->changeAppearance(1);
+    creature->update(0.0f);
+
+    EXPECT_TRUE(modelNodeOf(creature)->isAnimationPlaying("tlknorm"));
+}
+
+// The swap ends the clip that put the weapon away, as using a medpac does.
+TEST_F(ShownOnTwoBodies, a_weapon_put_away_for_a_clip_shows_again_on_a_new_body) {
+    ON_CALL(static_cast<MockAnimations &>(engine.services().game.animations), hidesEquippedItems("inject")).WillByDefault(Return(true));
+    serveBodies({"F", {"pause1", "inject"}}, {"F", {"pause1", "inject"}});
+    armRightHand();
+    const auto inHand = [this]() { return modelNodeOf(creature)->getAttachment("rhand"); };
+    creature->addFireForgetAnimation("inject", 1000, 0.0f, false);
+    creature->update(0.0f);
+    ASSERT_TRUE(inHand());
+    ASSERT_FALSE(inHand()->isEnabled());
+
+    creature->changeAppearance(1);
+
+    ASSERT_TRUE(inHand());
+    EXPECT_TRUE(inHand()->isEnabled());
+}
+
+// Armour that gives vitality leaves its wearer injured while it is off.
+TEST_F(ShownOnTwoBodies, an_injury_only_in_between_leaves_no_injured_pause) {
+    VitalityTestClass soldier(10);
+    creature->attributes().addClassLevels(soldier.clazz.get(), 10);
+    serveBodies({"F", {"pause1", "pauseinj"}}, {"F", {"pause1", "pauseinj"}});
+    creature->setCurrentHitPoints(1);
+    ASSERT_TRUE(creature->isInjured());
+
+    creature->changeAppearance(1);
+    ASSERT_EQ("pauseinj", modelNodeOf(creature)->activeAnimationName());
+    creature->setCurrentHitPoints(creature->maxHitPoints());
+    creature->changeAppearance(0);
+    creature->update(0.0f);
+
+    EXPECT_EQ("pause1", modelNodeOf(creature)->activeAnimationName());
+}
+
 TEST_F(ShownOnBody, a_visual_without_orientation_comes_back_on_a_rebuilt_body_too) {
     rows[kTestVisual].impactModel = makeModel("fx_impact", {});
     rows[kTestVisual].orientationOff = true;
