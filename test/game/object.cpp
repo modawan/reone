@@ -1826,27 +1826,28 @@ TEST(Creature, turns_evenly_after_what_goes_round) {
 
 namespace {
 
-// A body that stands in its pause, with a head to turn.
-std::shared_ptr<graphics::Model> makeStandingBody() {
-    auto root = graphics::makeNode(0, "root_node", true, nullptr);
-    graphics::makeNode(1, "hturn_g", true, root.get());
-    std::vector<std::shared_ptr<graphics::Animation>> clips {
-        graphics::newClip("pause1", 1.0f, 0.0f, "root_node", graphics::makeNode(0, "root_node", false, nullptr), {})};
-    return std::make_shared<graphics::Model>("body", graphics::MdlClassification::character, std::move(root), std::move(clips), "", 1.0f);
+// A model that stands in its pause, with a node of the given name on its root.
+std::shared_ptr<graphics::Model> makeStandingModel(std::string name, const std::string &node) {
+    return scene::makeHookedModel(std::move(name), {{node, glm::vec3(0.0f)}}, {graphics::newClip("pause1", 1.0f, 0.0f, "root", graphics::makeNode(0, "root", false, nullptr), {})});
 }
 
 // A creature that stands and faces north, and turns its head to what it looks at.
+// The head of a character (model type B) is a model of its own.
 struct StandingHarness {
     ReflectionHarness harness {""};
     std::shared_ptr<Creature> creature;
 
-    StandingHarness() {
-        EXPECT_CALL(harness.engine.resourceModule().models(), get("body")).WillRepeatedly(Return(makeStandingBody()));
+    explicit StandingHarness(const std::string &modelType = "F") {
+        const bool character = modelType == "B";
+        EXPECT_CALL(harness.engine.resourceModule().models(), get("body"))
+            .WillRepeatedly(Return(makeStandingModel("body", character ? Creature::kHeadHookNode : "hturn_g")));
+        EXPECT_CALL(harness.engine.resourceModule().models(), get("head"))
+            .WillRepeatedly(Return(makeStandingModel("head", "hturn_g")));
         EXPECT_CALL(harness.engine.resourceModule().twoDas(), get("appearance"))
             .WillRepeatedly(Return(std::shared_ptr<TwoDA>(
                 TwoDA::Builder()
-                    .columns({"modeltype", "race", "modela", "headtrack", "head_arc_h", "head_arc_v"})
-                    .row({"F", "body", "body", "1", "60", "30"})
+                    .columns({"modeltype", "race", "modela", "normalhead", "headtrack", "head_arc_h", "head_arc_v"})
+                    .row({modelType, "body", "body", "0", "1", "60", "30"})
                     .build())));
         auto area = harness.newArea("");
         TestGameModule::setActiveModuleArea(*harness.game, area);
@@ -1857,6 +1858,8 @@ struct StandingHarness {
     }
 
     scene::ModelSceneNode &body() { return *std::static_pointer_cast<scene::ModelSceneNode>(creature->sceneNode()); }
+    /** The head of a character. */
+    scene::ModelSceneNode &head() { return *body().getAttachment(Creature::kHeadHookNode); }
 
     void goOn(float seconds) {
         static constexpr float kFrame = 0.02f;
@@ -1879,12 +1882,27 @@ TEST(Creature, looks_where_it_turns_to_before_it_is_there) {
     standing.creature->turnTo(glm::half_pi<float>());
     standing.goOn(0.2f);
 
-    EXPECT_GT(standing.facingOf("hturn_g"), standing.facingOf("root_node") + 20.0f);
+    EXPECT_GT(standing.facingOf("hturn_g"), standing.facingOf("root") + 20.0f);
     EXPECT_TRUE(standing.body().isLookingAt());
     standing.goOn(2.0f);
     EXPECT_FALSE(standing.body().isLookingAt());
-    EXPECT_NEAR(90.0f, standing.facingOf("root_node"), 0.1f);
+    EXPECT_NEAR(90.0f, standing.facingOf("root"), 0.1f);
     EXPECT_NEAR(90.0f, standing.facingOf("hturn_g"), 0.1f);
+}
+
+// A change of clothes on the way gives the creature a new head, which goes ahead
+// of the body from there on.
+TEST(Creature, looks_where_it_turns_to_with_a_head_it_gets_on_the_way) {
+    StandingHarness standing("B");
+
+    standing.creature->turnTo(glm::half_pi<float>());
+    standing.goOn(0.06f);
+    ASSERT_TRUE(standing.head().isLookingAt());
+    standing.creature->changeAppearance(0);
+    ASSERT_FALSE(standing.head().isLookingAt());
+    standing.goOn(0.14f);
+
+    EXPECT_GT(scene::degreesFaced(standing.head().findHook("hturn_g").transform()), standing.facingOf("root") + 20.0f);
 }
 
 // One who is given something to look at on the way looks at that, and goes on so
@@ -1900,7 +1918,7 @@ TEST(Creature, goes_on_looking_at_something_after_a_turn) {
     standing.goOn(3.0f);
 
     EXPECT_TRUE(standing.body().isLookingAt());
-    EXPECT_NEAR(90.0f, standing.facingOf("root_node"), 0.1f);
+    EXPECT_NEAR(90.0f, standing.facingOf("root"), 0.1f);
     EXPECT_NEAR(45.0f, standing.facingOf("hturn_g"), 1.0f);
 }
 

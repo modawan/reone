@@ -1651,6 +1651,30 @@ TEST(ModelSceneNode, should_pull_from_where_the_model_has_what_a_clip_keys) {
     EXPECT_NEAR(5.0f - 4.0f * left, spark.animatedFloat(ControllerTypes::lifeExp), 1e-5);
 }
 
+// The game gives some lights their colour, which their model does not know.
+TEST(ModelSceneNode, should_pull_a_light_from_the_colour_the_game_gave_it) {
+    TestScene test;
+    auto root = graphics::makeNode(0, "root", true, nullptr);
+    auto arm = graphics::makeNode(1, "arm", true, root.get());
+    graphics::makeNode(2, "lamp", true, root.get())->setLight(std::make_shared<ModelNode::Light>());
+    auto clipRoot = graphics::makeNode(0, "root", false, nullptr);
+    graphics::makeNode(2, "lamp", false, clipRoot.get())->vectorTracks()[ControllerTypes::color].add(0.0f, glm::vec3(0.0f, 0.0f, 1.0f));
+    const std::vector<std::shared_ptr<Animation>> clips {makeStanceClip("stand", {{arm.get(), {}}}), newClip("flare", 1.0f, 0.25f, "root", clipRoot, std::vector<Animation::Event>())};
+    auto node = test.scene->newModel(std::make_shared<Model>("some_model", 0, root, clips, "", 1.0f), ModelUsage::Placeable);
+    auto &light = *node->lights().front();
+    node->playAnimation("stand", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+    node->update(kReferenceFrameTime);
+
+    light.setColor(glm::vec3(1.0f, 0.0f, 0.0f));
+    node->playAnimation("flare", nullptr, AnimationProperties::fromFlags(AnimationFlags::loopBlend));
+    node->update(kReferenceFrameTime);
+
+    const float share = light.color().b;
+    EXPECT_GT(share, 0.0f);
+    EXPECT_LT(share, 1.0f);
+    EXPECT_NEAR(1.0f - share, light.color().r, 1e-5f);
+}
+
 // A layer played again as it goes out starts over, on top of the others. The
 // one now lowest over the arm goes on from what showed, and the other mixes
 // over that by the weight it had.
