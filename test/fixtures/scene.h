@@ -263,14 +263,13 @@ private:
 };
 
 /** A character's model with a node for each of \p hooks, a name and a place, on its root. */
-inline std::shared_ptr<graphics::Model> makeHookedModel(std::string name, const std::vector<std::pair<std::string, glm::vec3>> &hooks) {
+inline std::shared_ptr<graphics::Model> makeHookedModel(std::string name, const std::vector<std::pair<std::string, glm::vec3>> &hooks, std::vector<std::shared_ptr<graphics::Animation>> clips = {}) {
     const glm::quat unrotated(1.0f, 0.0f, 0.0f, 0.0f);
     auto root = std::make_shared<graphics::ModelNode>(0, "root", glm::vec3(0.0f), unrotated, true, nullptr);
     for (size_t i = 0; i < hooks.size(); ++i) {
         root->addChild(std::make_shared<graphics::ModelNode>(static_cast<uint16_t>(1 + i), hooks[i].first, hooks[i].second, unrotated, true, root.get()));
     }
-    return std::make_shared<graphics::Model>(std::move(name), graphics::MdlClassification::character, std::move(root),
-                                             std::vector<std::shared_ptr<graphics::Animation>>(), "", 1.0f);
+    return std::make_shared<graphics::Model>(std::move(name), graphics::MdlClassification::character, std::move(root), std::move(clips), "", 1.0f);
 }
 
 /** The models that stand in a scene on their own. */

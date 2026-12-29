@@ -153,6 +153,18 @@ TEST(Places, a_hand_out_of_view_goes_with_the_body_in_the_pose_it_had) {
     fixture.expectAllAt(kReachingHandOnBody);
 }
 
+TEST(Places, what_is_in_a_hand_is_where_its_own_clip_has_it_whether_the_body_is_in_view_or_not) {
+    const Stance drawn {.place = {0.0f, 0.25f, 0.5f}, .turn = kQuarterTurn};
+    for (const bool culled : {false, true}) {
+        ArmedBody fixture;
+        fixture.body->setCulled(culled);
+
+        holdNode(*fixture.sword, "blade", drawn);
+
+        expectAt(fixture.hand.transform() * fixture.onHand * drawn.transform(), fixture.sword->meshes().front()->absoluteTransform(), culled ? "out of view" : "in view");
+    }
+}
+
 TEST(Places, what_is_in_a_hand_goes_to_the_place_it_is_given_there_and_stays_in_the_world_once_taken_off) {
     ArmedBody fixture;
     fixture.reach();
@@ -215,6 +227,34 @@ TEST(Places, what_hangs_from_a_looking_head_turns_with_it) {
     // An eighth of a turn to the right, but for the little that is left of it.
     const auto turned = glm::angleAxis(-glm::quarter_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
     EXPECT_LT(glm::distance(neck + turned * hat, mask->findHook("hat").origin()), 1e-3f);
+}
+
+TEST(Places, a_worn_head_looks_from_where_a_clip_has_the_neck) {
+    TestScene test;
+    auto root = graphics::makeNode(0, "root", true, nullptr);
+    auto neck = std::make_shared<ModelNode>(1, "neck", glm::vec3(0.0f, 0.0f, 1.5f), kUnturned, true, root.get());
+    root->addChild(neck);
+    const Stance bowed {.place = {0.5f, 1.0f, 1.0f}, .turn = kQuarterTurn};
+    auto body = test.scene->newModel(std::make_shared<Model>("body", 0, root, std::vector<std::shared_ptr<Animation>> {makeStanceClip("bow", {{neck.get(), bowed}})}, "", 1.0f), ModelUsage::Creature);
+    auto headRoot = graphics::makeNode(0, "root", true, nullptr);
+    graphics::makeNode(1, "skull", true, headRoot.get());
+    // Only a model that plays something looks.
+    auto head = test.scene->newModel(std::make_shared<Model>("head", 0, headRoot, std::vector<std::shared_ptr<Animation>> {makeStanceClip("stand", {})}, "", 1.0f), ModelUsage::Creature);
+    body->setLocalTransform(glm::translate(glm::vec3(10.0f, 20.0f, 30.0f)));
+    body->attach("neck", head);
+    body->playAnimation("bow", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+    head->playAnimation("stand", nullptr, AnimationProperties::fromFlags(AnimationFlags::loop));
+
+    // Level with the head as it is bowed, ahead and to its right.
+    const glm::vec3 point(body->absoluteTransform() * bowed.transform() * glm::vec4(5.0f, 10.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(head->beginLookAt("skull", 80.0f, 30.0f, false));
+    head->setLookAtPoint(point);
+    for (int frame = 0; frame < 120; ++frame) {
+        body->update(kReferenceFrameTime);
+    }
+
+    const glm::mat4 skull = head->findHook("skull").transform();
+    EXPECT_LT(glm::distance(glm::normalize(point - glm::vec3(skull[3])), glm::vec3(skull[1])), 1e-3f);
 }
 
 // The offset is along the axes of the world, however the camera's hook turns.
