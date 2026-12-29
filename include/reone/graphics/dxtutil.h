@@ -17,12 +17,20 @@
 
 #pragma once
 
+#include <span>
+
 namespace reone {
 
 namespace graphics {
 
 void decompressDXT1(uint32_t width, uint32_t height, const uint8_t *blockStorage, uint32_t *image);
 void decompressDXT5(uint32_t width, uint32_t height, const uint8_t *blockStorage, uint32_t *image);
+
+/**
+ * The sum of the alpha of the pixels of a DXT5 image, 0 to 255 each. Pixels
+ * past the end of \p blocks count as clear.
+ */
+uint64_t sumDXT5Alpha(uint32_t width, uint32_t height, std::span<const uint8_t> blocks);
 
 } // namespace graphics
 
