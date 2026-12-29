@@ -1541,7 +1541,11 @@ bool Conversation::handleKeyDown(const input::KeyEvent &event) {
         if (acceptsSkip()) {
             requestSkip();
         } else if (repliesTakeKeys) {
-            pickSelectedReply();
+            // Return skips lines too, so it waits as a click does; it need
+            // not wait to skip one.
+            if (!isTooSoon()) {
+                pickSelectedReply();
+            }
         } else {
             return false;
         }

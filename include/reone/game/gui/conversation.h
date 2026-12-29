@@ -245,7 +245,8 @@ protected:
      * Enter asks to skip the shown entry. With the replies listed, Return or
      * keypad Enter chooses the selected reply, a number key the reply of its
      * number, and the up and down arrows move the selection. A left press
-     * does nothing for a moment after a line comes up or replies are listed.
+     * does nothing for a moment after a line comes up or replies are listed,
+     * nor does Return or keypad Enter after replies are listed.
      * A left press and the reply keys do nothing once play has the keys back.
      *
      * @return whether \p event was used up
