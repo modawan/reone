@@ -6,6 +6,8 @@
 #include <fstream>
 #include <set>
 
+#include <boost/algorithm/string.hpp>
+
 #include "reone/graphics/format/tgawriter.h"
 #include "reone/game/saveslotpublisher.h"
 #include "reone/resource/format/erfwriter.h"
@@ -838,7 +840,9 @@ TEST(SaveSlotPublisher, stale_marker_with_valid_target_is_cleaned_safely) {
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
 
-TEST(SaveSlotPublisher, invalid_interrupted_new_slot_is_removed_without_backup) {
+// A new slot's save that does not pass the check, found after the game was
+// ended, is all there is of the slot: it stays, and no longer blocks the slot.
+TEST(SaveSlotPublisher, invalid_interrupted_new_slot_is_kept_as_all_there_is_of_the_slot) {
     PreparedSave prepared;
     auto target = descriptor(prepared.rootDirectory.path / "invalid-new-slot");
     auto input = prepared.input(target);
@@ -853,7 +857,25 @@ TEST(SaveSlotPublisher, invalid_interrupted_new_slot_is_removed_without_backup) 
     auto recovered = SaveSlotPublisher().recover(target);
 
     EXPECT_FALSE(recovered);
-    EXPECT_EQ(recovered.error, SaveSlotPublishError::RecoveryFailure);
+    EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+    EXPECT_NE(recovered.message.find("does not pass the check"), std::string::npos) << recovered.message;
+    EXPECT_TRUE(std::filesystem::exists(target.archive));
+    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+}
+
+// The same save, failing as it is made, is the failed save's own and goes.
+TEST(SaveSlotPublisher, invalid_new_slot_is_removed_by_the_save_that_made_it) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "invalid-new-slot-failing");
+    auto input = prepared.input(target);
+    input.failureInjector = [](SaveSlotPublishCheckpoint checkpoint) {
+        return checkpoint == SaveSlotPublishCheckpoint::CorruptPublishedTarget;
+    };
+
+    auto result = SaveSlotPublisher().publish(std::move(input));
+
+    EXPECT_FALSE(result);
+    EXPECT_EQ(result.error, SaveSlotPublishError::PublishedValidationFailure);
     EXPECT_FALSE(std::filesystem::exists(target.directory));
     EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
 }
@@ -894,6 +916,281 @@ TEST(SaveSlotPublisher, malformed_marker_cannot_redirect_transaction_cleanup) {
     EXPECT_EQ(recovered.error, SaveSlotPublishError::RecoveryFailure);
     EXPECT_TRUE(std::filesystem::exists(victim / "evidence.bin"));
     EXPECT_TRUE(std::filesystem::exists(target.archive));
+}
+
+namespace {
+
+/** Leaves a save of \p target unfinished at \p checkpoint, as ending the game there would. */
+void interruptSaveAt(const PreparedSave &prepared, const SaveSlotDescriptor &target, SaveSlotPublishCheckpoint checkpoint) {
+    auto input = prepared.input(target);
+    input.leaveRecoveryStateOnInjectedFailure = true;
+    input.failureInjector = [checkpoint](SaveSlotPublishCheckpoint value) {
+        return value == checkpoint;
+    };
+    ASSERT_FALSE(SaveSlotPublisher().publish(std::move(input)));
+}
+
+std::vector<std::filesystem::path> transactionFolders(const std::filesystem::path &parent, const std::string &kind) {
+    std::vector<std::filesystem::path> result;
+    for (const auto &entry : std::filesystem::directory_iterator(parent)) {
+        if (entry.path().filename().string().find(".save-" + kind + "-") != std::string::npos) {
+            result.push_back(entry.path());
+        }
+    }
+    return result;
+}
+
+ByteBuffer oldArchiveBytes() {
+    return outerBytes(moduleBytes("area_b", 20, 30, "old"), "old");
+}
+
+} // namespace
+
+// The old save is the player's, whatever made it: one the check a new save is
+// put to would not pass is put back all the same.
+TEST(SaveSlotPublisher, old_save_the_check_would_not_pass_is_put_back_all_the_same) {
+    for (auto checkpoint : {
+             SaveSlotPublishCheckpoint::AfterCandidateValidation,
+             SaveSlotPublishCheckpoint::AfterTargetBackup}) {
+        SCOPED_TRACE(static_cast<int>(checkpoint));
+        PreparedSave prepared;
+        auto target = descriptor(prepared.rootDirectory.path / "old-of-another-make");
+        makeSlot(target, oldArchiveBytes());
+        const ByteBuffer notAGff {'n', 'o', 't', ' ', 'a', ' ', 'G', 'F', 'F'};
+        writeBytes(target.directory / "savenfo.res", notAGff);
+        interruptSaveAt(prepared, target, checkpoint);
+
+        auto recovered = SaveSlotPublisher().recover(target);
+
+        EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+        EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+        EXPECT_EQ(readBytes(target.directory / "savenfo.res"), notAGff);
+        EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+    }
+}
+
+// Recovery ended in its turn, with the old save beside its marker and no
+// folder under the slot's name, is gone on with: the old save is put back.
+TEST(SaveSlotPublisher, old_save_left_beside_its_marker_alone_is_put_back) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "backup-alone");
+    makeSlot(target, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetBackup);
+    for (const auto &staging : transactionFolders(prepared.rootDirectory.path, "staging")) {
+        std::filesystem::remove_all(staging);
+    }
+    ASSERT_FALSE(std::filesystem::exists(target.directory));
+
+    auto recovered = SaveSlotPublisher().recover(target);
+
+    EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+    EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+    EXPECT_TRUE(SaveSlotPublisher().publish(prepared.input(target)));
+}
+
+// A save that fails once the old save has been moved aside, as on a full
+// disk, puts it back before it tells of the failure.
+TEST(SaveSlotPublisher, save_failing_after_the_old_save_was_moved_aside_puts_it_back) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "fails-between-renames");
+    makeSlot(target, oldArchiveBytes());
+    auto input = prepared.input(target);
+    input.failureInjector = [](SaveSlotPublishCheckpoint checkpoint) -> bool {
+        if (checkpoint == SaveSlotPublishCheckpoint::AfterTargetBackup) {
+            throw std::runtime_error("no room left");
+        }
+        return false;
+    };
+
+    auto result = SaveSlotPublisher().publish(std::move(input));
+
+    EXPECT_FALSE(result);
+    EXPECT_EQ(result.error, SaveSlotPublishError::TransactionFailure);
+    EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+}
+
+// A save of a new slot left unfinished is all there is of the slot. It is
+// kept where it was being written, and does not fail the next save of the
+// slot.
+TEST(SaveSlotPublisher, unfinished_save_of_a_new_slot_is_kept_and_does_not_fail_the_next) {
+    PreparedSave prepared;
+    auto target = descriptor(prepared.rootDirectory.path / "new-slot-unfinished");
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterCandidateValidation);
+    const auto unfinished = transactionFolders(prepared.rootDirectory.path, "staging");
+    ASSERT_EQ(unfinished.size(), 1u);
+
+    auto result = SaveSlotPublisher().publish(prepared.input(target));
+
+    ASSERT_TRUE(result) << result.message;
+    EXPECT_EQ(result.error, SaveSlotPublishError::None);
+    EXPECT_TRUE(std::filesystem::exists(target.archive));
+    EXPECT_EQ(transactionFolders(prepared.rootDirectory.path, "staging"), unfinished);
+    EXPECT_TRUE(std::filesystem::exists(unfinished.front() / "SAVEGAME.sav"));
+}
+
+// An old save that cannot be removed, as when its folder may not be written
+// to, does not fail the slot's later saves, and is not put back over them.
+TEST(SaveSlotPublisher, old_save_that_cannot_be_removed_does_not_fail_later_saves) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "old-is-read-only");
+    makeSlot(target, oldArchiveBytes());
+    std::filesystem::permissions(target.directory, std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+    auto first = SaveSlotPublisher().publish(prepared.input(target));
+    auto backups = transactionFolders(saves, "backup");
+    if (backups.empty()) {
+        GTEST_SKIP() << "a folder that may not be written to can be removed here";
+    }
+    EXPECT_TRUE(first) << first.message;
+    EXPECT_TRUE(first.cleanupPending);
+    auto archive = readBytes(target.archive);
+
+    EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::CleanupFailure) << "told, and tried again later";
+    EXPECT_TRUE(SaveSlotPublisher().interrupted(target));
+    auto input = prepared.input(target);
+    input.failureInjector = [](SaveSlotPublishCheckpoint checkpoint) -> bool {
+        if (checkpoint == SaveSlotPublishCheckpoint::DuringCandidateWrite) {
+            throw std::runtime_error("no room left");
+        }
+        return false;
+    };
+    EXPECT_FALSE(SaveSlotPublisher().publish(std::move(input)));
+    EXPECT_EQ(readBytes(target.archive), archive) << "a save that fails before its own marker leaves the slot alone";
+    auto later = SaveSlotPublisher().publish(prepared.input(target));
+
+    EXPECT_EQ(later.error, SaveSlotPublishError::None) << later.message;
+    EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+    EXPECT_EQ(transactionFolders(saves, "backup"), backups) << "kept, and told of at each start";
+    std::filesystem::permissions(backups.front(), std::filesystem::perms::owner_all);
+}
+
+// Whatever fails after the new save was read back whole, it stays the slot's.
+// An old save half removed by then is not put back, even once the new one has
+// been taken away.
+TEST(SaveSlotPublisher, nothing_after_the_last_look_brings_the_old_save_back) {
+    for (bool overwrite : {true, false}) {
+        SCOPED_TRACE(overwrite);
+        PreparedSave prepared;
+        const auto &saves = prepared.rootDirectory.path;
+        auto target = descriptor(saves / "verified");
+        if (overwrite) {
+            makeSlot(target, oldArchiveBytes());
+        }
+        auto input = prepared.input(target);
+        input.failureInjector = [&saves](SaveSlotPublishCheckpoint checkpoint) -> bool {
+            if (checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup) {
+                for (const auto &backup : transactionFolders(saves, "backup")) {
+                    std::filesystem::remove(backup / "savenfo.res");
+                }
+                throw std::runtime_error("the disk went away");
+            }
+            return false;
+        };
+
+        auto result = SaveSlotPublisher().publish(std::move(input));
+
+        EXPECT_TRUE(result) << result.message;
+        EXPECT_EQ(result.error, SaveSlotPublishError::CleanupFailure);
+        EXPECT_TRUE(result.cleanupPending);
+        EXPECT_NE(readBytes(target.archive), oldArchiveBytes());
+        std::filesystem::remove_all(target.directory);
+        EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::None);
+        EXPECT_FALSE(std::filesystem::exists(target.directory));
+        EXPECT_EQ(transactionFolders(saves, "backup").size(), overwrite ? 1u : 0u);
+        EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+    }
+}
+
+// A link under the name of a transaction's folder is not the transaction's:
+// recovery does nothing to it or through it, and settles the slot without it.
+TEST(SaveSlotPublisher, recovery_does_nothing_through_a_link_under_a_transaction_name) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "linked");
+    makeSlot(target, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetBackup);
+    TempRoot elsewhere;
+    writeBytes(elsewhere.path / "evidence.bin", {'s', 'a', 'f', 'e'});
+    const auto staging = transactionFolders(saves, "staging");
+    ASSERT_EQ(staging.size(), 1u);
+    std::filesystem::remove_all(staging.front());
+    try {
+        std::filesystem::create_directory_symlink(elsewhere.path, staging.front());
+    } catch (const std::filesystem::filesystem_error &) {
+        GTEST_SKIP() << "links cannot be made here";
+    }
+
+    auto recovered = SaveSlotPublisher().recover(target);
+
+    EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+    EXPECT_TRUE(std::filesystem::exists(elsewhere.path / "evidence.bin"));
+    EXPECT_TRUE(std::filesystem::is_symlink(staging.front()));
+    EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+    EXPECT_TRUE(transactionFolders(saves, "backup").empty());
+}
+
+// No step of a save leaves the slot's folder, the save being written and the
+// old save moved aside all at once. Found so, all three are kept.
+TEST(SaveSlotPublisher, slot_with_more_folders_than_a_save_can_leave_keeps_them_all) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "three");
+    makeSlot(target, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetBackup);
+    makeSlot(target, oldArchiveBytes());
+
+    auto recovered = SaveSlotPublisher().recover(target);
+
+    EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+    EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+    EXPECT_EQ(transactionFolders(saves, "staging").size(), 1u);
+    EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
+    EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+}
+
+// A save that was read back whole in its place leaves no folder of a save being
+// written. Where there is one all the same, whatever else is left, nothing of
+// the slot is put back or removed.
+TEST(SaveSlotPublisher, finished_save_with_a_folder_too_many_keeps_all_there_is) {
+    for (bool slotLeft : {true, false}) {
+        for (bool backupLeft : {true, false}) {
+            SCOPED_TRACE(std::string(slotLeft ? "slot" : "no slot") + (backupLeft ? ", old save" : ", no old save"));
+            PreparedSave prepared;
+            const auto &saves = prepared.rootDirectory.path;
+            auto target = descriptor(saves / "finished");
+            makeSlot(target, oldArchiveBytes());
+            auto input = prepared.input(target);
+            input.failureInjector = [](SaveSlotPublishCheckpoint checkpoint) {
+                return checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup;
+            };
+            ASSERT_TRUE(SaveSlotPublisher().publish(std::move(input)));
+            const auto backup = transactionFolders(saves, "backup").at(0);
+            const auto staging = saves / boost::replace_all_copy(backup.filename().string(), "backup", "staging");
+            std::filesystem::copy(target.directory, staging, std::filesystem::copy_options::recursive);
+            const auto archive = readBytes(target.archive);
+            std::filesystem::remove(backup / "savenfo.res");
+            if (!slotLeft) {
+                std::filesystem::remove_all(target.directory);
+            }
+            if (!backupLeft) {
+                std::filesystem::remove_all(backup);
+            }
+
+            auto recovered = SaveSlotPublisher().recover(target);
+
+            EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+            EXPECT_NE(recovered.message.find(staging.filename().string()), std::string::npos) << recovered.message;
+            EXPECT_EQ(std::filesystem::exists(target.directory), slotLeft);
+            EXPECT_EQ(std::filesystem::exists(backup / "SAVEGAME.sav"), backupLeft);
+            EXPECT_TRUE(std::filesystem::exists(staging / "SAVEGAME.sav") && readBytes(staging / "SAVEGAME.sav") == archive);
+            EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+            auto later = SaveSlotPublisher().publish(prepared.input(target));
+            EXPECT_EQ(later.error, SaveSlotPublishError::None) << later.message;
+            EXPECT_TRUE(std::filesystem::exists(staging));
+        }
+    }
 }
 
 TEST(SaveSlotPublisher, identical_prepared_inputs_package_identical_bytes) {
