@@ -3,7 +3,10 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <fstream>
+#include <new>
+#include <optional>
 #include <set>
 
 #include <boost/algorithm/string.hpp>
@@ -22,6 +25,36 @@ using namespace reone;
 using namespace reone::game;
 using namespace reone::resource;
 using namespace testing;
+
+namespace {
+
+/** How many more allocations of this thread succeed before one fails; none is made to fail while empty. */
+thread_local std::optional<size_t> allocationsBeforeFailure;
+
+} // namespace
+
+void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
+    if (allocationsBeforeFailure && (*allocationsBeforeFailure)-- == 0) {
+        allocationsBeforeFailure.reset();
+        return nullptr;
+    }
+    return std::malloc(size > 0 ? size : 1);
+}
+
+void *operator new(std::size_t size) {
+    if (void *memory = operator new(size, std::nothrow)) {
+        return memory;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void *memory) noexcept {
+    std::free(memory);
+}
+
+void operator delete(void *memory, std::size_t) noexcept {
+    std::free(memory);
+}
 
 namespace {
 
@@ -1482,6 +1515,70 @@ TEST(SaveSlotPublisher, finished_save_with_a_folder_too_many_keeps_all_there_is)
             auto later = SaveSlotPublisher().publish(prepared.input(target));
             EXPECT_EQ(later.error, SaveSlotPublishError::None) << later.message;
             EXPECT_TRUE(std::filesystem::exists(staging));
+        }
+    }
+}
+
+// Running out of memory while a marker or a new save is looked at says nothing
+// of either: the new save stays the slot's, wherever that happens.
+TEST(SaveSlotPublisher, running_out_of_memory_does_not_make_a_save_or_its_marker_damaged) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "short-of-memory");
+    makeSlot(target, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
+    const auto archive = readBytes(target.archive);
+
+    int failed = 0;
+    for (size_t before = 0;; before += 1 + before / 64) {
+        SCOPED_TRACE(before);
+        allocationsBeforeFailure = before;
+        auto recovered = SaveSlotPublisher().recover(target);
+        const bool reached = !allocationsBeforeFailure;
+        allocationsBeforeFailure.reset();
+        ASSERT_TRUE(std::filesystem::exists(target.archive)) << recovered.message;
+        ASSERT_EQ(readBytes(target.archive), archive) << recovered.message;
+        if (!reached) {
+            EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+            break;
+        }
+        ++failed;
+    }
+    EXPECT_GT(failed, 0);
+    EXPECT_FALSE(hasTransactionArtifact(saves));
+}
+
+// Nor does it leave a marker that is damaged: a save that ran out of memory
+// while its folders or its marker were named, and was then ended, is settled
+// as any other is.
+TEST(SaveSlotPublisher, running_out_of_memory_during_a_save_leaves_a_marker_that_can_be_read) {
+    for (auto from : {SaveSlotPublishCheckpoint::AfterOuterPackaging, SaveSlotPublishCheckpoint::AfterCandidateValidation}) {
+        for (size_t before = 0; before < 12; ++before) {
+            SCOPED_TRACE(before);
+            PreparedSave prepared;
+            const auto &saves = prepared.rootDirectory.path;
+            auto target = descriptor(saves / "short-of-memory");
+            makeSlot(target, oldArchiveBytes());
+            auto input = prepared.input(target);
+            input.leaveRecoveryStateOnInjectedFailure = true;
+            input.failureInjector = [from, before](SaveSlotPublishCheckpoint checkpoint) {
+                if (checkpoint == from) {
+                    allocationsBeforeFailure = before;
+                }
+                if (checkpoint != SaveSlotPublishCheckpoint::AfterTargetBackup) {
+                    return false;
+                }
+                allocationsBeforeFailure.reset();
+                return true;
+            };
+
+            EXPECT_FALSE(SaveSlotPublisher().publish(std::move(input)));
+            allocationsBeforeFailure.reset();
+            SaveSlotPublisher().recoverPending(saves);
+
+            ASSERT_TRUE(std::filesystem::exists(target.archive));
+            EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+            EXPECT_TRUE(transactionFolders(saves, "backup").empty());
         }
     }
 }
