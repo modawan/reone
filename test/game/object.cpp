@@ -274,8 +274,8 @@ public:
 
 } // namespace reone::game
 
-void reone::game::TestGameModule::updateSceneGraph(Game &game, float dt) {
-    game.updateSceneGraph(dt, dt, std::nullopt);
+void reone::game::TestGameModule::updateSceneGraph(Game &game, float dt, bool worldHeld) {
+    game.updateSceneGraph(dt, worldHeld ? std::nullopt : std::make_optional(dt), std::nullopt);
 }
 
 std::pair<std::string, std::string> reone::game::TestGameModule::scheduledTransition(const Game &game) {
@@ -1928,6 +1928,24 @@ TEST(Creature, takes_up_its_pose_by_the_end_of_the_frame_it_is_made_in) {
     TestGameModule::updateSceneGraph(game, kReferenceFrameTime);
 
     EXPECT_EQ("pause1", std::static_pointer_cast<scene::ModelSceneNode>(made->sceneNode())->activeAnimationName());
+}
+
+// No animation moves on while the game is paused, and one that has not moved
+// does not show.
+TEST(Creature, takes_up_its_pose_when_it_is_made_while_the_game_is_paused) {
+    StandingHarness standing;
+    auto &game = *standing.harness.game;
+    auto &area = *game.module()->area();
+    area.initCameras(glm::vec3(0.0f), 0.0f);
+    const auto made = standing.harness.newCreature();
+    area.add(made);
+
+    TestGameModule::updateSceneGraph(game, kReferenceFrameTime, /*worldHeld=*/true);
+
+    const auto &channels = std::static_pointer_cast<scene::ModelSceneNode>(made->sceneNode())->animationChannels();
+    ASSERT_EQ(1u, channels.size());
+    EXPECT_EQ("pause1", channels.front().anim->name());
+    EXPECT_TRUE(channels.front().shows());
 }
 
 // One whose spawn script has it lie lies there, and doesn't fall over first.
