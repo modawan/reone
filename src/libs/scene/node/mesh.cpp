@@ -17,7 +17,9 @@
 
 #include "reone/scene/node/mesh.h"
 
+#include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
@@ -129,14 +131,29 @@ void MeshSceneNode::setAnimatedValue(ControllerType type, const glm::vec3 &value
 }
 
 void MeshSceneNode::update(float dt) {
+    _unseen = std::min(_unseen + 1, 2);
     std::shared_ptr<ModelNode::TriangleMesh> mesh(_modelNode.mesh());
     if (mesh) {
         updateUVAnimation(dt, *mesh);
-        if (mesh->danglymesh) {
-            updateDanglyAnimation(dt, *mesh->danglymesh);
-        }
-        if (mesh->saber) {
-            updateSaberAnimation(dt);
+    }
+    if (_dangly) {
+        _dangly->pendingTime = glm::min(_dangly->pendingTime + glm::max(0.0f, dt), kDanglyMaxSteps * kDanglyStep);
+    }
+    if (_saber) {
+        _saber->prevTransform = _saber->transform;
+        _saber->trailSpan = kSaberTrailLife / glm::max(dt, kSaberMinFrameTime);
+    }
+}
+
+void MeshSceneNode::prepareToDraw() {
+    const bool startAgain = std::exchange(_unseen, 0) > 1;
+    if (_dangly) {
+        swingDanglyMesh(startAgain);
+    }
+    if (_saber) {
+        _saber->transform = absoluteTransform();
+        if (startAgain) {
+            _saber->prevTransform = _saber->transform;
         }
     }
 }
@@ -154,49 +171,44 @@ static std::string vectorToString(const glm::vec3 &vec) {
 
 // The swing, wind included, is stepped over the time that has passed in
 // steps of one length, so it runs the same at any frame rate. Time short of a
-// step is carried to the next update, and the mesh's move since the last step
+// step is carried to the next frame, and the mesh's move since the last step
 // goes into the first. The mesh is drawn between its last two steps by the
 // time carried, so it moves on every frame.
-void MeshSceneNode::updateDanglyAnimation(float dt, const ModelNode::Danglymesh &mesh) {
-    _dangly->pendingTime = glm::min(_dangly->pendingTime + glm::max(0.0f, dt), kDanglyMaxSteps * kDanglyStep);
-    const int steps = static_cast<int>(_dangly->pendingTime / kDanglyStep);
-    if (steps > 0) {
-        _dangly->pendingTime = glm::max(0.0f, _dangly->pendingTime - steps * kDanglyStep);
-        stepDanglyAnimation(steps, mesh);
-    }
-    _dangly->stepFraction = glm::clamp(_dangly->pendingTime / kDanglyStep, 0.0f, 1.0f);
-}
-
-void MeshSceneNode::stepDanglyAnimation(int steps, const ModelNode::Danglymesh &mesh) {
+void MeshSceneNode::swingDanglyMesh(bool startAgain) {
+    auto &dangly = *_dangly;
     const glm::mat4 transform {absoluteTransform()};
     const glm::vec3 worldPos {transform[3]};
-    // The first step starts from where the mesh is.
-    if (!_dangly->started) {
-        _dangly->prevTransform = transform;
-        _dangly->started = true;
+    if (startAgain) {
+        dangly.prevTransform = transform;
     }
-    const glm::vec3 deltaPos {worldPos - glm::vec3(_dangly->prevTransform[3])};
-    // A mesh that jumped starts again at rest.
-    if (glm::length(deltaPos) <= 5.0f) {
-        // The mesh turns and moves away from its vertices, which stay behind.
-        const glm::mat3 toLocal {absoluteTransformInverse()};
-        const glm::mat3 turn {toLocal * glm::mat3(_dangly->prevTransform)};
-        const glm::vec3 shift {toLocal * -deltaPos};
-        const glm::vec3 objSpaceWind {toLocal * graph().windAt(worldPos)};
-        for (int i = 0; i < steps; ++i) {
-            swingDanglyMesh(kDanglyStep, i == 0 ? turn : glm::mat3 {1.0f}, i == 0 ? shift : glm::vec3 {0.0f}, objSpaceWind, mesh);
+    const int steps = static_cast<int>(dangly.pendingTime / kDanglyStep);
+    if (steps > 0) {
+        dangly.pendingTime = glm::max(0.0f, dangly.pendingTime - steps * kDanglyStep);
+        const glm::vec3 deltaPos {worldPos - glm::vec3(dangly.prevTransform[3])};
+        // A mesh that jumped starts again at rest.
+        if (glm::length(deltaPos) <= 5.0f) {
+            // The mesh turns and moves away from its vertices, which stay behind.
+            const glm::mat3 toLocal {absoluteTransformInverse()};
+            const glm::mat3 turn {toLocal * glm::mat3(dangly.prevTransform)};
+            const glm::vec3 shift {toLocal * -deltaPos};
+            const glm::vec3 objSpaceWind {toLocal * graph().windAt(worldPos)};
+            for (int i = 0; i < steps; ++i) {
+                stepDanglyMesh(kDanglyStep, i == 0 ? turn : glm::mat3 {1.0f}, i == 0 ? shift : glm::vec3 {0.0f}, objSpaceWind);
+            }
+        } else {
+            for (auto &vertex : dangly.vertices) {
+                vertex.displacement = glm::vec3 {0.0f};
+                vertex.prevDisplacement = glm::vec3 {0.0f};
+                vertex.velocity = glm::vec3 {0.0f};
+            }
         }
-    } else {
-        for (auto &vertex : _dangly->vertices) {
-            vertex.displacement = glm::vec3 {0.0f};
-            vertex.prevDisplacement = glm::vec3 {0.0f};
-            vertex.velocity = glm::vec3 {0.0f};
-        }
+        dangly.prevTransform = transform;
     }
-    _dangly->prevTransform = transform;
+    dangly.stepFraction = glm::clamp(dangly.pendingTime / kDanglyStep, 0.0f, 1.0f);
 }
 
-void MeshSceneNode::swingDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind, const ModelNode::Danglymesh &mesh) {
+void MeshSceneNode::stepDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind) {
+    const auto &mesh = *_modelNode.mesh()->danglymesh;
     for (size_t i = 0; i < _dangly->vertices.size(); ++i) {
         if (mesh.constraints[i] == 0.0f) {
             continue;
@@ -225,17 +237,10 @@ void MeshSceneNode::swingDanglyMesh(float step, const glm::mat3 &turn, const glm
     }
 }
 
-// A frame's trail starts where the blade was last drawn. Its pose for the frame
-// is final only once it is drawn: by now the body has moved, but the arm has
-// not yet swung.
-void MeshSceneNode::updateSaberAnimation(float dt) {
-    _saber->prevTransform = _saber->drawnTransform;
-    _saber->trailSpan = kSaberTrailLife / glm::max(dt, kSaberMinFrameTime);
-}
-
 // The blur sweeps the blade over its last 12 ms of movement, behind it and as
-// far ahead, at any frame rate. A frame counts as at least 1 ms, as the first
-// after a load takes none. A jump of more than a unit leaves no trail.
+// far ahead, at any frame rate. It starts from where the blade was drawn in the
+// frame before. A frame counts as at least 1 ms, as the first after a load takes
+// none. A jump of more than a unit leaves no trail.
 glm::mat4 MeshSceneNode::saberTrailEnd(const glm::mat4 &drawnAt) const {
     glm::vec3 jump = drawnAt[3] - _saber->prevTransform[3];
     if (glm::length(jump) > 1.0f) {
@@ -630,7 +635,6 @@ void MeshSceneNode::drawWithMaterial(IRenderPass &pass, Material &material) {
                         transformInv,
                         positions);
     } else if (_modelNode.isSaberMesh()) {
-        _saber->drawnTransform = transform;
         pass.drawSaber(*mesh->mesh,
                        material,
                        transform,
