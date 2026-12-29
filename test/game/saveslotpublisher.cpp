@@ -941,6 +941,22 @@ std::vector<std::filesystem::path> transactionFolders(const std::filesystem::pat
     return result;
 }
 
+/** The marker of an unfinished save in \p saves, the first in no order, or an empty path. */
+std::filesystem::path markerIn(const std::filesystem::path &saves) {
+    for (const auto &entry : std::filesystem::directory_iterator(saves)) {
+        if (entry.path().extension() == ".marker") {
+            return entry.path();
+        }
+    }
+    return {};
+}
+
+/** Takes away the right to read \p file, and tells whether that keeps it from being opened. */
+bool shut(const std::filesystem::path &file) {
+    std::filesystem::permissions(file, std::filesystem::perms::none);
+    return !std::ifstream(file).is_open();
+}
+
 ByteBuffer oldArchiveBytes() {
     return outerBytes(moduleBytes("area_b", 20, 30, "old"), "old");
 }
@@ -1197,6 +1213,114 @@ TEST(SaveSlotPublisher, several_unfinished_saves_are_settled_and_what_no_marker_
     EXPECT_EQ(secondLook.size(), 2u);
     EXPECT_TRUE(std::filesystem::exists(strayStaging));
     EXPECT_TRUE(std::filesystem::exists(strayBackup));
+}
+
+// A marker that is read and is no marker of its slot names no folders to act
+// on. It is set aside, so that it does not fail every later save of the slot,
+// and it and the folders are kept, whether found at the start or by a save.
+TEST(SaveSlotPublisher, damaged_marker_is_set_aside_and_the_folders_kept) {
+    const std::vector<std::pair<std::string, std::function<std::string(std::string)>>> damaged {
+        {"empty", [](std::string) { return std::string(); }},
+        {"cut off before the old save's name", [](std::string text) { return text.substr(0, text.rfind('.')); }},
+        {"another slot's", [](std::string text) { return boost::replace_all_copy(text, "Game1", "Game2"); }},
+    };
+    for (const auto &[what, damage] : damaged) {
+        for (bool atStart : {true, false}) {
+            SCOPED_TRACE(what + (atStart ? ", at the start" : ", by a save"));
+            PreparedSave prepared;
+            const auto &saves = prepared.rootDirectory.path;
+            auto target = descriptor(saves / "000002 - Game1");
+            makeSlot(target, oldArchiveBytes());
+            interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetBackup);
+            const auto marker = markerIn(saves);
+            const auto whole = readBytes(marker);
+            const auto text = damage(std::string(whole.begin(), whole.end()));
+            const ByteBuffer left(text.begin(), text.end());
+            writeBytes(marker, left);
+
+            if (atStart) {
+                EXPECT_EQ(SaveSlotPublisher().recoverPending(saves).size(), 3u);
+            } else {
+                EXPECT_EQ(SaveSlotPublisher().publish(prepared.input(target)).error, SaveSlotPublishError::RecoveryFailure);
+            }
+
+            EXPECT_TRUE(markerIn(saves).empty());
+            int kept = 0;
+            for (const auto &entry : std::filesystem::directory_iterator(saves)) {
+                if (entry.path().filename().string().find(".marker.damaged-") != std::string::npos) {
+                    ++kept;
+                    EXPECT_EQ(readBytes(entry.path()), left);
+                }
+            }
+            EXPECT_EQ(kept, 1);
+            const auto backups = transactionFolders(saves, "backup");
+            ASSERT_EQ(backups.size(), 1u);
+            EXPECT_EQ(readBytes(backups.front() / "SAVEGAME.sav"), oldArchiveBytes());
+            EXPECT_EQ(transactionFolders(saves, "staging").size(), 1u);
+            auto later = SaveSlotPublisher().publish(prepared.input(target));
+            EXPECT_TRUE(later) << later.message;
+            EXPECT_EQ(transactionFolders(saves, "backup"), backups);
+        }
+    }
+}
+
+// A marker that cannot be opened may be good. It and the slot stay as they
+// are, whoever asks, the other slots are settled, and the slot is settled once
+// the marker opens again.
+TEST(SaveSlotPublisher, marker_that_cannot_be_opened_is_left_for_another_try) {
+    PreparedSave prepared;
+    const auto saves = prepared.rootDirectory.path / "saves";
+    std::filesystem::create_directory(saves);
+    auto target = descriptor(saves / "000002 - Game1");
+    auto other = descriptor(saves / "000003 - Game2");
+    makeSlot(target, oldArchiveBytes());
+    makeSlot(other, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
+    const auto marker = markerIn(saves);
+    interruptSaveAt(prepared, other, SaveSlotPublishCheckpoint::AfterTargetBackup);
+    const auto archive = readBytes(target.archive);
+    const auto backup = transactionFolders(saves, "backup");
+    if (!shut(marker)) {
+        GTEST_SKIP() << "a file cannot be kept from being opened here";
+    }
+
+    EXPECT_EQ(SaveSlotPublisher().recoverPending(saves).size(), 3u) << "the marker, the other slot, the old save kept";
+    EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::RecoveryFailure);
+    EXPECT_FALSE(SaveSlotPublisher().publish(prepared.input(target)));
+    EXPECT_FALSE(deleteSavedGame(prepared.rootDirectory.path, target));
+
+    EXPECT_EQ(readBytes(other.archive), oldArchiveBytes());
+    EXPECT_TRUE(std::filesystem::exists(marker));
+    EXPECT_EQ(readBytes(target.archive), archive);
+    EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
+    std::filesystem::permissions(marker, std::filesystem::perms::owner_all);
+    auto recovered = SaveSlotPublisher().recover(target);
+    EXPECT_TRUE(recovered) << recovered.message;
+    EXPECT_EQ(readBytes(target.archive), archive);
+    EXPECT_FALSE(hasTransactionArtifact(saves));
+}
+
+// A new save in the slot that cannot be read now is not taken for one that
+// does not pass the check: neither it nor the old save goes.
+TEST(SaveSlotPublisher, new_save_that_cannot_be_opened_is_not_judged) {
+    PreparedSave prepared;
+    const auto &saves = prepared.rootDirectory.path;
+    auto target = descriptor(saves / "new-is-shut");
+    makeSlot(target, oldArchiveBytes());
+    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
+    const auto archive = readBytes(target.archive);
+    if (!shut(target.archive)) {
+        GTEST_SKIP() << "a file cannot be kept from being opened here";
+    }
+
+    EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::RecoveryFailure);
+
+    EXPECT_TRUE(SaveSlotPublisher().interrupted(target));
+    EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
+    std::filesystem::permissions(target.archive, std::filesystem::perms::owner_all);
+    EXPECT_TRUE(SaveSlotPublisher().recover(target));
+    EXPECT_EQ(readBytes(target.archive), archive);
+    EXPECT_FALSE(hasTransactionArtifact(saves));
 }
 
 // Whatever fails after the new save was read back whole, it stays the slot's.

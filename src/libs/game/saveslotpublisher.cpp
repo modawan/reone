@@ -137,21 +137,26 @@ bool inject(
     return input.failureInjector && input.failureInjector(checkpoint);
 }
 
+/** A file could not be read: it says nothing of what the file holds, and another try may read it. */
+struct ReadFailure : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
 ByteBuffer readFile(const std::filesystem::path &path) {
     std::ifstream stream(path, std::ios::binary | std::ios::ate);
     if (!stream.is_open()) {
-        throw std::runtime_error("Unable to open " + path.string());
+        throw ReadFailure("Unable to open " + path.string());
     }
     auto end = stream.tellg();
     if (end < 0) {
-        throw std::runtime_error("Unable to determine size of " + path.string());
+        throw ReadFailure("Unable to determine size of " + path.string());
     }
     ByteBuffer bytes(static_cast<size_t>(end));
     stream.seekg(0, std::ios::beg);
     if (!bytes.empty()) {
         stream.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
         if (stream.gcount() != static_cast<std::streamsize>(bytes.size())) {
-            throw std::runtime_error("Short read from " + path.string());
+            throw ReadFailure("Short read from " + path.string());
         }
     }
     return bytes;
@@ -967,12 +972,7 @@ void writeMarker(
     }
 }
 
-TransactionMarker readMarker(const std::filesystem::path &path) {
-    if (!std::filesystem::is_regular_file(path) ||
-        std::filesystem::is_symlink(path)) {
-        throw std::runtime_error("Save transaction marker is not a safe file");
-    }
-    auto bytes = readFile(path);
+TransactionMarker parseMarker(const ByteBuffer &bytes) {
     std::istringstream stream(std::string(bytes.begin(), bytes.end()));
     std::string magic;
     std::string phase;
@@ -1019,6 +1019,41 @@ TransactionMarker readMarker(const std::filesystem::path &path) {
         throw std::runtime_error("Transaction sibling identity is invalid");
     }
     return marker;
+}
+
+/** A marker was read whole, and what it holds is no marker of its slot. */
+struct DamagedMarker : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+// Throws DamagedMarker only for what the marker holds. Any other failure is
+// one to read it, after which the marker may still be good.
+TransactionMarker readMarker(const std::filesystem::path &path) {
+    if (!std::filesystem::is_regular_file(path) ||
+        std::filesystem::is_symlink(path)) {
+        throw std::runtime_error("Save transaction marker is not a safe file");
+    }
+    const auto bytes = readFile(path);
+    TransactionMarker marker;
+    try {
+        marker = parseMarker(bytes);
+    } catch (const std::exception &e) {
+        throw DamagedMarker(e.what());
+    }
+    const auto slot = path.parent_path() / marker.targetName;
+    if (markerPath({slot, slot / kArchiveName}).filename() != path.filename()) {
+        throw DamagedMarker("Save transaction marker is not named for its slot");
+    }
+    return marker;
+}
+
+// A damaged marker is moved out of the way of later saves of its slot. It is
+// kept, for what it still tells of the folders left beside it.
+std::string setMarkerAside(const std::filesystem::path &markerFile) {
+    auto aside = markerFile;
+    aside += ".damaged-" + uniqueSuffix();
+    std::filesystem::rename(markerFile, aside);
+    return aside.filename().string();
 }
 
 SaveSlotPublishResult failure(
@@ -1097,9 +1132,17 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
         return result;
     }
 
-    auto marker = readMarker(markerFile);
-    if (marker.targetName != target.directory.filename().string()) {
-        throw std::runtime_error("Transaction marker identifies another target");
+    TransactionMarker marker;
+    try {
+        marker = readMarker(markerFile);
+        if (marker.targetName != target.directory.filename().string()) {
+            throw DamagedMarker("Transaction marker identifies another target");
+        }
+    } catch (const DamagedMarker &e) {
+        return failure(
+            SaveSlotPublishError::RecoveryFailure,
+            std::string("Set a damaged save transaction marker aside as '") + setMarkerAside(markerFile) +
+                "' (" + e.what() + "); the slot's folders are left as they are");
     }
     auto parent = target.directory.parent_path();
     auto candidate = parent / marker.candidateName;
@@ -1175,8 +1218,14 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
         bool keepNew = newSaveVerified || recovery == Recovery::Found;
         if (keepNew && !newSaveVerified) {
             // The save that put it there did not get to its last look at it.
+            // One that cannot be read now is not judged: all stays as it is for
+            // another try.
             try {
                 state = validateSlot(target.directory).state;
+            } catch (const ReadFailure &) {
+                throw;
+            } catch (const std::filesystem::filesystem_error &) {
+                throw;
             } catch (const std::exception &) {
                 keepNew = false;
             }
@@ -1311,12 +1360,21 @@ std::vector<std::string> SaveSlotPublisher::recoverPending(
         }
         std::sort(markers.begin(), markers.end());
         for (const auto &markerFile : markers) {
-            // The marker names its slot. One that cannot be read may at the
-            // next start.
+            // The marker names its slot. A damaged one names none, and one
+            // that cannot be read now may at the next start.
             SaveSlotDescriptor target;
             try {
                 target.directory = savesDirectory / readMarker(markerFile).targetName;
                 target.archive = target.directory / kArchiveName;
+            } catch (const DamagedMarker &e) {
+                try {
+                    report.push_back(
+                        "Set a damaged save transaction marker aside as '" + setMarkerAside(markerFile) +
+                        "' (" + e.what() + "); the folders it stood for are left as they are");
+                } catch (const std::exception &inner) {
+                    report.push_back("A damaged save transaction marker could not be set aside: " + std::string(inner.what()));
+                }
+                continue;
             } catch (const std::exception &e) {
                 report.push_back(
                     "Left '" + markerFile.filename().string() + "' for the next start: it could not be read (" +

@@ -143,6 +143,10 @@ public:
      * player's, whatever made it. A save being written that is all there is
      * of a slot is left where it is. The result has no error once the slot is
      * settled, and the slot's state where its save passes the check.
+     *
+     * What cannot be read now is not judged: the slot and its marker stay as
+     * they are, and another call may settle them. A marker that was read and
+     * is damaged is set aside, and the slot's folders are left.
      */
     SaveSlotPublishResult recover(
         const resource::SaveSlotDescriptor &target) const noexcept;
