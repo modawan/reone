@@ -266,6 +266,7 @@ void ClipPlayer::setTime(float time) {
     }
     auto &channel = _channels.front();
     channel.time = glm::clamp(time, 0.0f, channelLength(channel));
+    ++_revision;
     channel.startEventsDue = false;
     // Moving on takes finished clips off.
     channel.finished = false;
@@ -307,6 +308,8 @@ void ClipPlayer::moveOn(float dt) {
     });
 
     if (_channels.empty()) {
+        // As the nodes, the values are where the last clips to go left them.
+        setValues();
         if (const auto anim = _model.getAnimation("default")) {
             auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
             properties.scale = _model.animationScaleFor(*anim);
@@ -400,8 +403,14 @@ void ClipPlayer::moveOn(AnimationChannel &channel, float dt) {
     } else {
         channel.weight = 1.0f;
     }
+    const float leftBefore = channel.left;
     channel.left *= transitionLeft(blendTime, weightBefore, channel.weight);
     channel.transition = channel.transition && channel.weight < 1.0f;
+
+    // A clip held at its end leaves every node where it is.
+    if (channel.time != oldTime || channel.weight != weightBefore || channel.left != leftBefore) {
+        ++_revision;
+    }
 }
 
 void ClipPlayer::findTracks() {
@@ -411,7 +420,26 @@ void ClipPlayer::findTracks() {
             // An animation without nodes animates none.
             if (const AnimationTree &animTree = channel.anim->tree(); !animTree.empty()) {
                 matchTracks(*_model.rootNode(), animTree, 0, *channel.tracks);
+                noteMoved(*channel.tracks);
             }
+        }
+    }
+}
+
+void ClipPlayer::noteMoved(const ClipTracks &tracks) {
+    if (tracks.nodes.empty()) {
+        return;
+    }
+    const auto &nodes = _model.nodes();
+    _moved.resize(nodes.size());
+    for (const auto &node : tracks.nodes) {
+        _moved[node.node] = true;
+    }
+    // A parent comes before its children. A skinned mesh stands under the model
+    // itself.
+    for (size_t i = 1; i < nodes.size(); ++i) {
+        if (!nodes[i]->isSkinMesh() && _moved[nodes[i]->parent()->index()]) {
+            _moved[i] = true;
         }
     }
 }
@@ -704,6 +732,7 @@ void ClipPlayer::settle(FunctionRef<bool(const AnimationChannel &)> goes) {
     if (std::ranges::none_of(_channels, &AnimationChannel::shows)) {
         return;
     }
+    ++_revision;
     const bool baseGoes = std::ranges::any_of(_channels, [&goes](const auto &channel) { return !channel.isLayer() && goes(channel); });
     const size_t layers = layerCount();
     NodeSlots &nodes = standingNodes();

@@ -1615,6 +1615,24 @@ TEST(ModelSceneNode, should_leave_what_only_a_layer_moved_where_the_layer_ended)
 // A layer that ends before it has blended in, as some short clips of the
 // minigames do, still brings a node nothing beneath it moves most of the way,
 // and leaves it there.
+TEST(ModelSceneNode, should_go_to_what_a_layer_covered_when_it_is_the_last_clip_to_go) {
+    BlendFixture fixture({makeHoldClip("standing", 1.0f, 0.0f, {{"arm", 1.0f}, {"spark", 0.75f}}),
+                          makeHoldClip("wave", 1.0f, 0.0f, {{"arm", 5.0f}, {"spark", 0.25f}})});
+    fixture.startIn("standing");
+    fixture.play("wave", AnimationFlags::layer | AnimationFlags::loop);
+    fixture.run(1);
+    fixture.node->removeAnimation("standing");
+    fixture.run(1);
+    ASSERT_NEAR(5.0f, fixture.x("arm"), 1e-5);
+    ASSERT_NEAR(0.25f, fixture.alpha(), 1e-5);
+
+    fixture.node->removeLayers();
+    fixture.run(1);
+
+    EXPECT_NEAR(1.0f, fixture.x("arm"), 1e-5);
+    EXPECT_NEAR(0.75f, fixture.alpha(), 1e-5);
+}
+
 TEST(ModelSceneNode, should_bring_a_node_most_of_the_way_under_a_layer_shorter_than_its_transition) {
     // The clip is half as long as its transition.
     const int transitionFrames = 16;

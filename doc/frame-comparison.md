@@ -66,9 +66,6 @@ and whether they are shown, and the object's tag or the model's name.
 
 ## What the positions leave out
 
-- A model the camera doesn't see is not posed, so how its parts move is
-  compared only while it is in view. Aim the camera with the commands `camera
-  free`, `campos` and `camlook`.
 - An object a cutscene plays at the origin is compared there, and not where it
   stands otherwise.
 - The camera, and the walkmeshes that decide where things can walk.

@@ -459,10 +459,12 @@ private:
 
     /**
      * The transform of each node on the model, by its index
-     * (ModelNode::index), so a parent comes first. Made when a clip first
-     * poses the model; until then each is where the model's file has it.
+     * (ModelNode::index), as the clips had them at _posedRevision, a revision of
+     * theirs. Worked out when a node that they move is asked for or a head
+     * turns, and empty until then.
      */
-    std::vector<glm::mat4x3> _posed;
+    mutable std::vector<glm::mat4x3> _posed;
+    mutable uint32_t _posedRevision {0};
 
     std::unique_ptr<ClipPlayer> _clips; /**< never null */
 
@@ -517,8 +519,10 @@ private:
     void moveLooks(float dt);
     void moveParts(float dt);
 
+    /** Where the clips have the node of \p index on the model now, or null when it is where the model's file has it. */
+    const glm::mat4x3 *posedNode(uint32_t index) const;
     /** Poses the nodes as the clips have them now, a looking bone as it was last turned. */
-    void pose();
+    void pose() const;
 
     // IClipHost
 
