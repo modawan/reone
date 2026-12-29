@@ -133,9 +133,21 @@ class SaveSlotPublisher {
 public:
     SaveSlotPublishResult publish(SaveSlotPackageInput input) const noexcept;
 
-    /** Recover one interrupted transaction identified by the target slot. */
+    /**
+     * Recover one interrupted transaction identified by the target slot.
+     *
+     * A save that never took the slot's place is discarded and the old save
+     * put back. One that did is kept if it passes the check, and otherwise
+     * removed for the old one. The old save is never checked: it is the
+     * player's, whatever made it. A save being written that is all there is
+     * of a slot is left where it is. The result has no error once the slot is
+     * settled, and the slot's state where its save passes the check.
+     */
     SaveSlotPublishResult recover(
         const resource::SaveSlotDescriptor &target) const noexcept;
+
+    /** Whether a save of the target slot was left unfinished, or that cannot be told. */
+    bool interrupted(const resource::SaveSlotDescriptor &target) const noexcept;
 };
 
 } // namespace game

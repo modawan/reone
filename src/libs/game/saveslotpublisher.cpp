@@ -947,8 +947,8 @@ void writeMarker(
     auto value = text.str();
     auto next = path;
     next += ".next";
-    writeFile(next, ByteBuffer(value.begin(), value.end()));
     try {
+        writeFile(next, ByteBuffer(value.begin(), value.end()));
 #ifdef _WIN32
         if (!MoveFileExW(
                 next.c_str(), path.c_str(),
@@ -1057,7 +1057,29 @@ private:
     bool _active {false};
 };
 
-SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target) {
+/** Why a slot is being put right. */
+enum class Recovery {
+    /** A save found unfinished, by the next save of the slot. */
+    Found,
+    /** The save that is failing now, whose caller is told so: the slot goes back to what it was. */
+    Failed,
+};
+
+// A folder of a transaction is acted on only as a folder of its own. Something
+// else under its name, or a link to a folder elsewhere, is not the
+// transaction's: it is left alone and counts as no folder.
+bool hasFolder(const std::filesystem::path &path) {
+    return std::filesystem::is_directory(std::filesystem::symlink_status(path));
+}
+
+void removeMarker(const std::filesystem::path &markerFile) {
+    std::filesystem::remove(markerFile);
+    auto next = markerFile;
+    next += ".next";
+    std::filesystem::remove(next);
+}
+
+SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery recovery) {
     validateDescriptor(target);
     auto markerFile = markerPath(target);
     if (!std::filesystem::exists(markerFile)) {
@@ -1084,87 +1106,154 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target) {
     auto backup = marker.backupName.empty()
                       ? std::filesystem::path()
                       : parent / marker.backupName;
-    auto targetExists = std::filesystem::exists(target.directory);
-    auto candidateExists = std::filesystem::exists(candidate);
-    auto backupExists = !backup.empty() && std::filesystem::exists(backup);
+    const bool targetExists = hasFolder(target.directory);
+    if (!targetExists && std::filesystem::exists(std::filesystem::symlink_status(target.directory))) {
+        throw std::runtime_error("Save slot path is not a folder of its own");
+    }
+    const bool candidateExists = hasFolder(candidate);
+    const bool backupExists = !backup.empty() && hasFolder(backup);
+    // The new save took the slot's place and was read back whole: it is the
+    // slot's whatever failed since, and the old save may be half removed.
+    const bool newSaveVerified = marker.phase == TransactionPhase::NewTargetReopened;
 
+    // The save the slot had before this one is the player's, and is put back
+    // or left in place whether or not it would pass the check a new save is
+    // put to: a save from another version of the game, or from the original
+    // game, may not. Only the new save is judged.
+    bool slotHoldsOldSave = false;
     std::shared_ptr<const SaveWorkingState> state;
     std::string message;
-    if (!targetExists && candidateExists && !backupExists &&
-        marker.backupName.empty()) {
-        // Interrupted new-slot publication before the candidate was committed.
-        removeTree(candidate);
-        std::filesystem::remove(markerFile);
-        return failure(
-            SaveSlotPublishError::RecoveryFailure,
-            "Discarded an uncommitted new-slot candidate; no durable target exists");
-    } else if (targetExists && candidateExists && !backupExists) {
-        // Case A: the old target is still authoritative.
-        state = validateSlot(target.directory).state;
-        removeTree(candidate);
-        message = "Discarded an uncommitted validated candidate";
-    } else if (!targetExists && candidateExists && backupExists) {
-        // Case B: restore the old target.
-        validateSlot(backup);
-        std::filesystem::rename(backup, target.directory);
-        removeTree(candidate);
-        state = validateSlot(target.directory).state;
-        message = "Restored the old target after an interrupted backup rename";
-    } else if (targetExists && !candidateExists && backupExists) {
-        // Case C: prefer a structurally valid new target, otherwise roll back.
+    // Once the slot holds the save it is to hold, a folder that cannot be
+    // removed is left for the next look, and is no failure of the slot's.
+    std::string notRemoved;
+    auto discard = [&notRemoved](const std::filesystem::path &folder) {
         try {
-            state = validateSlot(target.directory).state;
-            removeTree(backup);
-            message = "Finalized a valid newly published target";
-        } catch (...) {
-            validateSlot(backup);
-            removeTree(target.directory);
-            std::filesystem::rename(backup, target.directory);
-            state = validateSlot(target.directory).state;
-            message = "Rejected an invalid new target and restored the old target";
+            removeTree(folder);
+        } catch (const std::exception &e) {
+            notRemoved = "; '" + folder.filename().string() + "' could not be removed: " + e.what();
         }
-    } else if (targetExists && !candidateExists && !backupExists) {
-        // A new-slot target after rename, or a stale marker after cleanup.
-        try {
-            state = validateSlot(target.directory).state;
-            message = marker.phase >= TransactionPhase::NewTargetPublished
-                          ? "Finalized a valid newly published slot"
-                          : "Removed a stale transaction marker";
-        } catch (...) {
-            if (marker.phase >= TransactionPhase::NewTargetPublished &&
-                marker.backupName.empty()) {
-                removeTree(target.directory);
-                std::filesystem::remove(markerFile);
-            }
-            throw;
-        }
-    } else if (targetExists && candidateExists && backupExists) {
-        // A lagging phase write after backup: target is the new candidate only
-        // if its bytes validate. Candidate itself is redundant in either case.
-        try {
-            state = validateSlot(target.directory).state;
-            removeTree(candidate);
-            removeTree(backup);
-            message = "Finalized a valid target from a lagging transaction phase";
-        } catch (...) {
-            validateSlot(backup);
-            removeTree(target.directory);
-            std::filesystem::rename(backup, target.directory);
-            removeTree(candidate);
-            state = validateSlot(target.directory).state;
-            message = "Restored the old target from a lagging transaction phase";
-        }
-    } else {
-        throw std::runtime_error(
-            "Transaction artifacts do not describe a recoverable slot state");
+    };
+    if (candidateExists && (newSaveVerified || (targetExists && backupExists))) {
+        // No step of a save leaves all three, nor a save still being written
+        // once the new one was read back whole. Which is the player's cannot
+        // be told, so all there is stays.
+        removeMarker(markerFile);
+        SaveSlotPublishResult result;
+        result.message = "Left '" + marker.candidateName + (backupExists ? "' and '" + marker.backupName : "") +
+                         (targetExists ? "' beside the slot's save" : "' where found, and the slot empty") +
+                         ": a save left more than it can have";
+        return result;
     }
-    std::filesystem::remove(markerFile);
+    if (candidateExists) {
+        // The new save never took the slot's place.
+        if (backupExists) {
+            std::filesystem::rename(backup, target.directory);
+            slotHoldsOldSave = true;
+            message = "Restored the old save after an unfinished save";
+        } else if (targetExists) {
+            slotHoldsOldSave = true;
+            message = "Kept the old save after an unfinished save";
+        } else if (recovery == Recovery::Found) {
+            // Nothing else of the slot is left: what was being written is kept
+            // where it is, out of the list, and no longer stands in the way of
+            // a save of the slot.
+            removeMarker(markerFile);
+            SaveSlotPublishResult result;
+            result.message = "Left the unfinished save '" + marker.candidateName +
+                             "' where it is: the slot holds no other";
+            return result;
+        } else {
+            removeTree(candidate);
+            removeMarker(markerFile);
+            return failure(
+                SaveSlotPublishError::RecoveryFailure,
+                "Removed the save that failed; the slot held none before it");
+        }
+        discard(candidate);
+    } else if (targetExists && backupExists) {
+        // The new save is in the slot and the old one beside it.
+        bool keepNew = newSaveVerified || recovery == Recovery::Found;
+        if (keepNew && !newSaveVerified) {
+            // The save that put it there did not get to its last look at it.
+            try {
+                state = validateSlot(target.directory).state;
+            } catch (const std::exception &) {
+                keepNew = false;
+            }
+        }
+        if (keepNew) {
+            // From here the old save is being removed and can no longer be
+            // gone back to.
+            if (!newSaveVerified) {
+                marker.phase = TransactionPhase::NewTargetReopened;
+                writeMarker(markerFile, marker);
+            }
+            discard(backup);
+            message = "Kept the new save of an unfinished save and not the old one";
+        } else {
+            // It goes back to being a candidate first, so that one half
+            // removed is never taken for the slot's.
+            std::filesystem::rename(target.directory, candidate);
+            std::filesystem::rename(backup, target.directory);
+            slotHoldsOldSave = true;
+            message = recovery == Recovery::Failed
+                          ? "Removed the save that failed and restored the old one"
+                          : "Removed a new save that does not pass the check and restored the old one";
+            discard(candidate);
+        }
+    } else if (targetExists) {
+        // The slot's folder alone: a new slot's save in place, a save whose
+        // old one is already removed, or a marker left behind.
+        if (recovery == Recovery::Failed && marker.backupName.empty() && !newSaveVerified) {
+            std::filesystem::rename(target.directory, candidate);
+            removeTree(candidate);
+            removeMarker(markerFile);
+            return failure(
+                SaveSlotPublishError::RecoveryFailure,
+                "Removed the save that failed; the slot held none before it");
+        }
+        message = "Kept the slot's save and removed the marker of an unfinished save";
+    } else if (backupExists && newSaveVerified) {
+        // The new save was the slot's and has been taken away since. What is
+        // left of the old one is not put back in its place.
+        removeMarker(markerFile);
+        SaveSlotPublishResult result;
+        result.message = "Left '" + marker.backupName + "' where it is: a newer save had replaced it";
+        return result;
+    } else if (backupExists) {
+        std::filesystem::rename(backup, target.directory);
+        slotHoldsOldSave = true;
+        message = "Restored the old save from where an unfinished save had put it";
+    } else {
+        removeMarker(markerFile);
+        SaveSlotPublishResult result;
+        result.message = "Removed the marker of an unfinished save of which nothing is left";
+        return result;
+    }
+    if (notRemoved.empty()) {
+        removeMarker(markerFile);
+    }
 
+    // The slot's state is told where its save passes the check. A save that
+    // does not stays all the same, and the result says why.
+    if (!state) {
+        try {
+            state = validateSlot(target.directory).state;
+        } catch (const std::exception &e) {
+            if (!slotHoldsOldSave && recovery == Recovery::Found) {
+                message += "; it does not pass the check (" + std::string(e.what()) + ")";
+            }
+        }
+    }
     SaveSlotPublishResult result;
     result.publishedSlot = target;
     result.committedWorkingState = std::move(state);
     result.durable = true;
-    result.message = std::move(message);
+    result.message = message + notRemoved;
+    if (!notRemoved.empty()) {
+        result.error = SaveSlotPublishError::CleanupFailure;
+        result.cleanupPending = true;
+    }
     return result;
 }
 
@@ -1180,13 +1269,24 @@ SaveSlotPublishResult SaveSlotPublisher::recover(
                 SaveSlotPublishError::Busy,
                 "Another save publication is active for this target");
         }
-        return recoverInternal(target);
+        return recoverInternal(target, Recovery::Found);
     } catch (const std::exception &e) {
         return failure(SaveSlotPublishError::RecoveryFailure, e.what());
     } catch (...) {
         return failure(
             SaveSlotPublishError::RecoveryFailure,
             "Unknown interrupted-save recovery failure");
+    }
+}
+
+bool SaveSlotPublisher::interrupted(
+    const SaveSlotDescriptor &target) const noexcept {
+    try {
+        validateDescriptor(target);
+        return std::filesystem::exists(std::filesystem::symlink_status(markerPath(target)));
+    } catch (...) {
+        // It cannot be told. Recovering the slot tells why.
+        return true;
     }
 }
 
@@ -1212,9 +1312,13 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
 
         markerFile = markerPath(input.target);
         if (std::filesystem::exists(markerFile)) {
-            auto recovered = recoverInternal(input.target);
-            if (!recovered) {
-                recovered.error = SaveSlotPublishError::RecoveryFailure;
+            auto recovered = recoverInternal(input.target, Recovery::Found);
+            if (recovered.error == SaveSlotPublishError::CleanupFailure) {
+                // What is left of the earlier save is out of the slot's way.
+                // It is kept without its marker, which must not be taken for
+                // the marker of the save made now.
+                removeMarker(markerFile);
+            } else if (recovered.error != SaveSlotPublishError::None) {
                 return recovered;
             }
         }
@@ -1275,7 +1379,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         writeMarker(markerFile, marker);
         if (inject(input, SaveSlotPublishCheckpoint::AfterCandidateValidation)) {
             if (!input.leaveRecoveryStateOnInjectedFailure) {
-                auto restored = recoverInternal(input.target);
+                auto restored = recoverInternal(input.target, Recovery::Failed);
                 (void)restored;
             }
             return failure(
@@ -1289,7 +1393,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
             writeMarker(markerFile, marker);
             if (inject(input, SaveSlotPublishCheckpoint::AfterTargetBackup)) {
                 if (!input.leaveRecoveryStateOnInjectedFailure) {
-                    auto restored = recoverInternal(input.target);
+                    auto restored = recoverInternal(input.target, Recovery::Failed);
                     (void)restored;
                 }
                 return failure(
@@ -1311,7 +1415,13 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                     SaveSlotPublishError::TransactionFailure,
                     "Injected interruption after target publication");
             }
-            auto recovered = recoverInternal(input.target);
+            // An interruption after the save took its place is recovered as
+            // one found later is; a save damaged in place has failed.
+            auto recovered = recoverInternal(
+                input.target,
+                inject(input, SaveSlotPublishCheckpoint::CorruptPublishedTarget)
+                    ? Recovery::Failed
+                    : Recovery::Found);
             if (recovered &&
                 inject(input, SaveSlotPublishCheckpoint::AfterTargetPublish)) {
                 recovered.message =
@@ -1327,40 +1437,35 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         // been parsed. So the files in place are only compared with them, and
         // the state returned is made of the bytes compared. Nothing is told
         // from here on: what is read now is the last word on the save.
-        std::shared_ptr<const SaveWorkingState> published;
+        SaveSlotPublishResult result;
+        result.publishedSlot = input.target;
+        result.manifest = makeManifest(expected, nestedModules);
+        result.message = "Durable save slot published and reopened";
         try {
             if (input.onStep) {
                 input.onStep();
             }
-            published = readSlot(input.target.directory, &expected).state;
+            result.committedWorkingState = readSlot(input.target.directory, &expected).state;
         } catch (const std::exception &e) {
             // What is in place is not the save that was checked, even if it
             // would load. It goes back to being a candidate, for the recovery
             // to discard and put the old target back.
             std::filesystem::rename(input.target.directory, candidatePath);
-            auto recovered = recoverInternal(input.target);
-            (void)recovered;
+            auto recovered = recoverInternal(input.target, Recovery::Failed);
             return failure(
-                SaveSlotPublishError::PublishedValidationFailure, e.what());
+                SaveSlotPublishError::PublishedValidationFailure,
+                recovered.error == SaveSlotPublishError::None ? e.what() : e.what() + ("; " + recovered.message));
         }
-        marker.phase = TransactionPhase::NewTargetReopened;
-        writeMarker(markerFile, marker);
-
-        SaveSlotPublishResult result;
-        result.publishedSlot = input.target;
-        result.committedWorkingState = std::move(published);
-        result.manifest = makeManifest(expected, nestedModules);
         result.durable = true;
-        result.message = "Durable save slot published and reopened";
 
-        if (inject(input, SaveSlotPublishCheckpoint::BeforeBackupCleanup)) {
-            result.error = SaveSlotPublishError::CleanupFailure;
-            result.cleanupPending = true;
-            result.message =
-                "Durable save published; transaction cleanup remains pending";
-            return result;
-        }
+        // The save is in place and is the one prepared: what fails from here
+        // on is the clearing up after it, not the save.
         try {
+            marker.phase = TransactionPhase::NewTargetReopened;
+            writeMarker(markerFile, marker);
+            if (inject(input, SaveSlotPublishCheckpoint::BeforeBackupCleanup)) {
+                throw std::runtime_error("Injected failure before backup cleanup");
+            }
             if (!marker.backupName.empty()) {
                 removeTree(backupPath);
             }
@@ -1376,15 +1481,28 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         return failure(SaveSlotPublishError::InvalidInput, e.what());
     } catch (const std::exception &e) {
         // Before a marker exists, an internally named candidate is safe to
-        // discard. Once a marker exists, leave artifacts for explicit recovery.
+        // discard. Once this save's marker exists the slot may be without its
+        // old save, which is put back before the failure is told: nothing
+        // else would until the slot is saved to again.
+        std::string message = e.what();
         try {
-            if (!markerFile.empty() && !std::filesystem::exists(markerFile) &&
-                !candidatePath.empty()) {
-                removeTree(candidatePath);
+            if (!markerFile.empty() && !candidatePath.empty()) {
+                if (std::filesystem::exists(markerFile)) {
+                    auto restored = recoverInternal(input.target, Recovery::Failed);
+                    if (restored.error != SaveSlotPublishError::None) {
+                        message += "; " + restored.message;
+                    }
+                } else {
+                    removeTree(candidatePath);
+                }
             }
+        } catch (const std::exception &inner) {
+            message += "; the slot is left to be put right by its next save: ";
+            message += inner.what();
         } catch (...) {
+            message += "; the slot is left to be put right by its next save";
         }
-        return failure(SaveSlotPublishError::TransactionFailure, e.what());
+        return failure(SaveSlotPublishError::TransactionFailure, std::move(message));
     } catch (...) {
         return failure(
             SaveSlotPublishError::TransactionFailure,
