@@ -19,6 +19,7 @@
 
 #include <algorithm>
 
+#include "reone/graphics/dxtutil.h"
 #include "reone/graphics/pixelutil.h"
 #include "reone/graphics/textureutil.h"
 #include "reone/graphics/uniforms.h"
@@ -359,17 +360,27 @@ void Texture::clear(int w, int h, PixelFormat format, int numLayers, bool refres
 }
 
 void Texture::setAlphaMeanFromPixels() {
-    if ((_pixelFormat != PixelFormat::RGBA8 && _pixelFormat != PixelFormat::BGRA8) || _layers.empty() || !_layers.front().pixels) {
-        return;
+    const size_t numPixels = static_cast<size_t>(_width) * static_cast<size_t>(_height);
+    size_t count = 0;
+    uint64_t sum = 0;
+    for (const auto &layer : _layers) {
+        if (!layer.pixels) {
+            continue;
+        }
+        const auto &pixels = *layer.pixels;
+        if (_pixelFormat == PixelFormat::DXT5) {
+            sum += sumDXT5Alpha(_width, _height, {reinterpret_cast<const uint8_t *>(pixels.data()), pixels.size()});
+            count += numPixels;
+        } else if (_pixelFormat == PixelFormat::RGBA8 || _pixelFormat == PixelFormat::BGRA8) {
+            const size_t numStored = std::min(pixels.size() / 4, numPixels);
+            for (size_t i = 0; i < numStored; ++i) {
+                sum += static_cast<uint8_t>(pixels[4 * i + 3]);
+            }
+            count += numStored;
+        }
     }
-    const auto &pixels = *_layers.front().pixels;
-    size_t count = std::min(pixels.size() / 4, static_cast<size_t>(_width) * static_cast<size_t>(_height));
     if (count == 0) {
         return;
-    }
-    uint64_t sum = 0;
-    for (size_t i = 0; i < count; ++i) {
-        sum += static_cast<uint8_t>(pixels[4 * i + 3]);
     }
     _alphaMean = static_cast<float>(sum) / (255.0f * static_cast<float>(count));
 }

@@ -105,25 +105,9 @@ TEST(TpcReader, should_work_the_mean_alpha_out_from_the_pixels_of_a_file_that_gi
     EXPECT_FLOAT_EQ(0.2f, texture->alphaMean());
 }
 
-TEST(TpcReader, should_take_a_compressed_file_that_gives_no_mean_alpha_as_solid) {
-    ByteBuffer bytes;
-    {
-        MemoryOutputStream stream(bytes);
-        BinaryWriter writer(stream);
-        writer.writeUint32(16); // one compressed block
-        writer.writeFloat(-1.0f);
-        writer.writeUint16(4);
-        writer.writeUint16(4);
-        writer.writeByte(4);
-        writer.writeByte(1);
-        writer.write(128 - 14, 0);
-        writer.write(16, 0);
-    }
-    auto tpc = MemoryInputStream(bytes);
-    auto reader = TpcReader(tpc, "some_texture", TextureUsage::Default);
-    reader.load();
-
-    EXPECT_FLOAT_EQ(1.0f, reader.texture()->alphaMean());
+TEST(TpcReader, should_check_a_mean_alpha_of_one_against_the_pixels) {
+    EXPECT_EQ(1.0f, readTpcWithAlphaMean(1.0f, 4, {255, 255, 255, 255})->alphaMean());
+    EXPECT_FLOAT_EQ(0.2f, readTpcWithAlphaMean(1.0f, 4, {255, 255, 255, 51})->alphaMean());
 }
 
 static std::shared_ptr<Texture> readTpc(ByteBuffer &bytes) {
@@ -131,6 +115,44 @@ static std::shared_ptr<Texture> readTpc(ByteBuffer &bytes) {
     auto reader = TpcReader(tpc, "some_texture", TextureUsage::Default);
     reader.load();
     return reader.texture();
+}
+
+TEST(TpcReader, should_check_a_mean_alpha_of_one_against_the_pixels_of_a_compressed_file) {
+    ByteBuffer bytes;
+    {
+        MemoryOutputStream stream(bytes);
+        BinaryWriter writer(stream);
+        // One block, the lower half of it past the image's edge.
+        writeTpcHeader(writer, 16, 4, 2, 4, 1);
+        writer.writeByte(51);  // alpha of the pixels coded 0
+        writer.writeByte(255); // alpha of the pixels coded 1
+        // Three bits a pixel: the upper eight coded 0, the lower eight 1.
+        for (uint8_t codes : {0x00, 0x00, 0x00, 0x49, 0x92, 0x24}) {
+            writer.writeByte(codes);
+        }
+        writer.write(8, 0); // colours
+    }
+
+    EXPECT_FLOAT_EQ(0.2f, readTpc(bytes)->alphaMean());
+}
+
+TEST(TpcReader, should_check_a_mean_alpha_of_one_against_every_frame) {
+    ByteBuffer bytes;
+    {
+        MemoryOutputStream stream(bytes);
+        BinaryWriter writer(stream);
+        // Two frames of a pixel each, the first of them solid.
+        writeTpcHeader(writer, 0, 2, 1, 4, 1);
+        for (uint8_t channel : {255, 255, 255, 255, 255, 255, 255, 51}) {
+            writer.writeByte(channel);
+        }
+        writer.writeString("numx 2\nnumy 1\n");
+    }
+
+    const auto texture = readTpc(bytes);
+
+    ASSERT_EQ(2, texture->layers().size());
+    EXPECT_FLOAT_EQ(0.6f, texture->alphaMean());
 }
 
 TEST(TpcReader, should_keep_the_mip_chain_the_file_ships) {

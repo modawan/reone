@@ -254,7 +254,8 @@ void TpcReader::loadTexture() {
     _texture = std::make_shared<Texture>(_resRef, _type, getTextureProperties(_usage));
     _texture->setPixels(_width, _height, _pixelFormat, _layers);
     _texture->setFeatures(_features);
-    if (_alphaMean >= 0.0f && _alphaMean <= 1.0f) {
+    // A mean of 1 can be rounded up, and some tools write it whatever the pixels hold.
+    if (_alphaMean >= 0.0f && _alphaMean < 1.0f) {
         _texture->setAlphaMean(_alphaMean);
     } else {
         _texture->setAlphaMeanFromPixels();

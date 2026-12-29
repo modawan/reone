@@ -165,7 +165,7 @@ public:
      */
     float alphaMean() const { return _features.alphaMean >= 0.0f ? _features.alphaMean : _alphaMean; }
     void setAlphaMean(float mean) { _alphaMean = mean; }
-    /** Works the mean alpha out from the pixels of the first layer, where they are stored one byte a channel with alpha. */
+    /** Works the mean alpha out from the pixels of every layer, where they are stored one byte a channel with alpha, or as DXT5. */
     void setAlphaMeanFromPixels();
     /**
      * The blending an image of the texture is drawn with: additive when its

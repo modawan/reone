@@ -17,12 +17,42 @@
 
 #include "reone/graphics/dxtutil.h"
 
+#include <algorithm>
+#include <array>
+
 namespace reone {
 
 namespace graphics {
 
 static uint32_t packRGBA(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return ((r << 24) | (g << 16) | (b << 8) | a);
+}
+
+// The alpha of each pixel of a DXT5 block, row by row. A pixel's three-bit code
+// stands for one of the two alphas the block holds or an even step between
+// them. Unless the first is the larger, there are fewer steps, and the last two
+// codes stand for clear and solid.
+static std::array<uint8_t, 4 * 4> getBlockAlphas(const uint8_t *block) {
+    const uint8_t first = block[0];
+    const uint8_t second = block[1];
+    std::array<uint8_t, 8> byCode {first, second};
+    if (first > second) {
+        for (size_t code = 2; code < 8; ++code) {
+            byCode[code] = static_cast<uint8_t>(((8 - code) * first + (code - 1) * second) / 7);
+        }
+    } else {
+        for (size_t code = 2; code < 6; ++code) {
+            byCode[code] = static_cast<uint8_t>(((6 - code) * first + (code - 1) * second) / 5);
+        }
+        byCode[6] = 0;
+        byCode[7] = 255;
+    }
+    const uint64_t codes = boost::endian::load_little_u64(block + 2);
+    std::array<uint8_t, 4 * 4> alphas {};
+    for (size_t i = 0; i < alphas.size(); ++i) {
+        alphas[i] = byCode[(codes >> (3 * i)) & 0x07];
+    }
+    return alphas;
 }
 
 static void decompressDXT15Block(uint32_t x,
@@ -32,18 +62,16 @@ static void decompressDXT15Block(uint32_t x,
                                  const uint8_t *blockStorage,
                                  bool hasAlpha,
                                  uint32_t *outImage) {
-    uint8_t alphas[2];
-    uint64_t alphaCodes;
+    std::array<uint8_t, 4 * 4> alphas {};
     uint16_t colors[2];
     uint32_t colorCodes;
     if (hasAlpha) {
-        alphas[0] = *(blockStorage + 0);
-        alphas[1] = *(blockStorage + 1);
-        alphaCodes = boost::endian::load_little_u64(blockStorage + 2);
+        alphas = getBlockAlphas(blockStorage);
         colors[0] = boost::endian::load_little_u16(blockStorage + 8);
         colors[1] = boost::endian::load_little_u16(blockStorage + 10);
         colorCodes = boost::endian::load_little_u32(blockStorage + 12);
     } else {
+        alphas.fill(255);
         colors[0] = boost::endian::load_little_u16(blockStorage + 0);
         colors[1] = boost::endian::load_little_u16(blockStorage + 2);
         colorCodes = boost::endian::load_little_u32(blockStorage + 4);
@@ -61,29 +89,7 @@ static void decompressDXT15Block(uint32_t x,
 
     for (int j = 0; j < 4; j++) {
         for (int i = 0; i < 4; i++) {
-            uint8_t alpha;
-            if (hasAlpha) {
-                int alphaCodeIdx = 3 * (4 * j + i);
-                int alphaCode = (alphaCodes >> alphaCodeIdx) & 0x07;
-                if (alphaCode == 0) {
-                    alpha = alphas[0];
-                } else if (alphaCode == 1) {
-                    alpha = alphas[1];
-                } else {
-                    if (alphas[0] > alphas[1]) {
-                        alpha = ((8 - alphaCode) * alphas[0] + (alphaCode - 1) * alphas[1]) / 7;
-                    } else {
-                        if (alphaCode == 6)
-                            alpha = 0;
-                        else if (alphaCode == 7)
-                            alpha = 255;
-                        else
-                            alpha = ((6 - alphaCode) * alphas[0] + (alphaCode - 1) * alphas[1]) / 5;
-                    }
-                }
-            } else {
-                alpha = 255;
-            }
+            const uint8_t alpha = alphas[4 * j + i];
 
             int colorCodeIdx = 2 * (4 * j + i);
             uint8_t colorCode = (colorCodes >> colorCodeIdx) & 0x03;
@@ -155,6 +161,27 @@ void decompressDXT5(uint32_t width,
         }
         blockStorage += blockCountX * 16;
     }
+}
+
+uint64_t sumDXT5Alpha(uint32_t width, uint32_t height, std::span<const uint8_t> blocks) {
+    static constexpr size_t kBlockSize = 16;
+    uint64_t sum = 0;
+    for (uint32_t y = 0; y < height; y += 4) {
+        for (uint32_t x = 0; x < width; x += 4) {
+            if (blocks.size() < kBlockSize) {
+                return sum;
+            }
+            const auto alphas = getBlockAlphas(blocks.data());
+            // Pixels past the image's edge are left out.
+            for (uint32_t j = 0; j < std::min(4u, height - y); ++j) {
+                for (uint32_t i = 0; i < std::min(4u, width - x); ++i) {
+                    sum += alphas[4 * j + i];
+                }
+            }
+            blocks = blocks.subspan(kBlockSize);
+        }
+    }
+    return sum;
 }
 
 } // namespace graphics
