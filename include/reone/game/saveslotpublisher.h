@@ -2,6 +2,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -148,6 +149,15 @@ public:
 
     /** Whether a save of the target slot was left unfinished, or that cannot be told. */
     bool interrupted(const resource::SaveSlotDescriptor &target) const noexcept;
+
+    /**
+     * Recovers every unfinished save of the saves folder \p savesDirectory,
+     * and tells what was done and what was kept, a line each. For the start
+     * of the game, before saves are listed: one game at a time is taken to
+     * use a saves folder. Folders that no marker tells of are kept.
+     */
+    std::vector<std::string> recoverPending(
+        const std::filesystem::path &savesDirectory) const noexcept;
 };
 
 } // namespace game

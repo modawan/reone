@@ -3356,6 +3356,11 @@ private:
         const std::string &entry,
         std::shared_ptr<const resource::SaveWorkingState> workingState);
     void processPendingSave();
+    /**
+     * Puts right the saves the game was ended in the middle of writing, once,
+     * as the game starts and before saves are listed, and logs what was done.
+     */
+    void recoverInterruptedSaves();
     /** Shows a message box when the last save, a quick save, failed or found no room. */
     void tellQuickSaveFailure();
     /**

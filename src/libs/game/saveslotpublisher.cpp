@@ -1059,7 +1059,7 @@ private:
 
 /** Why a slot is being put right. */
 enum class Recovery {
-    /** A save found unfinished, by the next save of the slot. */
+    /** A save found unfinished: by this run of the game at its start, or by the next save of the slot. */
     Found,
     /** The save that is failing now, whose caller is told so: the slot goes back to what it was. */
     Failed,
@@ -1290,6 +1290,68 @@ bool SaveSlotPublisher::interrupted(
     }
 }
 
+std::vector<std::string> SaveSlotPublisher::recoverPending(
+    const std::filesystem::path &savesDirectory) const noexcept {
+    static const std::string markerPrefix {".save-transaction-"};
+    static const std::string markerSuffix {".marker"};
+    std::vector<std::string> report;
+    try {
+        if (!savesDirectory.is_absolute() || !std::filesystem::is_directory(savesDirectory)) {
+            return report;
+        }
+        std::vector<std::filesystem::path> markers;
+        for (const auto &entry : std::filesystem::directory_iterator(savesDirectory)) {
+            const auto name = entry.path().filename().string();
+            if (name.size() > markerPrefix.size() + markerSuffix.size() &&
+                name.compare(0, markerPrefix.size(), markerPrefix) == 0 &&
+                name.compare(name.size() - markerSuffix.size(), markerSuffix.size(), markerSuffix) == 0 &&
+                std::filesystem::is_regular_file(entry.symlink_status())) {
+                markers.push_back(entry.path());
+            }
+        }
+        std::sort(markers.begin(), markers.end());
+        for (const auto &markerFile : markers) {
+            // The marker names its slot. One that cannot be read may at the
+            // next start.
+            SaveSlotDescriptor target;
+            try {
+                target.directory = savesDirectory / readMarker(markerFile).targetName;
+                target.archive = target.directory / kArchiveName;
+            } catch (const std::exception &e) {
+                report.push_back(
+                    "Left '" + markerFile.filename().string() + "' for the next start: it could not be read (" +
+                    e.what() + ")");
+                continue;
+            }
+            auto recovered = recover(target);
+            report.push_back("Save '" + target.directory.filename().string() + "': " + recovered.message);
+        }
+
+        // What no marker tells of is not the publisher's to judge: the old
+        // save of a slot, or a save that was being written, may be all there
+        // is of it. Such folders are kept and told of.
+        std::vector<std::string> kept;
+        for (const auto &entry : std::filesystem::directory_iterator(savesDirectory)) {
+            const auto name = entry.path().filename().string();
+            if (name.size() > 1 && name.front() == '.' &&
+                (name.find(".save-staging-") != std::string::npos ||
+                 name.find(".save-backup-") != std::string::npos) &&
+                std::filesystem::is_directory(entry.symlink_status())) {
+                kept.push_back(name);
+            }
+        }
+        std::sort(kept.begin(), kept.end());
+        for (const auto &name : kept) {
+            report.push_back("Kept '" + name + "', left by a save that did not finish");
+        }
+    } catch (const std::exception &e) {
+        report.push_back(std::string("Unfinished saves could not be looked for: ") + e.what());
+    } catch (...) {
+        report.push_back("Unfinished saves could not be looked for");
+    }
+    return report;
+}
+
 SaveSlotPublishResult SaveSlotPublisher::publish(
     SaveSlotPackageInput input) const noexcept {
     std::filesystem::path candidatePath;
@@ -1483,7 +1545,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         // Before a marker exists, an internally named candidate is safe to
         // discard. Once this save's marker exists the slot may be without its
         // old save, which is put back before the failure is told: nothing
-        // else would until the slot is saved to again.
+        // else would until the game is started again.
         std::string message = e.what();
         try {
             if (!markerFile.empty() && !candidatePath.empty()) {
@@ -1497,10 +1559,10 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                 }
             }
         } catch (const std::exception &inner) {
-            message += "; the slot is left to be put right by its next save: ";
+            message += "; the slot is left to be put right when the game next starts: ";
             message += inner.what();
         } catch (...) {
-            message += "; the slot is left to be put right by its next save";
+            message += "; the slot is left to be put right when the game next starts";
         }
         return failure(SaveSlotPublishError::TransactionFailure, std::move(message));
     } catch (...) {

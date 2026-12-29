@@ -965,6 +965,10 @@ void Game::init() {
     _moduleNames = _services.resource.director.moduleNames();
     _saveNames = _services.resource.director.saveNames();
 
+    // A save the game was ended in the middle of is put right before the
+    // saves are first listed.
+    recoverInterruptedSaves();
+
     // No movie plays at start-up: the main menu opens, and its music starts,
     // at once.
     openMainMenu();
