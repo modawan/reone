@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "reone/graphics/mesh.h"
 
 #include "../hook.h"
@@ -44,6 +46,13 @@ public:
 
     void update(float dt) override;
 
+    /**
+     * Has what trails behind the mesh follow it to where it is now: the swing
+     * of cloth, the blur of a blade. Called when the mesh is to be drawn, once
+     * every model has moved. What a mesh moved in updates it was not drawn in
+     * does not count.
+     */
+    void prepareToDraw();
     void render(IRenderPass &pass);
     /**
      * Draws the mesh pushed out along its normals by \p offset, in \p texture,
@@ -129,10 +138,8 @@ private:
     /** The swing of a dangly mesh. */
     struct DanglyMesh {
         std::vector<DanglyVertex> vertices;
-        /** Where the mesh was when the swing last stepped. */
+        /** Where the mesh was when the swing last stepped, or as it came into view after that. */
         glm::mat4 prevTransform {1.0f};
-        /** Whether the swing has stepped from anywhere yet. */
-        bool started {false};
         /** Seconds passed that the swing has not yet been stepped over. */
         float pendingTime {0.0f};
         /** How far into the next step the swing is drawn, from 0 to 1. */
@@ -141,14 +148,15 @@ private:
 
     /** The trail of a lightsaber's blade. */
     struct SaberMesh {
-        glm::mat4 drawnTransform {1.0f};
-        glm::mat4 prevTransform {1.0f};
+        glm::mat4 transform {1.0f};     /**< as the mesh was last made ready to draw */
+        glm::mat4 prevTransform {1.0f}; /**< the one in the frame before */
         float trailSpan {0.0f};
     };
 
     glm::vec2 _uvOffset {0.0f};
     float _alpha {1.0f};
     bool _static {false};
+    uint8_t _unseen {2}; /**< updates since it was last drawn, two for any more */
     int _orderInModel {0};
     glm::vec3 _selfIllumColor {0.0f};
 
@@ -182,16 +190,14 @@ private:
     // Animation
 
     void updateUVAnimation(float dt, const graphics::ModelNode::TriangleMesh &mesh);
-    void updateDanglyAnimation(float dt, const graphics::ModelNode::Danglymesh &mesh);
-    /** Steps the swing \p steps times, the mesh's move since the last step going into the first. */
-    void stepDanglyAnimation(int steps, const graphics::ModelNode::Danglymesh &mesh);
+    /** Swings the mesh over the time that has passed, and with \p startAgain as if it had not moved in it. */
+    void swingDanglyMesh(bool startAgain);
     /**
-     * One step of the swing, \p step seconds long. The mesh has moved since the
-     * last one: \p turn and \p shift take a point left behind there to the
-     * mesh's space.
+     * Moves the swing on by \p step seconds, in which the mesh moved and the
+     * wind blew as given, in its own space: \p turn and \p shift take a point
+     * left behind to where the mesh now has it.
      */
-    void swingDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind, const graphics::ModelNode::Danglymesh &mesh);
-    void updateSaberAnimation(float dt);
+    void stepDanglyMesh(float step, const glm::mat3 &turn, const glm::vec3 &shift, const glm::vec3 &objSpaceWind);
 
     // END Animation
 };

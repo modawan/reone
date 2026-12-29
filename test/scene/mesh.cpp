@@ -86,18 +86,6 @@ struct MeshFixture : TestScene {
         graphics::makeNode(number, "skin", true, &parent)->setMesh(mesh);
     }
 
-    // Adds a mesh called "strand", of one loose vertex at \p place, to the root.
-    void addStrand(uint16_t number, const glm::vec3 &place) {
-        auto mesh = addMesh(number, "strand", "some_texture");
-        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
-        mesh->danglymesh = std::make_shared<ModelNode::Danglymesh>();
-        mesh->danglymesh->displacement = 1.0f;
-        mesh->danglymesh->tightness = 2.0f;
-        mesh->danglymesh->period = 4.0f;
-        mesh->danglymesh->constraints = {100.0f};
-        mesh->danglymesh->positions = {place};
-    }
-
     void build(ModelUsage usage = ModelUsage::Creature) {
         model = std::make_shared<Model>("some_model", 0, rootNode,
                                         std::vector<std::shared_ptr<Animation>>(), "", 1.0f);
@@ -123,30 +111,140 @@ public:
     }
 };
 
-// Records where in the world the first vertex of the last dangly draw is.
-class DanglyDrawRecorder : public NullRenderPass {
-public:
-    glm::vec3 place {0.0f};
+// A piece of cloth or a blade that a clip moves along x.
+struct TrailFixture : MeshFixture {
+    struct Recorder : NullRenderPass {
+        glm::vec3 meshAt {0.0f};
+        glm::vec3 clothAt {0.0f};
+        glm::vec3 trailEnd {0.0f};
 
-    void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec4> &positions) override {
-        place = glm::vec3(transform * positions.at(0));
+        void drawDangly(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const std::vector<glm::vec4> &positions) override {
+            meshAt = glm::vec3(transform[3]);
+            clothAt = glm::vec3(transform * positions.at(0));
+        }
+        void drawSaber(Mesh &, Material &, const glm::mat4 &transform, const glm::mat4 &, const glm::mat4 &trailEnd) override {
+            meshAt = glm::vec3(transform[3]);
+            this->trailEnd = glm::vec3(trailEnd[3]);
+        }
+    } pass;
+
+    TrailFixture() {
+        // The scene checks that it is updated on the main thread.
+        markMainThread();
+        seeFrom();
+    }
+
+    // Adds cloth of one loose vertex, at \p place on the mesh.
+    void addCloth(const glm::vec3 &place = glm::vec3(0.0f)) {
+        // It can swing more than half a metre. How it swings is arbitrary.
+        addMoving().danglymesh = std::make_shared<ModelNode::Danglymesh>(ModelNode::Danglymesh {.displacement = 1.0f, .tightness = 2.0f, .period = 4.0f, .constraints = {100.0f}, .positions = {place}});
+        addToScene();
+    }
+
+    void addBlade() {
+        addMoving().saber = true;
+        addToScene();
+    }
+
+    /** Has a frame of the scene go by with the mesh at \p x, and draws the mesh if it is \p seen. */
+    void frame(float x, bool seen = true, float dt = kReferenceFrameTime) {
+        auto properties = AnimationProperties::fromFlags(AnimationFlags::loop);
+        // The clip is of no model, so none has a scale for it.
+        properties.scale = 1.0f;
+        node->playAnimation(makeStanceClip("move", {{model->getNodeByName("moving").get(), {.place = {x, 0.0f, 0.0f}}}}), nullptr, properties);
+        node->setRendered(seen);
+        scene->update(dt);
+        if (seen) {
+            meshNode("moving").render(pass);
+        }
+    }
+
+private:
+    void addToScene() {
+        build();
+        node->setCullingEnabled(false);
+        scene->addRoot(node);
+    }
+
+    ModelNode::TriangleMesh &addMoving() {
+        auto mesh = addMesh(1, "moving", "some_texture");
+        mesh->mesh = std::make_shared<Mesh>(std::vector<Mesh::Vertex>(), Mesh::VertexLayout(), std::vector<Mesh::Face>());
+        return *mesh;
     }
 };
 
 } // namespace
 
 TEST(MeshSceneNode, should_leave_cloth_behind_as_a_clip_moves_it_off) {
-    MeshFixture fixture;
-    fixture.addStrand(1, glm::vec3(0.0f));
-    fixture.build();
+    TrailFixture fixture;
+    fixture.addCloth();
     // Half a step over, as cloth is drawn between its last two steps.
-    fixture.node->update(1.5f * kReferenceFrameTime);
+    fixture.frame(0.0f, true, 1.5f * kReferenceFrameTime);
 
-    holdNode(*fixture.node, "strand", {.place = {0.5f, 0.0f, 0.0f}});
-    DanglyDrawRecorder pass;
-    fixture.meshNode("strand").render(pass);
+    fixture.frame(0.5f);
 
-    EXPECT_LT(pass.place.x, 0.4f);
+    EXPECT_LT(fixture.pass.clothAt.x, 0.4f);
+}
+
+TEST(MeshSceneNode, should_not_leave_cloth_behind_for_what_it_moved_out_of_view) {
+    TrailFixture fixture;
+    fixture.addCloth();
+    fixture.frame(0.0f, true, 1.5f * kReferenceFrameTime);
+    fixture.frame(0.5f);
+    fixture.frame(0.5f);
+    const float before = fixture.pass.clothAt.x - fixture.pass.meshAt.x;
+
+    fixture.frame(1.0f, false);
+    fixture.frame(1.5f);
+
+    // It goes on back to rest from where it was.
+    const float after = fixture.pass.clothAt.x - fixture.pass.meshAt.x;
+    EXPECT_GT(after, before);
+    EXPECT_LT(after, 0.0f);
+}
+
+TEST(MeshSceneNode, should_not_leave_cloth_behind_for_a_turn_out_of_view) {
+    const glm::vec3 place(0.0f, 0.3f, 0.0f);
+    TrailFixture fixture;
+    fixture.addCloth(place);
+    fixture.frame(0.0f);
+    const glm::mat4 turn {glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f))};
+
+    fixture.node->setLocalTransform(turn);
+    fixture.frame(0.0f, false);
+
+    // Cloth is drawn a step late.
+    for (int frame = 0; frame < 2; ++frame) {
+        fixture.frame(0.0f);
+        EXPECT_NEAR(0.0f, glm::distance(glm::vec3(turn * glm::vec4(place, 1.0f)), fixture.pass.clothAt), 1e-5f);
+    }
+}
+
+TEST(MeshSceneNode, should_not_leave_cloth_behind_on_a_jump) {
+    TrailFixture fixture;
+    fixture.addCloth();
+    fixture.frame(0.0f);
+
+    // More than the five units that still count as a move.
+    fixture.frame(6.0f);
+    fixture.frame(6.0f);
+
+    EXPECT_FLOAT_EQ(6.0f, fixture.pass.clothAt.x);
+}
+
+TEST(MeshSceneNode, should_trail_a_blade_from_where_it_was_drawn_in_the_frame_before) {
+    TrailFixture fixture;
+    fixture.addBlade();
+    fixture.frame(0.0f);
+
+    fixture.frame(0.5f);
+    EXPECT_FLOAT_EQ(0.5f, fixture.pass.meshAt.x);
+    // Twelve milliseconds of a move that took a sixtieth of a second.
+    EXPECT_NEAR(0.5f - 0.5f * 0.012f / kReferenceFrameTime, fixture.pass.trailEnd.x, 1e-5f);
+
+    fixture.frame(0.75f, false);
+    fixture.frame(1.0f);
+    EXPECT_EQ(fixture.pass.meshAt, fixture.pass.trailEnd) << "back in view";
 }
 
 TEST(MeshSceneNode, should_render_mesh_with_embedded_diffuse_texture) {
@@ -443,28 +541,21 @@ TEST(MeshSceneNode, should_follow_the_bone_a_skin_names_among_nodes_of_one_numbe
 // swings back to its place on the model.
 TEST(MeshSceneNode, should_leave_a_loose_vertex_behind_on_a_turn) {
     const glm::vec3 place(0.0f, 0.3f, 0.0f);
-    MeshFixture fixture;
-    fixture.addStrand(1, place);
-    fixture.build();
-    auto &strand = fixture.meshNode("strand");
-    const auto drawnAt = [&strand]() {
-        DanglyDrawRecorder pass;
-        strand.render(pass);
-        return pass.place;
-    };
-    fixture.node->update(kReferenceFrameTime);
+    TrailFixture fixture;
+    fixture.addCloth(place);
+    fixture.frame(0.0f);
     const glm::mat4 turn {glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 0.0f, 1.0f))};
     const glm::vec3 turnedPlace {turn * glm::vec4(place, 1.0f)};
 
     // The mesh is drawn as far as the step before the last.
     fixture.node->setLocalTransform(turn);
-    fixture.node->update(kReferenceFrameTime);
-    fixture.node->update(kReferenceFrameTime);
+    fixture.frame(0.0f);
+    fixture.frame(0.0f);
 
-    EXPECT_LT(glm::distance(place, drawnAt()), 0.1f * glm::distance(place, turnedPlace));
+    EXPECT_LT(glm::distance(place, fixture.pass.clothAt), 0.1f * glm::distance(place, turnedPlace));
 
     for (int frame = 0; frame < 240; ++frame) {
-        fixture.node->update(kReferenceFrameTime);
+        fixture.frame(0.0f);
     }
-    EXPECT_NEAR(0.0f, glm::distance(turnedPlace, drawnAt()), 1e-3f);
+    EXPECT_NEAR(0.0f, glm::distance(turnedPlace, fixture.pass.clothAt), 1e-3f);
 }

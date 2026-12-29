@@ -547,6 +547,7 @@ void SceneGraph::refreshFromPart(ModelNodeSceneNode &part, const RoomTest *roomT
 }
 
 void SceneGraph::refreshFromMesh(MeshSceneNode &mesh) {
+    mesh.prepareToDraw();
     const bool shouldRender = mesh.shouldRender();
     if (shouldRender) {
         if (!mesh.isTransparent()) {
