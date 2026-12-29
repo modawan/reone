@@ -2793,6 +2793,23 @@ TEST(ModelSceneNode, should_keep_looking_as_the_body_turns) {
     }
 }
 
+// In the time constant it is given, a look goes all of the way but 1/e.
+TEST(ModelSceneNode, should_turn_a_look_at_the_pace_it_is_given) {
+    const float angle = glm::radians(30.0f);
+    for (const float seconds : {0.1f, LookAt::kSeconds, 1.0f}) {
+        TestScene test;
+        auto node = test.scene->newModel(makeHookedModel("body", {{"hturn_g", glm::vec3(0.0f)}}), ModelUsage::Creature);
+        ASSERT_TRUE(node->beginLookAt("hturn_g", 60.0f, 30.0f, false, seconds));
+        node->setLookAtPoint(glm::vec3(-std::sin(angle), std::cos(angle), 0.0f));
+
+        for (int frame = 0; frame < 6; ++frame) {
+            node->update(seconds / 6.0f);
+        }
+
+        EXPECT_NEAR(30.0f * (1.0f - std::exp(-1.0f)), degreesFaced(node->findHook("hturn_g").transform()), 0.05f) << seconds;
+    }
+}
+
 TEST(ModelSceneNode, a_look_at_ends_when_a_new_model_has_no_such_bone) {
     // given
     TestScene test;

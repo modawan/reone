@@ -31,6 +31,7 @@
 #include "../animeventlistener.h"
 #include "../animproperties.h"
 #include "../cliphost.h"
+#include "../lookat.h"
 #include "../node.h"
 #include "../types.h"
 
@@ -54,7 +55,6 @@ class LightSceneNode;
 class MeshSceneNode;
 class ModelNodeSceneNode;
 struct AnimationChannel;
-struct NodePose;
 
 class ModelSceneNode : public SceneNode, public std::enable_shared_from_this<ModelSceneNode>, private IClipHost {
 public:
@@ -381,9 +381,9 @@ public:
      * setModel swaps in a model without the bone. With \p returnViaRest, the
      * bone turns back to rest before it is let go when the look ends.
      */
-    bool beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest, float seconds = 0.25f);
+    bool beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest, float seconds = LookAt::kSeconds);
     /** Whether a look-at runs, one returning to rest not counted. */
-    bool isLookingAt() const { return _lookAt && !_lookAt->returning; }
+    bool isLookingAt() const { return _lookAt && !_lookAt->isReturning(); }
     /** Moves the world point a running look-at turns toward. */
     void setLookAtPoint(const glm::vec3 &point);
     /**
@@ -431,22 +431,6 @@ public:
 private:
     friend class ModelNodeSceneNode; /**< takes the services from its model */
 
-    /** A bone turned toward a world point, or returning to rest from one. */
-    struct LookAt {
-        std::string bone;
-        uint32_t node {0}; /**< the bone by its index (ModelNode::index) */
-        float arcH {0.0f};
-        float arcV {0.0f};
-        glm::vec3 point {0.0f};
-        float seconds {0.25f}; /**< the time constant of the turn */
-        bool returnViaRest {false};
-        bool returning {false};
-        float returnTime {0.0f};
-        glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
-        glm::quat returnFrom {1.0f, 0.0f, 0.0f, 0.0f};
-        std::optional<glm::mat4> hungAt; /**< where in the world what the bone hangs from was as the look last turned it */
-    };
-
     std::shared_ptr<graphics::Model> _model;
     ModelUsage _usage;
 
@@ -485,6 +469,7 @@ private:
     // Head look-at
 
     std::optional<LookAt> _lookAt;
+    uint32_t _lookingNode {0}; /**< the bone that it turns, by its index (ModelNode::index) */
 
     // END Head look-at
 
@@ -534,12 +519,6 @@ private:
 
     /** Poses the nodes as the clips have them now, a looking bone as it was last turned. */
     void pose();
-    /**
-     * Turns the look by \p dt seconds. \p shown is how the clips have the bone
-     * on its parent, which stands at \p parent in the world. Gives how the bone
-     * is posed with the look, and ends one that has let go of it.
-     */
-    NodePose turnLook(float dt, const NodePose &shown, const glm::mat4 &parent);
 
     // IClipHost
 
