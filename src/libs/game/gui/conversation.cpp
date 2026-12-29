@@ -1466,7 +1466,7 @@ void Conversation::pickReply(int index) {
         // reply's script opened that pauses the world, such as a station or
         // party selection, to close, and for the pause to end; a reply
         // leading nowhere has ended the conversation regardless.
-        if (_game.holdsConversation() || _game.isPaused() || !_endEntryTimer.elapsed() || isWaiting()) {
+        if (_paused || _game.holdsConversation() || _game.isPaused() || !_endEntryTimer.elapsed() || isWaiting()) {
             _pendingEntry = entryIdx;
             return;
         }
