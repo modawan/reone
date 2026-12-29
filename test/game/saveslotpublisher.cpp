@@ -373,7 +373,7 @@ struct DamagedSave {
 
     // The file is changed at the given step, counted from 1, and put right
     // again at the step after it if so told.
-    DamagedSave(GameID gameId, bool overwrite, const Damage &damage, int atStep, bool putRight) :
+    DamagedSave(GameID gameId, bool overwrite, const Damage &damage, int atStep, bool putRight, bool parsedBefore = false) :
         prepared(gameId), target(descriptor(prepared.rootDirectory.path / "slot")) {
         if (overwrite) {
             oldArchive = outerBytes(moduleBytes("area_b", 20, 30, "old"), "old");
@@ -381,6 +381,9 @@ struct DamagedSave {
         }
         auto input = prepared.input(target);
         input.loosePassthrough.emplace("journal.log", ByteBuffer {'o', 'k'});
+        if (parsedBefore) {
+            input.parsedWorkingState = prepared.source;
+        }
         int step = 0;
         std::filesystem::path file;
         ByteBuffer whole;
@@ -477,6 +480,40 @@ TEST(SaveSlotPublisher, tells_of_its_steps_as_it_checks_each_module_and_before_i
     const int modules = 3;
     EXPECT_GE(before, modules);
     EXPECT_GE(after, 1);
+}
+
+// A saved module is parsed again only once it has been stored anew, and the
+// current one with every save.
+TEST(SaveSlotPublisher, saved_module_parsed_before_is_not_parsed_again_until_it_is_stored_anew) {
+    PreparedSave prepared;
+    auto storedAnew = [&prepared](ByteBuffer bytes) {
+        auto candidate = SaveWorkingStateCandidate::fromCommitted(prepared.source);
+        candidate.replaceModule({"module_a", ResType::Sav}, std::move(bytes));
+        return candidate.freeze();
+    };
+    int slots = 0;
+    int steps = 0;
+    auto publish = [&](std::shared_ptr<const SaveWorkingState> committed, std::shared_ptr<const SaveWorkingState> parsed) {
+        auto input = prepared.input(descriptor(prepared.rootDirectory.path / ("slot-" + std::to_string(++slots))));
+        input.committedWorkingState = std::move(committed);
+        input.parsedWorkingState = std::move(parsed);
+        steps = 0;
+        input.onStep = [&steps]() { ++steps; };
+        return SaveSlotPublisher().publish(std::move(input));
+    };
+
+    ASSERT_TRUE(publish(prepared.source, nullptr));
+    const int allParsed = steps;
+
+    auto result = publish(prepared.source, prepared.source);
+    ASSERT_TRUE(result) << result.message;
+    EXPECT_EQ(result.manifest.nestedModuleCount, 3);
+    EXPECT_EQ(steps, allParsed - 2);
+
+    ASSERT_TRUE(publish(storedAnew(moduleBytes("area_a", 10, 20, "inactive-a")), prepared.source));
+    EXPECT_EQ(steps, allParsed - 1);
+
+    EXPECT_FALSE(publish(storedAnew({'n', 'o', 't', 'm', 'o', 'd'}), prepared.source));
 }
 
 TEST(SaveSlotPublisher, publishes_k2_party_repository_topology_without_screenshot) {
@@ -761,6 +798,21 @@ TEST(SaveSlotPublisher, file_changed_at_any_step_of_the_save_restores_the_slot) 
             }
         }
     }
+}
+
+TEST(SaveSlotPublisher, saved_module_parsed_before_is_compared_as_any_other) {
+    const auto damage = damages().front();
+    bool inPlace = false;
+    for (int step = 1;; ++step) {
+        SCOPED_TRACE(step);
+        DamagedSave save(GameID::KotOR, true, damage, step, false, true);
+        if (!save.damaged) {
+            break;
+        }
+        inPlace |= save.inPlace;
+        save.expectRefused();
+    }
+    EXPECT_TRUE(inPlace);
 }
 
 // A file that is right again by the time it is compared was not right when it

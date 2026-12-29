@@ -77,6 +77,8 @@ struct TransactionMarker {
 struct ExpectedSlot {
     std::map<std::string, ByteBuffer> files;
     std::set<ResourceId> outerIds;
+    /** The saved modules whose bytes have been parsed before. */
+    std::set<ResourceId> parsedModules;
     /** None for a save without its module's state. */
     std::optional<ResourceId> activeModule;
     std::string moduleName;
@@ -703,6 +705,16 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
         input.loosePassthrough.begin(), input.loosePassthrough.end());
     auto finalIds = candidate.deterministicResourceIds();
     expected.outerIds = std::set<ResourceId>(finalIds.begin(), finalIds.end());
+    if (input.parsedWorkingState) {
+        for (const auto &id : finalIds) {
+            // Only what is borrowed from the committed state is still its entry.
+            if (id.type == ResType::Sav &&
+                candidate.find(id)->origin() == resource::SaveResourceOrigin::Borrowed &&
+                input.parsedWorkingState->holdsSameEntry(*input.committedWorkingState, id)) {
+                expected.parsedModules.insert(id);
+            }
+        }
+    }
     if (current) {
         expected.activeModule = current->target;
     }
@@ -799,10 +811,15 @@ ValidatedSlot validateSlot(
 
     size_t nestedModules = 0;
     for (const auto &id : state->resourceIds()) {
-        if (id.type == ResType::Sav) {
-            nestedModules += validateNestedModule(state->find(id)->data);
-            step();
+        if (id.type != ResType::Sav) {
+            continue;
         }
+        if (expected && expected->parsedModules.count(id) > 0) {
+            ++nestedModules;
+            continue;
+        }
+        nestedModules += validateNestedModule(state->find(id)->data);
+        step();
     }
     if (nestedModules == 0 && !nfo->findStruct("AUTOSAVEPARAMS")) {
         throw std::runtime_error("Published outer archive contains no saved module");
