@@ -1116,6 +1116,8 @@ struct ReflectionHarness {
                     texture->setFeatures(features);
                 } else if (name == "cloth") {
                     texture->setPixelFormat(graphics::PixelFormat::DXT5);
+                    // Arbitrary, but below one.
+                    texture->setAlphaMean(0.5f);
                 }
                 return texture;
             }));
