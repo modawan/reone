@@ -46,6 +46,7 @@
 #include "reone/resource/resources.h"
 #include "reone/resource/resref.h"
 #include "reone/resource/strings.h"
+#include "reone/system/clock.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -63,6 +64,12 @@ namespace game {
 // character.
 static constexpr float kSpokenTimeBase = 1.0f;
 static constexpr float kSpokenTimePerCharacter = 0.11f;
+// How long a line shows before a click skips it, so that a click meant for the
+// line before doesn't, in real microseconds.
+static constexpr uint64_t kLineSkipDelayMicros = 100'000;
+// How long the replies are listed before a click chooses one, so that a click
+// meant for the line before doesn't, in real microseconds.
+static constexpr uint64_t kReplyChoiceDelayMicros = 500'000;
 
 // The participants that name the owner, the player and the party's second
 // and third members.
@@ -882,7 +889,7 @@ void Conversation::loadEntry(int index, bool start) {
     }
     loadVoiceOver(sound);
     scheduleEndOfEntry();
-    _game.coolDownConversationClicks();
+    _shownMicros = _services.system.clock.micros();
     // An animated shot takes the view, back from free look too.
     if (isAnimatedCameraShot()) {
         _animatedView = true;
@@ -1503,14 +1510,21 @@ bool Conversation::handleConversationInput(const input::Event &event) {
 
 // A click skips the line only while the conversation has the keys. The
 // press is used up, so that its release cannot choose a reply listed
-// meanwhile or end a movie the next script plays.
+// meanwhile or end a movie the next script plays. So is a press that comes
+// too soon, which does nothing.
 bool Conversation::handleMouseButtonDown(const input::MouseButtonEvent &event) {
-    if (event.button == input::MouseButton::Left && _game.inputClass() == InputClass::Dialog && acceptsSkip()) {
-        _game.useUpLeftPress();
-        requestSkip();
-        return true;
+    if (event.button != input::MouseButton::Left || _game.inputClass() != InputClass::Dialog) {
+        return false;
     }
-    return false;
+    const bool tooSoon = isTooSoon();
+    if (!tooSoon && !acceptsSkip()) {
+        return false;
+    }
+    _game.useUpLeftPress();
+    if (!tooSoon) {
+        requestSkip();
+    }
+    return true;
 }
 
 // The keys act once per press. A number key chooses the reply of its number,
@@ -1586,6 +1600,11 @@ void Conversation::moveReplySelection(int step) {
     }
 }
 
+bool Conversation::isTooSoon() const {
+    const uint64_t delay = acceptsSkip() ? kLineSkipDelayMicros : kReplyChoiceDelayMicros;
+    return _services.system.clock.micros() - _shownMicros < delay;
+}
+
 void Conversation::requestSkip() {
     if (!acceptsSkip()) {
         return;
@@ -1657,10 +1676,8 @@ void Conversation::endCurrentEntry() {
     if (!isCurrent(generation)) {
         return;
     }
-    if (!_replies.empty()) {
-        _game.coolDownConversationClicks();
-    }
     if (!_autoPickFirstReply && !_replies.empty()) {
+        _shownMicros = _services.system.clock.micros();
         _game.setConversationHidesPointer(false);
     }
     resetEntryFade();

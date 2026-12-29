@@ -664,12 +664,6 @@ public:
     /** The party leader, rather than the player character, answers in conversations. */
     bool leaderAnswersInDialog() const { return _leaderAnswersInDialog; }
     /**
-     * For a moment after a conversation's line or its replies come up, the
-     * left button does nothing; Return still skips a line or chooses a reply
-     * at once.
-     */
-    void coolDownConversationClicks();
-    /**
      * Whether a conversation is under way: from the moment one is asked for,
      * by a click to talk or a script, through the walk to the one talked to,
      * until it ends, its start fails or its request is dropped, or a module
@@ -2635,8 +2629,6 @@ private:
     std::optional<glm::ivec2> _tooltipPanelScreenSize;
     /** The tooltips key holds tooltips at once. */
     bool _tooltipsInstant {false};
-    /** When the left button last started cooling down, in real microseconds. */
-    std::optional<uint64_t> _clickCooldownStart;
     /** When the quick save key was last pressed in play, in real microseconds. */
     std::optional<uint64_t> _quickSaveKeyMicros;
     /** See isLeftButtonHeld. */
@@ -3705,8 +3697,6 @@ private:
     bool handleGamepadButtonUp(const input::GamepadButtonEvent &event);
     bool handleGamepadAxisMotion(const input::GamepadAxisMotionEvent &event);
     bool handleKeyDown(const input::KeyEvent &event);
-    /** Whether the event is a left button press or release dropped while cooling down. */
-    bool isCoolingDown(const input::Event &event);
     bool handleMouseMotion(const input::MouseMotionEvent &event);
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     bool handleMouseButtonUp(const input::MouseButtonEvent &event);

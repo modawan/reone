@@ -1214,3 +1214,114 @@ TEST_F(ConversationInputTest, the_release_of_a_click_that_skipped_a_line_leaves_
     press();
     release();
 }
+
+TEST_F(ConversationInputTest, a_click_skips_a_line_from_a_tenth_of_a_second_after_it_comes_up) {
+    show(linesThenReplies(3));
+
+    wait(99);
+    click();
+    // The early click is dropped, not kept for later.
+    wait(1000);
+    frame();
+    EXPECT_EQ(1, _listed->entryLoadCount());
+
+    click();
+    ASSERT_EQ(2, _listed->entryLoadCount());
+    // Quick clicks skip one line each.
+    wait(100);
+    click();
+    EXPECT_EQ(3, _listed->entryLoadCount());
+}
+
+TEST_F(ConversationInputTest, a_held_button_skips_one_line_and_its_release_chooses_no_reply) {
+    show(linesThenReplies(1));
+    wait(100);
+    press();
+    frame();
+    ASSERT_TRUE(_listed->listsReplies());
+
+    wait(1000);
+    frame();
+    release();
+
+    EXPECT_EQ(0, _listed->chosenReplies());
+}
+
+TEST_F(ConversationInputTest, a_click_chooses_a_reply_from_half_a_second_after_the_replies_are_listed) {
+    show(linesThenReplies(1));
+    wait(100);
+    click();
+    // Listed at once.
+    ASSERT_TRUE(_listed->listsReplies());
+
+    // A press that comes too soon does nothing, however late its release.
+    wait(499);
+    press();
+    wait(1000);
+    release();
+    frame();
+    EXPECT_EQ(0, _listed->chosenReplies());
+
+    click();
+    EXPECT_EQ(1, _listed->chosenReplies());
+    // The click that chose the reply leaves the line it leads to alone.
+    EXPECT_EQ(2, _listed->entryLoadCount());
+    EXPECT_FALSE(_listed->listsReplies());
+}
+
+TEST_F(ConversationInputTest, a_click_chooses_a_reply_at_half_a_second) {
+    show(linesThenReplies(1));
+    wait(100);
+    click();
+    wait(500);
+    click();
+    EXPECT_EQ(1, _listed->chosenReplies());
+}
+
+TEST_F(ConversationInputTest, a_reply_taken_without_a_choice_starts_no_wait_of_its_own) {
+    auto dialog = linesThenReplies(2);
+    dialog->replies[0].delay = 100;
+    dialog->replies[0].waitFlags = Dialog::WaitFlags::waitSoundFinish;
+    show(dialog);
+    wait(100);
+    click();
+    // The reply holds the next line back.
+    ASSERT_EQ(1, _listed->entryEndCount());
+    ASSERT_EQ(1, _listed->entryLoadCount());
+
+    click();
+
+    EXPECT_EQ(2, _listed->entryLoadCount());
+}
+
+TEST_F(ConversationInputTest, clicks_leave_a_line_that_cannot_be_skipped_alone) {
+    auto dialog = linesThenReplies(2);
+    dialog->skippable = false;
+    show(dialog);
+    wait(1000);
+    click();
+    EXPECT_EQ(1, _listed->entryLoadCount());
+}
+
+TEST_F(ConversationInputTest, a_click_while_paused_skips_the_line_once_the_conversation_resumes) {
+    show(linesThenReplies(2));
+    _listed->pause();
+    wait(100);
+    click();
+    EXPECT_EQ(1, _listed->entryLoadCount());
+
+    _listed->resume();
+    frame();
+    EXPECT_EQ(2, _listed->entryLoadCount());
+}
+
+TEST_F(ConversationInputTest, a_line_just_shown_holds_no_click_back_from_the_movie_after_it) {
+    auto movie = std::make_shared<NiceMock<movie::MockMovie>>();
+    ON_CALL(_engine.resourceModule().movies(), get("scene")).WillByDefault(Return(movie));
+    show(linesThenReplies(2));
+    _game->playVideo("scene");
+
+    EXPECT_CALL(*movie, finish());
+    press();
+    release();
+}

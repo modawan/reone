@@ -235,6 +235,7 @@ TEST_P(ComputerGUITest, return_preserves_entry_and_existing_multiple_replies) {
     computer->start(dialog, nullptr);
     // The replies are listed when the entry ends.
     EXPECT_TRUE(computer->replies.empty());
+    static_cast<MockClock &>(engine.services().system.clock).now += 100'000;
     computer->handle(input::Event::newMouseButtonDown({input::MouseButton::Left, true, 1, 100, 100}));
     computer->update(0.0f);
     EXPECT_EQ(computer->entry(), &dialog->entries[0]);
