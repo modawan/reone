@@ -64,6 +64,12 @@ struct SaveSlotManifest {
 struct SaveSlotPackageInput {
     std::shared_ptr<const resource::SaveWorkingState> committedWorkingState;
     /**
+     * A state whose saved modules have all been parsed, if there is one. A
+     * module the committed state holds the same entry of is not parsed again;
+     * its bytes are compared as any other's are.
+     */
+    std::shared_ptr<const resource::SaveWorkingState> parsedWorkingState;
+    /**
      * The current module's state. None for a save that holds no state for
      * the module it names, whose metadata carries AUTOSAVEPARAMS instead: an
      * autosave on the way into a module finds the module left among the
@@ -120,10 +126,10 @@ struct SaveSlotPublishResult {
  * mutates Game, a runtime session, or the caller's committed state.
  *
  * A candidate's files are read back, compared with what was prepared and
- * parsed. Once they have taken the target's place they are read again and
- * compared with the same bytes, and the state returned is made of the bytes
- * compared. A save that differs is taken out again and the one it replaced put
- * back.
+ * parsed, but for the saved modules known to have been parsed before. Once
+ * they have taken the target's place they are read again and compared with the
+ * same bytes, and the state returned is made of the bytes compared. A save
+ * that differs is taken out again and the one it replaced put back.
  *
  * Another process can still change the files after they are read: nothing
  * locks them. File streams are flushed and closed before validation. The
