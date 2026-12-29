@@ -497,6 +497,8 @@ private:
     bool handleMouseButtonDown(const input::MouseButtonEvent &event);
     /** Return, keypad Enter, the arrows and the number keys, on their press. */
     bool handleKeyDown(const input::KeyEvent &event);
+    /** Chooses the reply at \p index, as a reply key does. */
+    void pickReplyByKey(int index);
     /** Chooses the reply the reply list has selected, if it has one. */
     void pickSelectedReply();
     /** Moves the reply list's selection by \p step rows. */
