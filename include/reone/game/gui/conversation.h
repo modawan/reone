@@ -235,6 +235,8 @@ protected:
      * reply taken without a choice holds the next entry back.
      */
     bool acceptsSkip() const;
+    /** Whether what is shown, a line or the replies listed, came up too recently for a press meant for it. */
+    bool isTooSoon() const;
     /** As the replies are listed, selects the row under the pointer, if any. */
     void selectReplyUnderPointer();
 
@@ -242,8 +244,9 @@ protected:
      * The conversation's own input: a left button press or Return or keypad
      * Enter asks to skip the shown entry. With the replies listed, Return or
      * keypad Enter chooses the selected reply, a number key the reply of its
-     * number, and the up and down arrows move the selection. A left press and
-     * the reply keys do nothing once play has the keys back.
+     * number, and the up and down arrows move the selection. A left press
+     * does nothing for a moment after a line comes up or replies are listed.
+     * A left press and the reply keys do nothing once play has the keys back.
      *
      * @return whether \p event was used up
      */
@@ -304,6 +307,8 @@ private:
     std::optional<int> _unspokenStartEntry;
     /** A skip of the shown entry has been asked for and not yet honoured. */
     bool _entrySkipped {false};
+    /** When the shown entry, or the replies listed to choose from, came up, in real microseconds. */
+    uint64_t _shownMicros {0};
     EntryFade _entryFade;
     std::vector<const resource::Dialog::EntryReply *> _replies;
     /** The parts of a line cut at "##" that the next entries show in place of their own text, one each. */

@@ -1315,8 +1315,6 @@ void Game::setSceneSurfaces() {
     }
 }
 
-static constexpr uint64_t kConversationClickCooldownMicros = 750'000;
-
 // Whether a wait of \p length real microseconds from \p start goes on at
 // \p now; a wait that has run out is forgotten.
 static bool waitGoesOn(std::optional<uint64_t> &start, uint64_t now, uint64_t length) {
@@ -1324,18 +1322,6 @@ static bool waitGoesOn(std::optional<uint64_t> &start, uint64_t now, uint64_t le
         start.reset();
     }
     return start.has_value();
-}
-
-void Game::coolDownConversationClicks() {
-    _clickCooldownStart = _services.system.clock.micros();
-}
-
-bool Game::isCoolingDown(const input::Event &event) {
-    if (!waitGoesOn(_clickCooldownStart, _services.system.clock.micros(), kConversationClickCooldownMicros)) {
-        return false;
-    }
-    return (event.type == input::EventType::MouseButtonDown || event.type == input::EventType::MouseButtonUp) &&
-           event.button.button == input::MouseButton::Left;
 }
 
 // Either Shift is the alternate actions key.
@@ -1419,9 +1405,6 @@ bool Game::handleInput(const input::Event &event) {
     // So does the release of a look-about key, in both games.
     if (event.type == input::EventType::KeyUp && isLookAboutKey(event.key.code)) {
         _mouseLookHeld = false;
-    }
-    if (isCoolingDown(event)) {
-        return true;
     }
     // Letting the tooltips key go ends its hold, whatever takes the keys.
     if (event.type == input::EventType::KeyUp && _tooltipsInstant &&
