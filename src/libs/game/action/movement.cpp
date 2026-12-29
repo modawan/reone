@@ -451,7 +451,8 @@ std::optional<SavedActionRecord> MoveToLocationAction::saveFacingState() const {
 
 std::shared_ptr<Action> MoveToLocationAction::restore(const SavedActionRecord &record, Game &game) {
     const auto command = SavedMoveCommand::fromAction(record);
-    if (!std::dynamic_pointer_cast<Area>(command->area.boundObject())) {
+    const auto area = std::dynamic_pointer_cast<Area>(command->area.boundObject());
+    if (!area) {
         return nullptr;
     }
     const uint64_t expiryMilliseconds = game.toWorldMilliseconds(command->expiryDay, command->expiryTime);
@@ -464,7 +465,7 @@ std::shared_ptr<Action> MoveToLocationAction::restore(const SavedActionRecord &r
     // A walk to a point reckoned from an object walks to the point itself.
     if (!target || command->offset != glm::vec2(0.0f)) {
         ForcedState state;
-        state.areaId = command->area.id;
+        state.areaId = area->id();
         state.active = command->forcedActive;
         state.expiryMilliseconds = expiryMilliseconds;
         auto location = std::make_shared<Location>(command->destination, 0.0f);
@@ -479,7 +480,7 @@ std::shared_ptr<Action> MoveToLocationAction::restore(const SavedActionRecord &r
     }
     MoveToObjectAction::ForcedState state;
     state.destination = command->destination;
-    state.areaId = command->area.id;
+    state.areaId = area->id();
     state.active = command->forcedActive;
     state.expiryMilliseconds = expiryMilliseconds;
     return game.newAction<MoveToObjectAction>(std::move(target), command->run, command->range, timeout, state, forced,

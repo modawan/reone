@@ -2017,6 +2017,66 @@ TEST_F(SnapshotFixture, move_to_location_is_a_supported_transition_snapshot_acti
         saved.toRuntimeAction(game)));
 }
 
+// A walker's queue stays as it is however often the module is saved and loaded:
+// its walks in their area, two of the same walk apart as they were queued, and
+// what was queued behind them still behind them.
+TEST_F(SnapshotFixture, queued_walks_survive_saving_and_loading_again) {
+    constexpr uint32_t kSavedAreaId = 700;
+    area->assignSerializedObjectIdentity({snapshotIdentityContext(), kSavedAreaId});
+    game.registerSavedObjectIdentity(kSavedAreaId, area, snapshotIdentityContext());
+    ASSERT_NE(area->id(), kSavedAreaId);
+    auto walker = game.newCreature();
+    walker->setPC(false);
+    TestGameModule::addSnapshotObject(*area, walker);
+    MoveToLocationAction::ForcedState underWay;
+    underWay.areaId = area->id();
+    underWay.active = true;
+    underWay.expiryMilliseconds = 12345;
+    for (int i = 0; i < 2; ++i) {
+        walker->addAction(game.newAction<MoveToLocationAction>(
+            std::make_shared<Location>(glm::vec3(24.0f, 7.0f, 1.5f), 0.0f), false, true, 0.0f, underWay));
+    }
+    walker->addAction(game.newAction<WaitAction>(2.0f));
+
+    // What each action of the walker's is saved as: its kind and its group,
+    // and a walk's area and deadline.
+    auto save = [this](const Creature &creature, std::shared_ptr<Gff> &record) {
+        std::vector<std::array<int64_t, 4>> queue;
+        auto result = ModuleSnapshotBuilder(game, "module003").build();
+        EXPECT_TRUE(result) << result.message;
+        record = recordById(*readGff(result.snapshot->gitBytes), "Creature List", creature.id());
+        for (const auto &entry : record->getList("ActionList")) {
+            auto action = SavedActionRecord::fromGff(*entry, snapshotIdentityContext());
+            const bool walk = action.actionId == 1;
+            queue.push_back({action.actionId, action.groupActionId,
+                             walk ? std::get<SavedObjectReference>(action.parameters[3].payload).id : 0,
+                             walk ? std::get<int32_t>(action.parameters[12].payload) : 0});
+        }
+        return queue;
+    };
+    std::shared_ptr<Gff> record;
+    const auto queued = save(*walker, record);
+    ASSERT_EQ(queued.size(), 3u);
+    EXPECT_EQ(queued[0][2], kSavedAreaId);
+    EXPECT_NE(queued[0][1], queued[1][1]);
+
+    for (int load = 1; load <= 3; ++load) {
+        SCOPED_TRACE(load);
+        auto loaded = game.newCreature();
+        loaded->setPC(false);
+        loaded->deserializeRuntimeState(*record, snapshotIdentityContext());
+        loaded->bindSavedRuntimeState();
+        loaded->publishSavedRuntimeState();
+        TestGameModule::addSnapshotObject(*area, loaded);
+
+        ASSERT_EQ(loaded->actions().size(), 3u);
+        EXPECT_TRUE(std::dynamic_pointer_cast<MoveToLocationAction>(loaded->actions()[0]));
+        EXPECT_TRUE(std::dynamic_pointer_cast<MoveToLocationAction>(loaded->actions()[1]));
+        EXPECT_EQ(loaded->actions()[2]->type(), ActionType::Wait);
+        EXPECT_EQ(save(*loaded, record), queued);
+    }
+}
+
 TEST_F(SnapshotFixture, move_to_object_is_a_supported_transition_snapshot_action) {
     auto target = game.newCreature();
     target->setPC(false);
