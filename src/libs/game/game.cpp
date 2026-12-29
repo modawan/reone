@@ -7622,15 +7622,14 @@ void Game::updateSceneGraph(float dt, std::optional<float> worldDt,
     }
     auto &sceneGraph = _services.scene.graphs.get(kSceneMain);
     sceneGraph.setActiveCamera(camera->cameraSceneNode());
-    // A creature made after everybody was updated has no animation yet. It gets
-    // one here and not as it is made, since its spawn script can ask for another.
-    if (const auto area = _module ? _module->area() : nullptr) {
-        for (auto &object : area->getObjectsByType(ObjectType::Creature)) {
-            auto &creature = static_cast<Creature &>(*object);
-            const auto model = std::static_pointer_cast<ModelSceneNode>(creature.sceneNode());
-            if (model && model->animationChannels().empty()) {
-                creature.updateModelAnimation();
-            }
+    // A creature picks its animation in its own update, after its spawn script.
+    // One made later in the frame, or while the world is held, gets its first
+    // here.
+    for (const auto &object : _module->area()->getObjectsByType(ObjectType::Creature)) {
+        const auto creature = std::static_pointer_cast<Creature>(object);
+        const auto model = std::static_pointer_cast<ModelSceneNode>(creature->sceneNode());
+        if (model && model->animationChannels().empty()) {
+            creature->updateModelAnimation();
         }
     }
     // While time is stopped only the excluded objects' models animate; a held
