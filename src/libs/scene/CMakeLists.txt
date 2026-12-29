@@ -30,6 +30,7 @@ set(SCENE_HEADERS
     ${SCENE_INCLUDE_DIR}/graphs.h
     ${SCENE_INCLUDE_DIR}/grassproperties.h
     ${SCENE_INCLUDE_DIR}/hook.h
+    ${SCENE_INCLUDE_DIR}/lookat.h
     ${SCENE_INCLUDE_DIR}/node.h
     ${SCENE_INCLUDE_DIR}/node/camera.h
     ${SCENE_INCLUDE_DIR}/node/emitter.h
@@ -60,6 +61,7 @@ set(SCENE_SOURCES
     ${SCENE_SOURCE_DIR}/graph.cpp
     ${SCENE_SOURCE_DIR}/graphs.cpp
     ${SCENE_SOURCE_DIR}/hook.cpp
+    ${SCENE_SOURCE_DIR}/lookat.cpp
     ${SCENE_SOURCE_DIR}/node.cpp
     ${SCENE_SOURCE_DIR}/node/camera.cpp
     ${SCENE_SOURCE_DIR}/node/emitter.cpp

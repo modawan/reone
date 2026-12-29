@@ -21,8 +21,6 @@
 #include <optional>
 #include <span>
 
-#include "glm/gtx/quaternion.hpp"
-
 #include "reone/graphics/animation.h"
 #include "reone/graphics/context.h"
 #include "reone/graphics/di/services.h"
@@ -235,8 +233,11 @@ void ModelSceneNode::moveLooks(float dt) {
     }
     if (_lookAt) {
         const glm::mat4 place {absoluteTransform()};
-        const auto turn = [this, dt, &place](const NodePose &shown, const glm::mat4 &parent) { return turnLook(dt, shown, place * parent); };
-        _clips->pose(_posed, _lookAt->node, turn);
+        const auto turn = [this, dt, &place](const NodePose &shown, const glm::mat4 &parent) { return _lookAt->turn(dt, shown, place * parent); };
+        _clips->pose(_posed, _lookingNode, turn);
+        if (_lookAt->isOver()) {
+            _lookAt.reset();
+        }
     } else if (!_culled && !_clips->channels().empty()) {
         // Only what is in view is posed.
         _clips->pose(_posed);
@@ -705,127 +706,34 @@ bool ModelSceneNode::isAnimationPlaying(const std::string &name) const {
 
 // Head look-at
 
-// How long a bone let go takes to turn to rest, and to ease into its animated
-// pose.
-static constexpr float kLookAtBlendTime = 0.25f;
-static constexpr float kMaxLookAtArc = 89.0f;
-// Shorter than this, a direction to look along has no length.
-static constexpr float kMinLookLength = 1e-4f;
-
 bool ModelSceneNode::beginLookAt(const std::string &bone, float arcH, float arcV, bool returnViaRest, float seconds) {
     const auto node = _model->getNodeByName(bone);
     if (!node) {
         endLookAt();
         return false;
     }
-    LookAt look;
-    look.bone = bone;
-    look.node = node->index();
-    look.arcH = std::min(kMaxLookAtArc, std::abs(arcH));
-    look.arcV = std::min(kMaxLookAtArc, std::abs(arcV));
-    look.returnViaRest = returnViaRest;
-    look.seconds = seconds;
     // The turn starts from wherever the bone is now. One that a clip shrinks to
     // nothing has no turn to start from.
+    glm::quat rotation {1.0f, 0.0f, 0.0f, 0.0f};
     glm::mat3 turn {nodeTransformOnParent(node->index())};
     if (const float size = glm::length(turn[0]); size > 0.0f) {
-        look.rotation = glm::quat_cast(turn / size);
+        rotation = glm::quat_cast(turn / size);
     }
-    look.point = glm::vec3(nodeTransform(node->index())[3]);
-    _lookAt = std::move(look);
+    _lookingNode = node->index();
+    _lookAt.emplace(arcH, arcV, returnViaRest, seconds, rotation, glm::vec3(nodeTransform(node->index())[3]));
     return true;
 }
 
 void ModelSceneNode::setLookAtPoint(const glm::vec3 &point) {
-    if (_lookAt && !_lookAt->returning) {
-        _lookAt->point = point;
+    if (_lookAt) {
+        _lookAt->aim(point);
     }
 }
 
 void ModelSceneNode::endLookAt() {
-    if (!_lookAt || _lookAt->returning) {
-        return;
+    if (_lookAt) {
+        _lookAt->release();
     }
-    _lookAt->returning = true;
-    _lookAt->returnTime = 0.0f;
-    _lookAt->returnFrom = _lookAt->rotation;
-}
-
-// The bone's rotation becomes a yaw toward the point, then a pitch toward it,
-// each held within its arc. The yaw is the level turn from where the bone
-// faces to where the point lies, and the pitch the point's height. The bone
-// closes the gap over the look's time constant, so it turns at the same pace at
-// any frame rate.
-NodePose ModelSceneNode::turnLook(float dt, const NodePose &shown, const glm::mat4 &parent) {
-    R_PROFILE_ZONE("ModelSceneNode::turnLook");
-    auto &look = *_lookAt;
-    // The look turns the bone; it keeps the bone's place and size.
-    const auto turned = [&look, &shown]() {
-        return NodePose {.translation = shown.translation, .rotation = look.rotation, .scale = shown.scale};
-    };
-    if (look.returning) {
-        // A look that returns via rest first turns the bone back to rest. The
-        // bone then eases from where the look left it into its animated pose,
-        // and is let go.
-        look.returnTime += dt;
-        const glm::quat rest {1.0f, 0.0f, 0.0f, 0.0f};
-        const float turnTime = look.returnViaRest ? kLookAtBlendTime : 0.0f;
-        float release = 0.0f;
-        if (look.returnTime < turnTime) {
-            look.rotation = glm::slerp(look.returnFrom, rest, look.returnTime / turnTime);
-        } else {
-            release = std::min(1.0f, (look.returnTime - turnTime) / kLookAtBlendTime);
-            look.rotation = glm::slerp(look.returnViaRest ? rest : look.returnFrom, shown.rotation, release);
-        }
-        const NodePose pose {turned()};
-        if (release >= 1.0f) {
-            _lookAt.reset();
-        }
-        return pose;
-    }
-    // Where the point is from the pose the look held last frame, had the bone
-    // hung there. A point on the bone itself gives no direction, so the look
-    // stays as it is. A bone facing straight up or down, or a point straight
-    // above or below, gives no level turn.
-    struct Aim {
-        glm::quat rotation;
-        float beyond;
-    };
-    const auto aimFrom = [&look, &turned](const glm::mat4 &hungAt) -> std::optional<Aim> {
-        const glm::mat4 world {hungAt * turned().transform()};
-        const glm::vec3 toPoint {look.point - glm::vec3 {world[3]}};
-        if (glm::length(toPoint) <= kMinLookLength) {
-            return std::nullopt;
-        }
-        const glm::vec3 forward {world * glm::vec4 {0.0f, 1.0f, 0.0f, 0.0f}};
-        const glm::vec3 direction {glm::normalize(toPoint)};
-        const glm::vec3 levelForward {forward.x, forward.y, 0.0f};
-        const glm::vec3 levelDirection {direction.x, direction.y, 0.0f};
-        const glm::quat arc = glm::length(levelForward) > kMinLookLength && glm::length(levelDirection) > kMinLookLength
-                                  ? glm::rotation(glm::normalize(levelForward), glm::normalize(levelDirection))
-                                  : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        const glm::vec3 facing {(arc * look.rotation) * glm::vec3 {0.0f, 1.0f, 0.0f}};
-        const float yaw = glm::degrees(std::atan2(-facing.x, facing.y));
-        const float pitch = glm::degrees(std::asin(glm::clamp(direction.z, -1.0f, 1.0f)));
-        const float clampedYaw = glm::clamp(yaw, -look.arcH, look.arcH);
-        const float clampedPitch = glm::clamp(pitch, -look.arcV, look.arcV);
-        return Aim {glm::angleAxis(glm::radians(clampedYaw), glm::vec3(0.0f, 0.0f, 1.0f)) *
-                        glm::angleAxis(glm::radians(clampedPitch), glm::vec3(1.0f, 0.0f, 0.0f)),
-                    std::abs(yaw - clampedYaw)};
-    };
-    const auto aim = aimFrom(parent);
-    const auto hungAt = std::exchange(look.hungAt, parent);
-    if (!aim) {
-        return turned();
-    }
-    // As the body turns or walks on, the head goes on facing the way it did,
-    // rather than along with the body. One behind the body can be on its other
-    // side at once, and the head then turns round to that.
-    if (const auto before = hungAt ? aimFrom(*hungAt) : std::nullopt; before && (before->beyond == 0.0f || aim->beyond == 0.0f)) {
-        look.rotation = glm::normalize(aim->rotation * glm::inverse(before->rotation) * look.rotation);
-    }
-    look.rotation = glm::slerp(look.rotation, aim->rotation, 1.0f - std::exp(-dt / look.seconds));
-    return turned();
 }
 
 // END Head look-at
@@ -875,10 +783,8 @@ void ModelSceneNode::pose() {
         _clips->pose(_posed);
         return;
     }
-    const auto held = [this](const NodePose &shown, const glm::mat4 &) {
-        return NodePose {.translation = shown.translation, .rotation = _lookAt->rotation, .scale = shown.scale};
-    };
-    _clips->pose(_posed, _lookAt->node, held);
+    const auto held = [this](const NodePose &shown, const glm::mat4 &) { return _lookAt->held(shown); };
+    _clips->pose(_posed, _lookingNode, held);
 }
 
 void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
@@ -892,6 +798,7 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     _emitters.clear();
     _parts.clear();
 
+    const std::string lookingBone(_lookAt ? _model->nodes()[_lookingNode]->name() : "");
     _model = std::move(model);
 
     _clips = std::make_unique<ClipPlayer>(*_model, static_cast<IClipHost &>(*this));
@@ -902,8 +809,8 @@ void ModelSceneNode::setModel(std::shared_ptr<Model> model) {
     // A look carries over, turned as it was, to a model with its bone, and
     // ends on one without.
     if (_lookAt) {
-        if (const auto bone = _model->getNodeByName(_lookAt->bone)) {
-            _lookAt->node = bone->index();
+        if (const auto bone = _model->getNodeByName(lookingBone)) {
+            _lookingNode = bone->index();
         } else {
             _lookAt.reset();
         }
