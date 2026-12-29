@@ -240,24 +240,43 @@ glm::mat4 ModelSceneNode::nodeTransformOnParent(uint32_t index) const {
 }
 
 void ModelSceneNode::update(float dt) {
-    R_PROFILE_ZONE("ModelSceneNode::update");
+    moveClips(dt);
+    moveParts(dt);
+}
+
+void ModelSceneNode::moveClips(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::moveClips");
     // A model outside the scene is not animated. A clip played after this
     // update blends in as usual.
     if (!_enabled) {
         _skipTransitions = false;
         return;
     }
-    // What is below goes first: a clip's events are heard after those of what
-    // hangs from the model.
+    // Those on the model go first: a clip's events are heard after those of
+    // what hangs from the model.
     for (const auto &below : _below) {
-        if (below.part) {
-            below.part->update(dt);
-        } else {
-            below.hung->update(dt);
+        if (auto *model = below.model()) {
+            model->moveClips(dt);
         }
     }
     updateAnimations(dt);
     _skipTransitions = false;
+}
+
+void ModelSceneNode::moveParts(float dt) {
+    R_PROFILE_ZONE("ModelSceneNode::moveParts");
+    if (!_enabled) {
+        return;
+    }
+    for (const auto &below : _below) {
+        if (below.part) {
+            below.part->update(dt);
+        } else if (auto *model = below.model()) {
+            model->moveParts(dt);
+        } else {
+            below.hung->update(dt);
+        }
+    }
 }
 
 void ModelSceneNode::renderAABB(IRenderPass &pass) {

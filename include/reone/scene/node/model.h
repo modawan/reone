@@ -630,6 +630,12 @@ private:
     /** Visits the models this one wears, but not those that they wear. */
     void forEachWorn(FunctionRef<void(ModelSceneNode &)> visit) const;
 
+    // The steps of an update. Each is done by this model and those on it before
+    // the next, as a part follows its node.
+
+    void moveClips(float dt);
+    void moveParts(float dt);
+
     // Animation
 
     struct Posing;
