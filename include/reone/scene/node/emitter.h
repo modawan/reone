@@ -73,25 +73,9 @@ public:
         _birthInterval = birthrate != 0.0f ? 1.0f / birthrate : 0.0f;
     }
 
-    /** The values an animation can key on an emitter. */
-    static constexpr graphics::ControllerType kAnimatedFloats[] {
-        graphics::ControllerTypes::birthrate, graphics::ControllerTypes::randomBirthRate, graphics::ControllerTypes::lifeExp,
-        graphics::ControllerTypes::xSize, graphics::ControllerTypes::ySize, graphics::ControllerTypes::fps,
-        graphics::ControllerTypes::frameStart, graphics::ControllerTypes::frameEnd, graphics::ControllerTypes::spread,
-        graphics::ControllerTypes::velocity, graphics::ControllerTypes::randVel, graphics::ControllerTypes::grav,
-        graphics::ControllerTypes::sizeStart, graphics::ControllerTypes::sizeMid, graphics::ControllerTypes::sizeEnd,
-        graphics::ControllerTypes::alphaStart, graphics::ControllerTypes::alphaMid, graphics::ControllerTypes::alphaEnd,
-        graphics::ControllerTypes::percentStart, graphics::ControllerTypes::percentMid, graphics::ControllerTypes::percentEnd,
-        graphics::ControllerTypes::blurLength, graphics::ControllerTypes::lightingDelay, graphics::ControllerTypes::lightingRadius,
-        graphics::ControllerTypes::lightingScale, graphics::ControllerTypes::lightingSubDiv};
-    static constexpr graphics::ControllerType kAnimatedVectors[] {
-        graphics::ControllerTypes::colorStart, graphics::ControllerTypes::colorMid, graphics::ControllerTypes::colorEnd};
-
-    /** A value of kAnimatedFloats or kAnimatedVectors; another controller reads 0 and sets nothing. */
-    float animatedFloat(graphics::ControllerType type) const;
-    void setAnimatedFloat(graphics::ControllerType type, float value);
-    glm::vec3 animatedVector(graphics::ControllerType type) const;
-    void setAnimatedVector(graphics::ControllerType type, glm::vec3 value);
+    AnimatedKeys animatedKeys() const override { return {.floats = kAnimatedFloats, .vectors = kAnimatedVectors}; }
+    glm::vec3 animatedValue(graphics::ControllerType type) const override;
+    void setAnimatedValue(graphics::ControllerType type, const glm::vec3 &value) override;
 
     /**
      * An Explosion emitter lets out its whole birth rate of particles at once
@@ -178,6 +162,22 @@ private:
     std::vector<Particle> _particles;
     graphics::VisualRandom _random; /**< its own, so that the order emitters are updated in does not matter */
 
+    static constexpr graphics::ControllerType kAnimatedFloats[] {
+        graphics::ControllerTypes::birthrate, graphics::ControllerTypes::randomBirthRate, graphics::ControllerTypes::lifeExp,
+        graphics::ControllerTypes::xSize, graphics::ControllerTypes::ySize, graphics::ControllerTypes::fps,
+        graphics::ControllerTypes::frameStart, graphics::ControllerTypes::frameEnd, graphics::ControllerTypes::spread,
+        graphics::ControllerTypes::velocity, graphics::ControllerTypes::randVel, graphics::ControllerTypes::grav,
+        graphics::ControllerTypes::sizeStart, graphics::ControllerTypes::sizeMid, graphics::ControllerTypes::sizeEnd,
+        graphics::ControllerTypes::alphaStart, graphics::ControllerTypes::alphaMid, graphics::ControllerTypes::alphaEnd,
+        graphics::ControllerTypes::percentStart, graphics::ControllerTypes::percentMid, graphics::ControllerTypes::percentEnd,
+        graphics::ControllerTypes::blurLength, graphics::ControllerTypes::lightingDelay, graphics::ControllerTypes::lightingRadius,
+        graphics::ControllerTypes::lightingScale, graphics::ControllerTypes::lightingSubDiv};
+    static constexpr graphics::ControllerType kAnimatedVectors[] {
+        graphics::ControllerTypes::colorStart, graphics::ControllerTypes::colorMid, graphics::ControllerTypes::colorEnd};
+
+    /** A value of kAnimatedFloats. */
+    float animatedFloat(graphics::ControllerType type) const;
+    void setAnimatedFloat(graphics::ControllerType type, float value);
     /** The plain member behind a key of kAnimatedFloats or kAnimatedVectors, or null. */
     float *animatedFloatMember(graphics::ControllerType type);
     const float *animatedFloatMember(graphics::ControllerType type) const;

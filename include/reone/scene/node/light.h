@@ -45,8 +45,10 @@ public:
     float multiplier() const { return _multiplier; }
 
     void setColor(glm::vec3 color) { _color = std::move(color); }
-    void setRadius(float radius) { _radius = radius; }
-    void setMultiplier(float multiplier) { _multiplier = multiplier; }
+
+    AnimatedKeys animatedKeys() const override;
+    glm::vec3 animatedValue(graphics::ControllerType type) const override;
+    void setAnimatedValue(graphics::ControllerType type, const glm::vec3 &value) override;
 
     // Fading
 

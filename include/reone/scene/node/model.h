@@ -570,11 +570,10 @@ private:
         NodePose pose;
     };
 
-    /** A value besides the transform that a clip has keyed on a part, and what it was, as StoodNode has it for a node. */
+    /** A value besides the transform that a clip has keyed on a part (ModelNodeSceneNode::animatedKeys), and what it was, as StoodNode has it for a node. */
     struct AnimatedValue {
         uint32_t part {0}; /**< by its place among the model's parts */
         graphics::ControllerType type {0};
-        bool vector {false}; /**< three numbers, or one, kept in the first */
         bool base {false};   /**< a base clip has changed it */
         glm::vec3 stood {0.0f};
     };
@@ -671,7 +670,7 @@ private:
     /** Adds the tracks the animation's node at \p animIndex and those below it have for \p modelNode and those below it. */
     void matchTracks(const graphics::ModelNode &modelNode, const graphics::AnimationTree &animTree, uint32_t animIndex, ClipTracks &tracks);
     /** The place in _values of a value of a part, which is added there if no clip has keyed it before. */
-    uint32_t valueIndex(uint32_t part, graphics::ControllerType type, bool vector);
+    uint32_t valueIndex(uint32_t part, graphics::ControllerType type);
 
     /**
      * Notes where the nodes and values that clips have moved stand, for what
