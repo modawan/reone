@@ -20,6 +20,7 @@
 
 #include "../fixtures/audio.h"
 #include "../fixtures/engine.h"
+#include "../fixtures/movie.h"
 
 #include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
@@ -28,7 +29,12 @@
 #include "reone/game/game.h"
 #include "reone/game/gui/conversation.h"
 #include "reone/game/object/creature.h"
+#include "reone/gui/control/listbox.h"
+#include "reone/gui/gui.h"
+#include "reone/gui/tooltip.h"
+#include "reone/input/event.h"
 #include "reone/resource/dialog.h"
+#include "reone/resource/gff.h"
 
 using namespace reone;
 using namespace reone::audio;
@@ -1006,3 +1012,154 @@ TEST_F(ConversationTest, the_dialogue_list_keeps_the_part_each_entry_showed) {
 }
 
 } // namespace
+
+namespace {
+
+// A conversation whose replies are listed in a real list, over the whole of a
+// real GUI.
+class ListedConversation : public TestConversation {
+public:
+    ListedConversation(Game &game, TestEngine &engine) :
+        TestConversation(game, engine.services()),
+        _tooltip(engine.options().graphics) {
+        auto &options = engine.options().graphics;
+        auto &services = engine.services();
+        auto gui = std::make_shared<gui::GUI>(options, services.scene.graphs, services.graphics, services.resource, _clock, _tooltip);
+        gui->setResolution(options.width, options.height);
+        auto extent = Gff::Builder()
+                          .field(Gff::Field::newInt("WIDTH", options.width))
+                          .field(Gff::Field::newInt("HEIGHT", options.height))
+                          .build();
+        gui->load(*Gff::Builder()
+                       .field(Gff::Field::newInt("CONTROLTYPE", static_cast<int>(gui::ControlType::Panel)))
+                       .field(Gff::Field::newCExoString("TAG", "TGuiPanel"))
+                       .field(Gff::Field::newStruct("EXTENT", std::move(extent)))
+                       .field(Gff::Field::newList("CONTROLS", {}))
+                       .build());
+
+        generated::GUI_CONTROLS definition;
+        definition.CONTROLTYPE = static_cast<int>(gui::ControlType::ListBox);
+        definition.EXTENT = {100, 0, 0, 100};
+        generated::GUI_CONTROLS_PROTOITEM row;
+        row.CONTROLTYPE = static_cast<int>(gui::ControlType::Button);
+        row.EXTENT = {20, 0, 0, 100};
+        definition.PROTOITEM = std::move(row);
+        _list = std::make_shared<gui::ListBox>(*gui, services.scene.graphs, services.graphics, services.resource);
+        _list->load(definition, false);
+        _list->setOnItemClick([this](const std::string &item) { pickReply(std::stoi(item)); });
+        gui->addControlToFront(_list, gui::IGUI::ControlCoordinates::Screen);
+        setGUIForTest(std::move(gui));
+    }
+
+    void update(float dt) override { Conversation::update(dt); }
+
+    bool listsReplies() const { return _list->getItemCount() > 0; }
+    int chosenReplies() const { return _chosenReplies; }
+
+protected:
+    std::shared_ptr<gui::ListBox> replyList() const override { return _list; }
+
+    void setReplyLines(std::vector<std::string> lines) override {
+        _list->clearItems();
+        for (size_t i = 0; i < lines.size(); ++i) {
+            gui::ListBox::Item item;
+            item.tag = std::to_string(i);
+            item.text = lines[i];
+            _list->addItem(std::move(item));
+        }
+        _list->setSelectedItemIndex(lines.empty() ? -1 : 0);
+    }
+
+    void onLoadEntry() override {
+        _list->clearItems();
+        TestConversation::onLoadEntry();
+    }
+
+    void onReplyPicked(const Dialog::EntryReply &) override { ++_chosenReplies; }
+
+private:
+    gui::GUIClock _clock;
+    gui::Tooltip _tooltip;
+    std::shared_ptr<gui::ListBox> _list;
+    int _chosenReplies {0};
+};
+
+// Input that reaches a conversation through the game, on the real clock.
+class ConversationInputTest : public ConversationTest {
+protected:
+    void SetUp() override {
+        ConversationTest::SetUp();
+        auto listed = std::make_unique<ListedConversation>(*_game, _engine);
+        _listed = listed.get();
+        _conversation = std::move(listed);
+        clock().now = 10'000'000;
+        ON_CALL(_engine.resourceModule().movies(), exists("scene")).WillByDefault(Return(true));
+    }
+
+    void TearDown() override {
+        TestGameModule::setCurrentScreen(*_game, static_cast<int>(Game::Screen::None));
+        TestGameModule::setConversation(*_game, nullptr);
+    }
+
+    // Lines that lead from one to the next, and the last to a choice of two
+    // replies, which lead to a line of their own.
+    std::shared_ptr<Dialog> linesThenReplies(size_t lines) {
+        auto dialog = makeLineDialog(std::vector<std::string>(lines + 1, "line"));
+        for (auto &entry : dialog->entries) {
+            entry.delay = 100;
+        }
+        dialog->skippable = true;
+        auto &choice = dialog->replies[lines - 1];
+        choice.text = "Answer";
+        dialog->entries[lines - 1].replies.push_back(dialog->entries[lines - 1].replies.front());
+        return dialog;
+    }
+
+    void show(const std::shared_ptr<Dialog> &dialog) {
+        _conversation->start(dialog, nullptr);
+        attachConversation(Game::Screen::Conversation);
+        _game->setInputClass(InputClass::Dialog);
+    }
+
+    MockClock &clock() { return static_cast<MockClock &>(_engine.services().system.clock); }
+    void wait(uint64_t millis) { clock().now += millis * 1000; }
+    void frame() { _conversation->update(0.0f); }
+
+    void press() { _game->handle(input::Event::newMouseButtonDown({input::MouseButton::Left, true, 1, 50, 10})); }
+    void release() { _game->handle(input::Event::newMouseButtonUp({input::MouseButton::Left, false, 1, 50, 10})); }
+    void click() {
+        press();
+        frame();
+        release();
+        frame();
+    }
+    void key(input::KeyCode code, bool repeat = false) {
+        _game->handle(input::Event::newKeyDown({true, code, 0, repeat}));
+        frame();
+    }
+
+    ListedConversation *_listed {nullptr};
+};
+
+} // namespace
+
+TEST_F(ConversationInputTest, the_release_of_a_click_that_skipped_a_line_leaves_the_movie_after_it_playing) {
+    auto movie = std::make_shared<NiceMock<movie::MockMovie>>();
+    ON_CALL(_engine.resourceModule().movies(), get("scene")).WillByDefault(Return(movie));
+    show(linesThenReplies(2));
+    wait(1000);
+    press();
+    frame();
+    ASSERT_EQ(2, _listed->entryLoadCount());
+    _game->playVideo("scene");
+    wait(1000);
+
+    EXPECT_CALL(*movie, finish()).Times(0);
+    release();
+    Mock::VerifyAndClearExpectations(movie.get());
+
+    // A click of its own ends it.
+    EXPECT_CALL(*movie, finish());
+    press();
+    release();
+}
