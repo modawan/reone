@@ -37,10 +37,13 @@ public:
     Storage(const std::filesystem::path &path) :
         _file(std::make_unique<FileReader>(path)) {}
     Storage(ByteBuffer buffer) :
+        Storage(std::make_shared<const ByteBuffer>(std::move(buffer))) {}
+    /** Of bytes that others may hold too. */
+    Storage(std::shared_ptr<const ByteBuffer> buffer) :
         _buffer(std::move(buffer)) {}
 
     uint64_t length() const {
-        return _file ? _file->size() : _buffer.size();
+        return _file ? _file->size() : _buffer->size();
     }
 
     /** @throws FileReadException when the storage holds fewer bytes from offset */
@@ -49,13 +52,13 @@ public:
             _file->readAt(offset, buf, size);
             return;
         }
-        if (offset > _buffer.size() || size > _buffer.size() - offset) {
+        if (offset > _buffer->size() || size > _buffer->size() - offset) {
             throw FileReadException("Cannot read " + std::to_string(size) + " bytes at " +
                                     std::to_string(offset) + " from an archive held in memory: it holds " +
-                                    std::to_string(_buffer.size()));
+                                    std::to_string(_buffer->size()));
         }
         if (size > 0) {
-            std::memcpy(buf, _buffer.data() + offset, size);
+            std::memcpy(buf, _buffer->data() + offset, size);
         }
     }
 
@@ -64,12 +67,12 @@ public:
             return std::make_unique<FileReaderStream>(*_file);
         }
         // The stream takes a plain pointer but only ever reads through it.
-        return std::make_unique<MemoryInputStream>(const_cast<char *>(_buffer.data()), _buffer.size());
+        return std::make_unique<MemoryInputStream>(const_cast<char *>(_buffer->data()), _buffer->size());
     }
 
 private:
     std::unique_ptr<FileReader> _file;
-    ByteBuffer _buffer;
+    std::shared_ptr<const ByteBuffer> _buffer;
 };
 
 inline void readFrom(const Storage &storage, uint64_t offset, char *buf, size_t length) {

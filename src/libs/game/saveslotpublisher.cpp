@@ -766,7 +766,7 @@ SlotContents readSlot(
             }
         }
         if (name == kArchiveName) {
-            contents.state = std::make_shared<const SaveWorkingState>(std::move(bytes));
+            contents.state = std::make_shared<const SaveWorkingState>(std::make_shared<const ByteBuffer>(std::move(bytes)));
         } else {
             contents.files.emplace(name, std::move(bytes));
         }

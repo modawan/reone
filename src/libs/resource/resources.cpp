@@ -62,6 +62,10 @@ std::unique_ptr<IResourceContainer> openErf(ByteBuffer bytes) {
     return open<ErfResourceContainer>(Storage(std::move(bytes)));
 }
 
+std::unique_ptr<IResourceContainer> openErf(std::shared_ptr<const ByteBuffer> bytes) {
+    return open<ErfResourceContainer>(Storage(std::move(bytes)));
+}
+
 std::unique_ptr<IResourceContainer> openRim(const std::filesystem::path &path) {
     return open<RimResourceContainer>(Storage(path));
 }
