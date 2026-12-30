@@ -115,11 +115,15 @@ public:
     /** Relabel Cancel until the next show; the box is laid out again for the new label. */
     void setCancelText(const std::string &text);
     /**
-     * Places the box shown beside \p target, a control's extent on screen,
-     * until the next show: right of it, centred on it from top to bottom, or
-     * above it, flush with its left edge. Mid-screen places it as laid out.
+     * Places the box shown beside a control until the next show: right of it,
+     * centred on it from top to bottom, or above it, flush with its left edge.
+     * Mid-screen places it as laid out.
+     *
+     * @param target gives the control's extent on screen, and is asked again
+     *        each time the box's layout is refreshed; none leaves the box
+     *        where it is
      */
-    void placeBeside(PopupPlacement placement, const gui::Control::Extent &target);
+    void placeBeside(PopupPlacement placement, std::function<std::optional<gui::Control::Extent>()> target);
 
     bool isVisible() const { return _visible; }
 
@@ -168,6 +172,10 @@ private:
     /** Where the box shown is placed, and the extent on screen it is placed beside. */
     PopupPlacement _placement {PopupPlacement::MidScreen};
     gui::Control::Extent _placementTarget;
+    /** Gives the extent the box is placed beside; none for a box mid-screen. */
+    std::function<std::optional<gui::Control::Extent>()> _findPlacementTarget;
+    /** The layout was refreshed and the box is yet to be placed beside its control again. */
+    bool _placementPending {false};
     /** The box opened and the pointer is yet to go to its button. */
     bool _pointPending {false};
     /** Where the pointer goes back to as the box closes. */

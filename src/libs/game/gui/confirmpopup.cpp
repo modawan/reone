@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 using namespace reone::gui;
 
@@ -141,6 +142,7 @@ void ConfirmPopup::onGUILoaded() {
         _icon->setExtent({0, 0, iconSize, iconSize});
         if (_visible) {
             layoutMessage();
+            _placementPending = true;
         }
     });
     centerRootInCanvas(kAuthoredCanvasWidth, kAuthoredCanvasHeight);
@@ -178,6 +180,7 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     _nextPage = {};
     _onWithdraw = {};
     _placement = PopupPlacement::MidScreen;
+    _findPlacementTarget = {};
     _controls.BTN_CANCEL->setVisible(allowCancel);
     _controls.BTN_OK->setTextMessage(_defaultConfirmText);
     _controls.BTN_CANCEL->setTextMessage(_defaultCancelText);
@@ -497,9 +500,14 @@ void ConfirmPopup::setOnWithdraw(std::function<void()> onWithdraw) {
     _onWithdraw = std::move(onWithdraw);
 }
 
-void ConfirmPopup::placeBeside(PopupPlacement placement, const gui::Control::Extent &target) {
+void ConfirmPopup::placeBeside(PopupPlacement placement, std::function<std::optional<Control::Extent>()> target) {
+    const auto extent = target();
+    if (!extent) {
+        return;
+    }
     _placement = placement;
-    _placementTarget = target;
+    _placementTarget = *extent;
+    _findPlacementTarget = std::move(target);
     layoutMessage();
 }
 
@@ -508,6 +516,14 @@ void ConfirmPopup::placeBeside(PopupPlacement placement, const gui::Control::Ext
 // the box's first update, once whoever opened it has placed it and named its
 // buttons.
 void ConfirmPopup::update(float dt) {
+    // The control the box stands beside may be laid out again after the box,
+    // so where it is now is asked for here.
+    if (std::exchange(_placementPending, false) && _visible && _findPlacementTarget) {
+        if (const auto target = _findPlacementTarget()) {
+            _placementTarget = *target;
+            layoutMessage();
+        }
+    }
     if (_pointPending && _visible) {
         _pointPending = false;
         pointAtButton();
@@ -543,6 +559,7 @@ void ConfirmPopup::hide() {
     proto.setTextFont(_messageFont);
     proto.setTextAlignment(_messageAlign);
     _visible = false;
+    _findPlacementTarget = {};
     if (_inputClassUnderneath) {
         _game.giveBackInputClass(*_inputClassUnderneath);
         _inputClassUnderneath.reset();

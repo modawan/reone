@@ -11852,9 +11852,12 @@ bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t pa
         // its pages.
         if (help->group < help->places.size() && _pazaakBoard) {
             const auto &place = help->places[help->group];
-            if (auto target = _pazaakBoard->screenExtentOf(place.control)) {
-                _confirmPopup->placeBeside(place.placement, *target);
-            }
+            _confirmPopup->placeBeside(place.placement, [this, control = place.control]() -> std::optional<gui::Control::Extent> {
+                if (!_pazaakBoard) {
+                    return std::nullopt;
+                }
+                return _pazaakBoard->screenExtentOf(control);
+            });
         }
         // Put aside by another box, the page is neither turned nor quit: it
         // shows again once that box has closed.
