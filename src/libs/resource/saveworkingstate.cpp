@@ -72,7 +72,7 @@ class SaveWorkingStateBacking : boost::noncopyable {
 public:
     SaveWorkingStateBacking() = default;
 
-    explicit SaveWorkingStateBacking(ByteBuffer archive) :
+    explicit SaveWorkingStateBacking(std::shared_ptr<const ByteBuffer> archive) :
         _archive(openErf(std::move(archive))),
         _resourceIds(_archive->resourceIds()) {
     }
@@ -106,10 +106,10 @@ SaveWorkingState::SaveWorkingState() :
 }
 
 SaveWorkingState::SaveWorkingState(const std::filesystem::path &archivePath) :
-    SaveWorkingState(readDetachedArchive(archivePath)) {
+    SaveWorkingState(std::make_shared<const ByteBuffer>(readDetachedArchive(archivePath))) {
 }
 
-SaveWorkingState::SaveWorkingState(ByteBuffer archive) :
+SaveWorkingState::SaveWorkingState(std::shared_ptr<const ByteBuffer> archive) :
     _backing(std::make_shared<const SaveWorkingStateBacking>(std::move(archive))),
     _resourceIds(_backing->resourceIds()) {
 }

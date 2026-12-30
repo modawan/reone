@@ -69,7 +69,7 @@ public:
     SaveWorkingState();
     explicit SaveWorkingState(const std::filesystem::path &archivePath);
     /** Creates a durable state of a SAVEGAME.sav that has been read already. */
-    explicit SaveWorkingState(ByteBuffer archive);
+    explicit SaveWorkingState(std::shared_ptr<const ByteBuffer> archive);
 
     std::optional<Resource> find(const ResourceId &id) const;
     bool contains(const ResourceId &id) const;
