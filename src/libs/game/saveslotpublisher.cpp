@@ -34,6 +34,7 @@
 #include "reone/resource/parser/gff/gvt.h"
 #include "reone/resource/parser/gff/ifo.h"
 #include "reone/resource/parser/gff/nfo.h"
+#include "reone/system/stream/filereader.h"
 #include "reone/system/stream/memoryinput.h"
 
 namespace reone {
@@ -74,8 +75,11 @@ struct TransactionMarker {
     std::string backupName;
 };
 
+/** Files by name. Their bytes may be held by a state made of them too. */
+using SlotFiles = std::map<std::string, std::shared_ptr<const ByteBuffer>>;
+
 struct ExpectedSlot {
-    std::map<std::string, ByteBuffer> files;
+    SlotFiles files;
     std::set<ResourceId> outerIds;
     /** The saved modules whose bytes have been parsed before. */
     std::set<ResourceId> parsedModules;
@@ -89,9 +93,9 @@ struct ExpectedSlot {
 
 /** A slot's files, each as it was the one time it was read. */
 struct SlotContents {
-    /** The loose files by name. */
-    std::map<std::string, ByteBuffer> files;
-    /** Made of the bytes read from the slot's archive. */
+    /** The loose files. */
+    SlotFiles files;
+    /** Made of the bytes the slot's archive held. */
     std::shared_ptr<const SaveWorkingState> state;
 };
 
@@ -170,6 +174,24 @@ ByteBuffer readFile(const std::filesystem::path &path) {
         }
     }
     return bytes;
+}
+
+/** Whether a file holds these very bytes. It is read once, and never held whole. */
+bool holdsBytes(const std::filesystem::path &path, const ByteBuffer &bytes) {
+    constexpr size_t kPieceSize = 64 * 1024;
+    FileReader file(path);
+    if (file.size() != bytes.size()) {
+        return false;
+    }
+    ByteBuffer piece(std::min(bytes.size(), kPieceSize));
+    for (size_t offset = 0; offset < bytes.size(); offset += piece.size()) {
+        const auto length = std::min(piece.size(), bytes.size() - offset);
+        file.readAt(offset, piece.data(), length);
+        if (!std::equal(piece.begin(), piece.begin() + length, bytes.begin() + offset)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void writeFile(const std::filesystem::path &path, const ByteBuffer &bytes) {
@@ -683,26 +705,22 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     }
 
     ExpectedSlot expected;
-    expected.files.emplace(kArchiveName, packageCandidate(candidate, input.onRecordWritten));
-    expected.files.emplace(
-        kGlobalsName,
-        input.saveWide.looseSlotResources.at({"globalvars", ResType::Res}));
-    expected.files.emplace(
-        kPartyName,
-        input.saveWide.looseSlotResources.at({"partytable", ResType::Res}));
-    expected.files.emplace(
-        kNfoName,
-        input.saveWide.looseSlotResources.at({"savenfo", ResType::Res}));
+    const auto expect = [&expected](const std::string &name, ByteBuffer bytes) {
+        expected.files.emplace(name, std::make_shared<const ByteBuffer>(std::move(bytes)));
+    };
+    expect(kArchiveName, packageCandidate(candidate, input.onRecordWritten));
+    expect(kGlobalsName, input.saveWide.looseSlotResources.at({"globalvars", ResType::Res}));
+    expect(kPartyName, input.saveWide.looseSlotResources.at({"partytable", ResType::Res}));
+    expect(kNfoName, input.saveWide.looseSlotResources.at({"savenfo", ResType::Res}));
     if (!current) {
-        expected.files.emplace(
-            kPlayerInfoName,
-            input.saveWide.looseSlotResources.at({"pifo", ResType::Ifo}));
+        expect(kPlayerInfoName, input.saveWide.looseSlotResources.at({"pifo", ResType::Ifo}));
     }
     if (input.screenshot) {
-        expected.files.emplace(kScreenshotName, *input.screenshot);
+        expect(kScreenshotName, *input.screenshot);
     }
-    expected.files.insert(
-        input.loosePassthrough.begin(), input.loosePassthrough.end());
+    for (const auto &[name, bytes] : input.loosePassthrough) {
+        expect(name, bytes);
+    }
     auto finalIds = candidate.deterministicResourceIds();
     expected.outerIds = std::set<ResourceId>(finalIds.begin(), finalIds.end());
     if (input.parsedWorkingState) {
@@ -757,16 +775,19 @@ SlotContents readSlot(
         if (!std::filesystem::is_regular_file(path)) {
             throw std::runtime_error("Published slot lacks " + name);
         }
-        auto bytes = readFile(path);
+        std::shared_ptr<const ByteBuffer> bytes;
         if (expected) {
             auto prepared = expected->files.find(name);
-            if (prepared == expected->files.end() || prepared->second != bytes) {
+            if (prepared == expected->files.end() || !holdsBytes(path, *prepared->second)) {
                 throw std::runtime_error(
                     "Published file differs from prepared candidate: " + name);
             }
+            bytes = prepared->second;
+        } else {
+            bytes = std::make_shared<const ByteBuffer>(readFile(path));
         }
         if (name == kArchiveName) {
-            contents.state = std::make_shared<const SaveWorkingState>(std::make_shared<const ByteBuffer>(std::move(bytes)));
+            contents.state = std::make_shared<const SaveWorkingState>(std::move(bytes));
         } else {
             contents.files.emplace(name, std::move(bytes));
         }
@@ -784,17 +805,18 @@ ValidatedSlot validateSlot(
         }
     };
     step();
-    // Everything below is about the bytes read here, and none is read again: a
-    // file changed meanwhile can't be parsed as one thing and kept as another.
+    // Everything below is about the bytes the files held here, and none is read
+    // again: a file changed meanwhile can't be parsed as one thing and kept as
+    // another.
     auto [files, state] = readSlot(directory, expected);
     step();
-    auto globals = readGff(files.at(kGlobalsName), "GVT V3.2");
+    auto globals = readGff(*files.at(kGlobalsName), "GVT V3.2");
     (void)resource::parseGVT(*globals);
-    readGff(files.at(kPartyName), "PT  V3.2");
-    auto nfo = readGff(files.at(kNfoName), "NFO V3.2");
+    readGff(*files.at(kPartyName), "PT  V3.2");
+    auto nfo = readGff(*files.at(kNfoName), "NFO V3.2");
     (void)resource::parseNFO(*nfo);
     if (auto screenshot = files.find(kScreenshotName); screenshot != files.end()) {
-        validateTga(screenshot->second);
+        validateTga(*screenshot->second);
     }
 
     if (!state->contains({"inventory", ResType::Res}) ||
@@ -956,7 +978,7 @@ SaveSlotManifest makeManifest(
     const ExpectedSlot &expected, size_t nestedModules) {
     SaveSlotManifest manifest;
     for (const auto &[name, bytes] : expected.files) {
-        manifest.files.push_back({name, bytes.size(), digest(bytes)});
+        manifest.files.push_back({name, bytes->size(), digest(*bytes)});
     }
     manifest.outerResourceCount = expected.outerIds.size();
     manifest.nestedModuleCount = nestedModules;
@@ -1503,7 +1525,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
 
         size_t written = 0;
         for (const auto &[name, bytes] : expected.files) {
-            writeFile(candidatePath / name, bytes);
+            writeFile(candidatePath / name, *bytes);
             if (++written == 1 &&
                 inject(input, SaveSlotPublishCheckpoint::DuringCandidateWrite)) {
                 removeTree(candidatePath);
