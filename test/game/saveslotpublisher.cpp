@@ -357,6 +357,7 @@ std::vector<Damage> damages() {
         {"active module", "SAVEGAME.sav", moduleBytes("area_b", 20, 31, "new-active"), "GIT V3.2"},
         {"unknown resource", "SAVEGAME.sav", {}, "preserve"},
         {"passthrough file", "journal.log", {}, "ok"},
+        {"end of a large file", "large.log", {}, "end"},
     };
 }
 
@@ -384,6 +385,9 @@ struct DamagedSave {
         if (parsedBefore) {
             input.parsedWorkingState = prepared.source;
         }
+        ByteBuffer large(200 * 1024, '.');
+        large.insert(large.end(), {'e', 'n', 'd'});
+        input.loosePassthrough.emplace("large.log", std::move(large));
         int step = 0;
         std::filesystem::path file;
         ByteBuffer whole;
