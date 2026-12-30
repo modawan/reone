@@ -333,11 +333,18 @@ bool hasTransactionArtifact(const std::filesystem::path &parent) {
 struct Damage {
     std::string what;
     std::string file;
-    /** The bytes to look for in the file, and those to look for from there on, whose first is changed. */
+    /**
+     * The bytes to look for in the file, and those to look for from there on,
+     * whose first is changed. With none of the latter the file gains a byte.
+     */
     ByteBuffer within;
     std::string text;
 
     ByteBuffer applied(ByteBuffer bytes) const {
+        if (text.empty()) {
+            bytes.push_back('X');
+            return bytes;
+        }
         auto from = std::search(bytes.begin(), bytes.end(), within.begin(), within.end());
         auto place = std::search(from, bytes.end(), text.begin(), text.end());
         if (place == bytes.end()) {
@@ -358,6 +365,7 @@ std::vector<Damage> damages() {
         {"unknown resource", "SAVEGAME.sav", {}, "preserve"},
         {"passthrough file", "journal.log", {}, "ok"},
         {"end of a large file", "large.log", {}, "end"},
+        {"longer file", "SAVEGAME.sav", {}, ""},
     };
 }
 
