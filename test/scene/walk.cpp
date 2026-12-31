@@ -23,6 +23,7 @@
 #include "reone/scene/node/walkmesh.h"
 
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 using namespace reone;
 using namespace reone::graphics;
@@ -34,17 +35,7 @@ class WalkmeshUser : public IUser {
 
 std::shared_ptr<Walkmesh> makeWall() {
     auto walkmesh = std::make_shared<Walkmesh>();
-    walkmesh->vertices = {
-        {12.0f, -1.0f, -1.0f},
-        {12.0f, 1.0f, -1.0f},
-        {12.0f, 1.0f, 1.0f},
-        {12.0f, -1.0f, -1.0f},
-        {12.0f, 1.0f, 1.0f},
-        {12.0f, -1.0f, 1.0f},
-    };
-    walkmesh->faces = {{0, 2, 1}, {3, 5, 4}};
-    walkmesh->normals = {{-1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}};
-    walkmesh->materials = {0, 0};
+    addWall(*walkmesh, {12.0f, 1.0f}, {12.0f, -1.0f}, -1.0f, 1.0f, 0);
     return walkmesh;
 }
 

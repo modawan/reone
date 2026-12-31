@@ -111,6 +111,7 @@
 
 #include "../fixtures/engine.h"
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -1688,14 +1689,7 @@ struct RampHarness {
         const float rise = std::tan(glm::radians(kSlopeDegrees));
         normal = glm::normalize(glm::vec3(-rise, 0.0f, 1.0f));
         auto ramp = std::make_shared<graphics::Walkmesh>();
-        ramp->vertices = {
-            {-10.0f, -10.0f, -10.0f * rise},
-            {10.0f, -10.0f, 10.0f * rise},
-            {10.0f, 10.0f, 10.0f * rise},
-            {-10.0f, 10.0f, -10.0f * rise}};
-        ramp->faces = {{{0, 1, 2}}, {{0, 2, 3}}};
-        ramp->materials = {0, 0};
-        ramp->normals = {normal, normal};
+        graphics::addRamp(*ramp, {-10.0f, -10.0f}, {10.0f, 10.0f}, -10.0f * rise, 10.0f * rise, /*material=*/0);
         auto &services = harness.engine.services();
         auto &graph = *harness.graph;
         graph.setWalkcheckSurfaces({0});

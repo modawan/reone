@@ -23,6 +23,7 @@
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 #include "reone/game/action/castspellatobject.h"
 #include "reone/game/action/movetoobject.h"
@@ -283,15 +284,7 @@ TEST(CreatureAvoidance, a_leader_with_a_wall_at_its_back_goes_round_a_companion)
     ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
     ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
     // An upright wall across the corridor, from the ground to 3 up.
-    auto &walkmesh = *fixture.roomWalkmesh;
-    walkmesh.vertices = {
-        glm::vec3(kWallX, -kHalfWidth, 0.0f),
-        glm::vec3(kWallX, kHalfWidth, 0.0f),
-        glm::vec3(kWallX, kHalfWidth, 3.0f),
-        glm::vec3(kWallX, -kHalfWidth, 3.0f)};
-    walkmesh.faces = {{0, 1, 2}, {0, 2, 3}};
-    walkmesh.normals = {glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 0.0f)};
-    walkmesh.materials = {kWallMaterial, kWallMaterial};
+    graphics::addWall(*fixture.roomWalkmesh, {kWallX, -kHalfWidth}, {kWallX, kHalfWidth}, 0.0f, 3.0f, kWallMaterial);
     // A walk is settled as one stretch over the room, at ground level.
     ON_CALL(fixture.sceneGraph, walkRooms(_, _, _, _, _, _))
         .WillByDefault(Invoke([&fixture](const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool,
@@ -354,15 +347,7 @@ TEST(CreatureAvoidance, a_leader_walking_close_by_a_wall_goes_round_a_companion_
     ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
     ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
     // An upright wall along the corridor, from the ground to 3 up.
-    auto &walkmesh = *fixture.roomWalkmesh;
-    walkmesh.vertices = {
-        glm::vec3(-kHalfLength, kWallY, 0.0f),
-        glm::vec3(kHalfLength, kWallY, 0.0f),
-        glm::vec3(kHalfLength, kWallY, 3.0f),
-        glm::vec3(-kHalfLength, kWallY, 3.0f)};
-    walkmesh.faces = {{0, 1, 2}, {0, 2, 3}};
-    walkmesh.normals = {glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)};
-    walkmesh.materials = {kWallMaterial, kWallMaterial};
+    graphics::addWall(*fixture.roomWalkmesh, {-kHalfLength, kWallY}, {kHalfLength, kWallY}, 0.0f, 3.0f, kWallMaterial);
     ON_CALL(fixture.sceneGraph, walkRooms(_, _, _, _, _, _))
         .WillByDefault(Invoke([&fixture](const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool,
                                          std::vector<scene::RoomStretch> &stretches, scene::Collision &) {

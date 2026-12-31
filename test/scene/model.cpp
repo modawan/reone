@@ -23,7 +23,6 @@
 #include "reone/graphics/animation.h"
 #include "reone/graphics/camera/orthographic.h"
 #include "reone/graphics/camera/perspective.h"
-#include "reone/graphics/format/bwmreader.h"
 #include "reone/graphics/lipanimation.h"
 #include "reone/graphics/mesh.h"
 #include "reone/gui/sceneinitializer.h"
@@ -39,9 +38,9 @@
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/shownmodel.h"
 #include "reone/system/framerate.h"
-#include "reone/system/stream/memoryinput.h"
 
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 using namespace reone;
 using namespace reone::graphics;
@@ -2311,53 +2310,14 @@ TEST(ModelSceneNode, pick_model_at) {
 
 namespace {
 
-// A walkmesh holding one Nonwalk wall across the plane x = 1, |y| and |z|
-// up to 5: as a room walkmesh (WOK), or as a door or placeable one.
+// A walkmesh holding one Nonwalk wall across the plane x = 1, |y| up to 5 and z
+// from -5 to 6: as a room walkmesh (WOK), or as a door or placeable one. The
+// seam of its two triangles passes the pointer by.
 std::shared_ptr<Walkmesh> loadWallWalkmesh(bool room) {
-    std::string bytes;
-    auto u32 = [&bytes](uint32_t value) { bytes.append(reinterpret_cast<const char *>(&value), 4); };
-    auto f32 = [&bytes](float value) { bytes.append(reinterpret_cast<const char *>(&value), 4); };
-    const uint32_t kData = 136;
-    bytes.append("BWM V1.0");
-    u32(room ? 1 : 0);
-    for (int i = 0; i < 15; ++i) {
-        f32(0.0f); // use positions and position
-    }
-    u32(3);          // vertices
-    u32(kData);      // offset to vertices
-    u32(1);          // faces
-    u32(kData + 36); // offset to faces
-    u32(kData + 48); // offset to materials
-    u32(kData + 52); // offset to normals
-    u32(0);          // offset to planar distances
-    u32(1);          // AABB nodes
-    u32(kData + 64); // offset to AABB nodes
-    u32(0);          // unknown
-    for (int i = 0; i < 6; ++i) {
-        u32(0); // adjacencies, edges and perimeters: none
-    }
-    for (float v : {1.0f, -5.0f, -5.0f, 1.0f, 5.0f, -5.0f, 1.0f, 0.0f, 5.0f}) {
-        f32(v);
-    }
-    u32(0);
-    u32(1);
-    u32(2);
-    u32(7); // Nonwalk, which blocks line of sight
-    f32(-1.0f);
-    f32(0.0f);
-    f32(0.0f);
-    for (float v : {-10.0f, -10.0f, -10.0f, 10.0f, 10.0f, 10.0f}) {
-        f32(v);
-    }
-    u32(0);          // the leaf's face
-    u32(0);          // unknown
-    u32(0);          // most significant plane
-    u32(0xFFFFFFFF); // no children
-    u32(0xFFFFFFFF);
-    auto stream = MemoryInputStream(bytes);
-    auto reader = BwmReader(stream);
-    reader.load();
-    return reader.walkmesh();
+    static constexpr uint32_t kNonWalk = 7; // blocks line of sight
+    Walkmesh wall;
+    addWall(wall, {1.0f, 5.0f}, {1.0f, -5.0f}, -5.0f, 6.0f, kNonWalk);
+    return room ? asRoomWalkmesh(wall) : asObjectWalkmesh(wall);
 }
 
 enum class Wall {

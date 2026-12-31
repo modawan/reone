@@ -22,6 +22,8 @@
 
 #include "reone/graphics/walkmesh.h"
 
+#include "../fixtures/walkmesh.h"
+
 using namespace reone;
 using namespace reone::graphics;
 
@@ -304,25 +306,15 @@ const std::set<uint32_t> kFloors {kFloor};
 const std::set<uint32_t> kWalls {kWall};
 const std::set<uint32_t> kFloorsAndWalls {kFloor, kWall};
 
-void addTriangle(Walkmesh &walkmesh, const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c, uint32_t material) {
-    const auto first = static_cast<uint32_t>(walkmesh.vertices.size());
-    walkmesh.vertices.insert(walkmesh.vertices.end(), {a, b, c});
-    walkmesh.faces.push_back({first, first + 1, first + 2});
-    walkmesh.normals.push_back(glm::normalize(glm::cross(b - a, c - a)));
-    walkmesh.materials.push_back(material);
-}
-
 // A level floor over the box from (x0, y0) to (x1, y1) at height z, as two
 // faces facing up, the second sharing the first's diagonal.
 void addFloor(Walkmesh &walkmesh, float x0, float y0, float x1, float y1, float z) {
-    addTriangle(walkmesh, glm::vec3(x0, y0, z), glm::vec3(x1, y0, z), glm::vec3(x1, y1, z), kFloor);
-    addTriangle(walkmesh, glm::vec3(x0, y0, z), glm::vec3(x1, y1, z), glm::vec3(x0, y1, z), kFloor);
+    addFloor(walkmesh, glm::vec2(x0, y0), glm::vec2(x1, y1), z, kFloor);
 }
 
 // An upright wall at x from y0 to y1, between heights z0 and z1.
 void addWall(Walkmesh &walkmesh, float x, float y0, float y1, float z0, float z1) {
-    addTriangle(walkmesh, glm::vec3(x, y0, z0), glm::vec3(x, y1, z0), glm::vec3(x, y1, z1), kWall);
-    addTriangle(walkmesh, glm::vec3(x, y0, z0), glm::vec3(x, y1, z1), glm::vec3(x, y0, z1), kWall);
+    addWall(walkmesh, glm::vec2(x, y0), glm::vec2(x, y1), z0, z1, kWall);
 }
 
 // Links the two faces of each floor addFloor made, from the given face on,

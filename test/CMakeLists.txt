@@ -39,7 +39,8 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/fixtures/scene.h
     ${TESTS_SOURCE_DIR}/fixtures/script.h
     ${TESTS_SOURCE_DIR}/fixtures/system.h
-    ${TESTS_SOURCE_DIR}/fixtures/vorbis.h)
+    ${TESTS_SOURCE_DIR}/fixtures/vorbis.h
+    ${TESTS_SOURCE_DIR}/fixtures/walkmesh.h)
 
 set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/audio/arbiter.cpp
@@ -64,6 +65,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/fixtures/resource.cpp
     ${TESTS_SOURCE_DIR}/fixtures/scene.cpp
     ${TESTS_SOURCE_DIR}/fixtures/script.cpp
+    ${TESTS_SOURCE_DIR}/fixtures/walkmesh.cpp
     ${TESTS_SOURCE_DIR}/game/action.cpp
     ${TESTS_SOURCE_DIR}/game/actionactor.cpp
     ${TESTS_SOURCE_DIR}/game/area.cpp
