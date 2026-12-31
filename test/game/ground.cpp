@@ -26,6 +26,8 @@
 
 #include "reone/game/game.h"
 #include "reone/game/object/area.h"
+#include "reone/game/object/creature.h"
+#include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
 #include "reone/game/room.h"
 #include "reone/resource/2da.h"
@@ -58,8 +60,16 @@ constexpr int kYard = 2;
 
 // Rows of the test's placeables.2da.
 constexpr int kCrate = 0;
+constexpr int kKerb = 1;
 
+// How wide the placeables are. Arbitrary.
+constexpr float kPlaceableWidth = 1.2f;
+
+const glm::vec3 kDoorway {10.0f, 5.0f, 0.0f};
 const glm::vec3 kUp {0.0f, 0.0f, 1.0f};
+// kEdgeClearance of Walkmesh::sweep: a walk ends this far short of the walker
+// touching a wall.
+constexpr float kWallGap = 0.03f;
 
 /**
  * An area loaded as the game loads one, in a scene of its own, with walkmeshes
@@ -87,6 +97,7 @@ struct Ground {
     std::unique_ptr<scene::SceneGraph> graph;
     std::unique_ptr<Game> game;
     std::shared_ptr<Area> area;
+    std::shared_ptr<Creature> walker;
 
     explicit Ground(bool balcony = false) {
         markMainThread(); // walkmeshes hand their outlines to the device
@@ -94,6 +105,7 @@ struct Ground {
         auto &services = engine.services();
         auto &surfaces = dynamic_cast<MockSurfaces &>(services.game.surfaces);
         ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kDirt}));
+        ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kDirt, kNonWalk}));
         ON_CALL(surfaces, isWalkable(_)).WillByDefault(Invoke([](int surface) { return std::cmp_equal(surface, kDirt); }));
         graph = std::make_unique<scene::SceneGraph>(
             "test", engine.sceneModule().renderPipelineFactory(), graphicsOptions, services.graphics, services.audio, services.resource);
@@ -101,14 +113,30 @@ struct Ground {
         graph->setWalkcheckSurfaces({kDirt, kNonWalk});
         ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(*graph));
 
-        engine.serveTable("placeables", TwoDA::Builder().columns({"modelname"}).row({"crate"}));
+        engine.serveTable("genericdoors", TwoDA::Builder().columns({"modelname"}).row({"door"}));
+        engine.serveTable("placeables", TwoDA::Builder().columns({"modelname"}).row({"crate"}).row({"kerb"}));
         engine.serveTable("placeableobjsnds", TwoDA::Builder().columns({"armortype"}).row({""}));
-        ON_CALL(engine.resourceModule().models(), get("crate")).WillByDefault(Return(scene::makeHookedModel("crate", {})));
+        for (const char *name : {"door", "crate", "kerb"}) {
+            ON_CALL(engine.resourceModule().models(), get(name)).WillByDefault(Return(scene::makeHookedModel(name, {})));
+        }
         serveRooms(balcony);
+        serveObjects();
 
         game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), services, console);
         area = game->newArea();
         TestGameModule::loadAreaLayout(*area);
+        walker = game->newCreature();
+    }
+
+    std::shared_ptr<Door> addDoor(DoorState state = DoorState::Closed) {
+        auto door = game->newDoor();
+        door->deserialize(*placedAt(kDoorway)
+                               .field(Gff::Field::newByte("GenericType", 0))
+                               .field(Gff::Field::newByte("OpenState", static_cast<uint32_t>(state)))
+                               .build(),
+                          SerializedIdentityContext::templateResource());
+        area->add(door);
+        return door;
     }
 
     std::shared_ptr<Placeable> addPlaceable(int appearance, const glm::vec3 &position) {
@@ -119,6 +147,16 @@ struct Ground {
                                SerializedIdentityContext::templateResource());
         area->add(placeable);
         return placeable;
+    }
+
+    Area::DirectLineTest walk(const glm::vec3 &from, const glm::vec3 &to) const {
+        return area->testDirectLine(*walker, from, to);
+    }
+
+    /** Whether the walker can go there both straight and as a step of a walk. */
+    bool canWalk(const glm::vec3 &from, const glm::vec3 &to) const {
+        return walk(from, to).result == Area::DirectLine::Clear &&
+               area->testWalkStep(*walker, from, to).result == Area::DirectLine::Clear;
     }
 
 private:
@@ -160,6 +198,31 @@ private:
         auto layout = std::make_shared<Layout>();
         layout->rooms = {{.name = "sky"}, {.name = "hall"}, {.name = "yard"}};
         ON_CALL(engine.resourceModule().layouts(), get(_)).WillByDefault(Return(layout));
+    }
+
+    void serveObjects() {
+        // Shut, the door fills the doorway. Open, its leaf stands along the
+        // side of the yard, or of the hall.
+        graphics::Walkmesh shut;
+        graphics::addWall(shut, {0.0f, 1.0f}, {0.0f, -1.0f}, 0.0f, kWallHeight, kNonWalk);
+        serveWalkmesh("door0", ResType::Dwk, graphics::asObjectWalkmesh(shut));
+        graphics::Walkmesh intoYard;
+        graphics::addWall(intoYard, {0.0f, 1.0f}, {2.0f, 1.0f}, 0.0f, kWallHeight, kNonWalk);
+        serveWalkmesh("door1", ResType::Dwk, graphics::asObjectWalkmesh(intoYard));
+        graphics::Walkmesh intoHall;
+        graphics::addWall(intoHall, {0.0f, 1.0f}, {-2.0f, 1.0f}, 0.0f, kWallHeight, kNonWalk);
+        serveWalkmesh("door2", ResType::Dwk, graphics::asObjectWalkmesh(intoHall));
+
+        const float half = kPlaceableWidth / 2.0f;
+        // An outline on the floor, as nearly every shipped placeable has.
+        graphics::Walkmesh crate;
+        graphics::addFloor(crate, {-half, -half}, {half, half}, 0.0f, kNonWalk);
+        serveWalkmesh("crate", ResType::Pwk, graphics::asObjectWalkmesh(crate));
+        // A wall ankle high, which its walkmesh places beside the object.
+        graphics::Walkmesh kerb;
+        kerb.position = {0.5f, 0.0f, 0.0f};
+        graphics::addWall(kerb, {0.5f, half}, {0.5f, -half}, 0.0f, 0.2f, kNonWalk);
+        serveWalkmesh("kerb", ResType::Pwk, graphics::asObjectWalkmesh(kerb));
     }
 };
 
@@ -218,4 +281,117 @@ TEST(AreaGround, a_point_keeps_to_its_own_floor_where_another_lies_over_it) {
     scene::Collision highest;
     ASSERT_TRUE(area.testRoomSurface(glm::vec2(under), highest));
     EXPECT_FLOAT_EQ(3.0f, highest.intersection.z);
+}
+
+TEST(AreaGround, a_straight_walk_goes_from_room_to_room_and_ends_where_the_ground_does) {
+    Ground ground;
+    const float reach = ground.walker->personalSpace() + kWallGap;
+
+    EXPECT_EQ(Area::DirectLine::Clear, ground.walk({5.0f, 5.0f, 0.0f}, {18.0f, 5.0f, 1.0f}).result);
+
+    const auto offTheYard = ground.walk({13.0f, 5.0f, 0.0f}, {13.0f, 9.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::LeavesRooms, offTheYard.result);
+    EXPECT_LT(glm::distance(glm::vec3(13.0f, 6.0f, 0.0f), offTheYard.stopPoint), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(0.0f, -1.0f, 0.0f), offTheYard.normal), 1e-5f);
+
+    const auto intoTheWall = ground.walk({1.0f, 2.0f, 0.0f}, {6.0f, 2.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, intoTheWall.result);
+    EXPECT_LT(glm::distance(glm::vec3(3.0f - reach, 2.0f, 0.0f), intoTheWall.stopPoint), 1e-4f);
+    EXPECT_LT(glm::distance(glm::vec3(-1.0f, 0.0f, 0.0f), intoTheWall.normal), 1e-5f);
+    EXPECT_FALSE(intoTheWall.door);
+}
+
+TEST(AreaGround, a_door_stops_a_walk_as_it_stands) {
+    const glm::vec3 inHall {5.0f, 5.0f, 0.0f};
+    const glm::vec3 inYard {13.0f, 5.0f, 0.0f};
+    {
+        Ground ground;
+        auto door = ground.addDoor();
+        const auto test = ground.walk(inHall, inYard);
+        EXPECT_EQ(Area::DirectLine::Blocked, test.result);
+        EXPECT_LT(glm::distance(kDoorway - glm::vec3(ground.walker->personalSpace() + kWallGap, 0.0f, 0.0f), test.stopPoint), 1e-4f);
+        ASSERT_TRUE(test.door);
+        EXPECT_EQ(door.get(), &test.door->get());
+        EXPECT_TRUE(ground.area->isClosedDoorBetween(inHall, inYard));
+    }
+    // By the open leaf, in the yard or in the hall.
+    const glm::vec3 leafInYard {11.0f, 5.9f, 0.0f};
+    const glm::vec3 leafInHall {9.0f, 5.9f, 0.0f};
+    for (DoorState state : {DoorState::Opened1, DoorState::Opened2}) {
+        Ground ground;
+        ground.addDoor(state);
+        EXPECT_EQ(Area::DirectLine::Clear, ground.walk(inHall, inYard).result);
+        EXPECT_FALSE(ground.area->isClosedDoorBetween(inHall, inYard));
+        EXPECT_EQ(state != DoorState::Opened1, ground.area->isSafeLocationPoint(leafInYard, *ground.walker));
+        EXPECT_EQ(state != DoorState::Opened2, ground.area->isSafeLocationPoint(leafInHall, *ground.walker));
+    }
+}
+
+TEST(AreaGround, a_door_opened_and_shut_in_play_leaves_the_way_and_takes_it_again) {
+    Ground ground;
+    const glm::vec3 inHall {5.0f, 5.0f, 0.0f};
+    const glm::vec3 inYard {13.0f, 5.0f, 0.0f};
+    auto door = ground.addDoor();
+
+    door->open();
+    ground.area->update(0.0f);
+    EXPECT_EQ(Area::DirectLine::Clear, ground.walk(inHall, inYard).result);
+
+    door->close();
+    ground.area->update(0.0f);
+    EXPECT_EQ(Area::DirectLine::Blocked, ground.walk(inHall, inYard).result);
+}
+
+TEST(AreaGround, a_step_is_stopped_by_walls_on_a_line_just_above_the_ground) {
+    Ground ground;
+    auto door = ground.addDoor();
+    const auto step = [&ground](const glm::vec3 &from, const glm::vec3 &to) {
+        const auto test = ground.area->testWalkStep(*ground.walker, from, to);
+        EXPECT_EQ(test.result == Area::DirectLine::Blocked, ground.area->isWalkLineBlocked(*ground.walker, from, to));
+        return test;
+    };
+
+    EXPECT_EQ(Area::DirectLine::Clear, step({4.0f, 5.0f, 0.0f}, {8.0f, 5.0f, 0.0f}).result);
+
+    const auto intoTheWall = step({1.0f, 2.0f, 0.0f}, {6.0f, 2.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, intoTheWall.result);
+    EXPECT_LT(glm::distance(glm::vec3(3.0f, 2.0f, 0.0f), intoTheWall.stopPoint), 1e-4f);
+    EXPECT_FALSE(intoTheWall.door);
+
+    const auto intoTheDoor = step({8.0f, 5.0f, 0.0f}, {12.0f, 5.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, intoTheDoor.result);
+    ASSERT_TRUE(intoTheDoor.door);
+    EXPECT_EQ(door.get(), &intoTheDoor.door->get());
+
+    ground.addPlaceable(kKerb, {13.0f, 5.0f, 0.0f});
+    const auto overTheKerb = step({11.0f, 5.0f, 0.0f}, {15.0f, 5.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, overTheKerb.result);
+    EXPECT_LT(glm::distance(glm::vec3(13.5f, 5.0f, 0.0f), overTheKerb.stopPoint), 1e-4f);
+    EXPECT_FALSE(overTheKerb.door);
+
+    const auto offTheYard = ground.area->testWalkStep(*ground.walker, {12.0f, 5.0f, 0.0f}, {12.0f, 9.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::LeavesRooms, offTheYard.result);
+}
+
+TEST(AreaGround, an_outline_on_the_floor_is_in_the_way_of_a_body) {
+    Ground ground;
+    const glm::vec3 place {5.0f, 8.0f, 0.0f};
+    const glm::vec3 from {2.0f, 8.0f, 0.0f};
+    const glm::vec3 to {8.0f, 8.0f, 0.0f};
+    auto crate = ground.addPlaceable(kCrate, place);
+
+    EXPECT_EQ(Area::DirectLine::Blocked, ground.walk(from, to).result);
+    EXPECT_FALSE(ground.area->isSafeLocationPoint(place, *ground.walker));
+    const auto found = ground.area->findStaticWallAlong(from, to, *ground.walker, 0.0f, 1.0f);
+    ASSERT_TRUE(found);
+    EXPECT_EQ(crate.get(), &found->get());
+}
+
+TEST(AreaGround, a_creature_walks_through_a_door_it_is_told_to_ignore) {
+    Ground ground;
+    auto door = ground.addDoor();
+    EXPECT_FALSE(ground.canWalk({8.0f, 5.0f, 0.0f}, {12.0f, 5.0f, 0.0f}));
+
+    ground.walker->setIgnoredObject(door->id());
+    EXPECT_TRUE(ground.canWalk({8.0f, 5.0f, 0.0f}, {12.0f, 5.0f, 0.0f}));
 }

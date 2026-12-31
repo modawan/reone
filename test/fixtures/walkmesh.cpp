@@ -138,7 +138,8 @@ std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room, uint32_t
     };
     writer.writeString("BWM V1.0");
     writer.writeUint32(room ? 1 : 0);
-    writer.write(5 * kVectorSize, 0); // use points and position: none
+    writer.write(4 * kVectorSize, 0); // use points: none
+    writeVector(made.position);
     writer.writeUint32(static_cast<uint32_t>(made.vertices.size()));
     writeArray(made.vertices.size(), kVectorSize);
     writer.writeUint32(static_cast<uint32_t>(made.faces.size()));
@@ -155,8 +156,9 @@ std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room, uint32_t
     writeArray(perimeter.size(), kPerimeterEdgeSize);
     writer.writeUint32(0); // the loops of the perimeter, which are not read
     writer.writeUint32(0);
+    // An object's vertices are kept without its position, which reading adds.
     for (const auto &vertex : made.vertices) {
-        writeVector(vertex);
+        writeVector(room ? vertex : vertex - made.position);
     }
     for (const auto &face : made.faces) {
         for (uint32_t vertex : face.indices) {
