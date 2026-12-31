@@ -1,4 +1,5 @@
 name: 'Build and run tests on Linux'
+description: Build with Ubuntu packages and run the unit tests.
 runs:
   using: "composite"
   steps:

@@ -17,9 +17,14 @@
 
 #include "frame.h"
 
+#include <wx/file.h>
+#include <wx/filename.h>
 #include <wx/tglbtn.h>
+#include <wx/utils.h>
 
 #include "reone/graphics/types.h"
+#include "reone/system/appdirs.h"
+#include "reone/system/buildinfo.h"
 #include "reone/system/lognames.h"
 #include "reone/system/logspec.h"
 
@@ -30,7 +35,6 @@ using namespace reone::graphics;
 namespace reone {
 
 static const char kIconName[] = "reone";
-static const char kConfigFilename[] = "reone.cfg";
 static const char kTslWorkshopFolder[] = "workshop/content/208580";
 
 // A Steam library keeps a game in steamapps/common/<game> and the items
@@ -67,7 +71,7 @@ static int levelIndex(LogSeverity severity) {
 }
 
 LauncherFrame::LauncherFrame() :
-    wxFrame(nullptr, wxID_ANY, "reone", wxDefaultPosition, wxDefaultSize, wxDEFAULT_FRAME_STYLE & ~(wxRESIZE_BORDER | wxMAXIMIZE_BOX | wxMINIMIZE_BOX)) {
+    wxFrame(nullptr, wxID_ANY, wxString::Format("reone %s", versionString()), wxDefaultPosition, wxDefaultSize, wxDEFAULT_FRAME_STYLE & ~(wxRESIZE_BORDER | wxMAXIMIZE_BOX | wxMINIMIZE_BOX)) {
 
 #ifdef _WIN32
     SetIcon(wxIcon(kIconName));
@@ -493,7 +497,7 @@ LauncherFrame::LauncherFrame() :
     topSizer2->Add(_checkBoxDev, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(_checkBoxWheelZoom, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(topSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
-    topSizer2->Add(new wxButton(this, WindowID::launch, "Launch"), wxSizerFlags(0).Expand().Border(wxALL, 3));
+    topSizer2->Add(new wxButton(this, WindowID::launch, "&Launch"), wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(new wxButton(this, WindowID::saveConfig, "Save Configuration"), wxSizerFlags(0).Expand().Border(wxALL, 3));
 
     SetSizerAndFit(topSizer2);
@@ -535,11 +539,18 @@ void LauncherFrame::LoadConfiguration() {
         ("logbacktraces", value<std::string>()->default_value(logSeverityName(_config.logbacktraces)));
 
     variables_map vars;
-    if (!std::filesystem::exists(kConfigFilename)) {
+    const auto configPath = configFilePath();
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(configPath, error)) {
         return;
     }
 
-    store(parse_config_file<char>(kConfigFilename, options, true), vars);
+    std::ifstream config(configPath);
+    if (!config) {
+        wxMessageBox(wxString::Format("Could not read %s.", wxString(configPath.c_str())), "Configuration error", wxOK | wxICON_ERROR, this);
+        return;
+    }
+    store(parse_config_file(config, options, true), vars);
     notify(vars);
 
     _config.gameDir = vars["game"].as<std::string>();
@@ -575,19 +586,64 @@ void LauncherFrame::LoadConfiguration() {
 }
 
 void LauncherFrame::OnLaunch(wxCommandEvent &event) {
-    SaveConfiguration();
+    if (!SaveConfiguration()) {
+        return;
+    }
 
-    std::string exe("engine");
-#ifndef _WIN32
-    exe.insert(0, "./");
+    auto enginePath = executableDirectory();
+    if (!enginePath.is_absolute()) {
+        wxMessageBox("Could not locate the launcher directory.", "Engine error", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+#ifdef _WIN32
+    enginePath /= "engine.exe";
+#else
+    enginePath /= "engine";
 #endif
 
-    system(exe.c_str());
+    const wxString path(enginePath.c_str());
+    if (!wxFileName::IsFileExecutable(path)) {
+        wxMessageBox(wxString::Format("Engine missing or not executable: %s", path), "Engine error", wxOK | wxICON_ERROR, this);
+        return;
+    }
+
+    // Keep the launcher (and its AppImage mount) alive while the engine runs.
+    const std::filesystem::path::value_type *argv[] = {enginePath.c_str(), nullptr};
+    const long result = wxExecute(argv, wxEXEC_SYNC);
+    if (result != 0) {
+        auto message = result == -1 ? wxString::Format("Could not start %s.", path)
+                                    : wxString::Format("%s exited with status %ld.", path, result);
+        wxMessageBox(message, "Engine error", wxOK | wxICON_ERROR, this);
+        return;
+    }
 
     Close(true);
 }
 
-void LauncherFrame::SaveConfiguration() {
+// wxTempFile::Commit discards close errors and removes the old file before
+// renaming. Only replace the configuration once the sibling is safely closed.
+static bool replaceConfiguration(const std::filesystem::path &path, std::string_view content) {
+    wxLogNull suppressFileDialogs;
+    wxFile file;
+    const auto name = wxFileName::CreateTempFileName(path.c_str(), &file);
+    if (name.empty()) {
+        return false;
+    }
+    const std::filesystem::path temporary(static_cast<const std::filesystem::path::value_type *>(name.fn_str()));
+    const bool written = file.Write(content.data(), content.size()) == content.size() && file.Flush();
+    std::error_code error;
+    if (file.Close() && written) {
+        std::filesystem::rename(temporary, path, error);
+        if (!error) {
+            return true;
+        }
+    }
+    std::filesystem::remove(temporary, error);
+    return false;
+}
+
+bool LauncherFrame::SaveConfiguration() {
     static std::set<std::string> recognized {
         "game=",
         "root=",
@@ -668,55 +724,72 @@ void LauncherFrame::SaveConfiguration() {
     _config.logsev = formatLogSpec(logSpec);
     _config.logbacktraces = logSeverities().at(static_cast<size_t>(_choiceLogBacktraces->GetSelection()));
 
-    std::vector<std::string> lines;
+    std::ostringstream config;
+    config << "game=" << _config.gameDir << '\n';
+    for (auto &root : _config.roots) {
+        config << "root=" << root << '\n';
+    }
+    config << "dev=" << _config.devMode << '\n';
+    config << "wheelzoom=" << _config.wheelZoom << '\n';
+    config << "width=" << _config.width << '\n';
+    config << "height=" << _config.height << '\n';
+    config << "winscale=" << _config.winscale << '\n';
+    config << "fullscreen=" << _config.fullscreen << '\n';
+    config << "vsync=" << _config.vsync << '\n';
+    config << "grass=" << _config.grass << '\n';
+    config << "pbr=" << _config.pbr << '\n';
+    config << "ssao=" << _config.ssao << '\n';
+    config << "ssr=" << _config.ssr << '\n';
+    config << "fxaa=" << _config.fxaa << '\n';
+    config << "sharpen=" << _config.sharpen << '\n';
+    config << "fullresworld=" << _config.fullRes << '\n';
+    config << "stretch=" << _config.stretch << '\n';
+    config << "texquality=" << _config.texQuality << '\n';
+    config << "shadowres=" << _config.shadowres << '\n';
+    config << "anisofilter=" << _config.anisofilter << '\n';
+    config << "drawdist=" << _config.drawdist << '\n';
+    config << "musicvol=" << _config.musicvol << '\n';
+    config << "voicevol=" << _config.voicevol << '\n';
+    config << "soundvol=" << _config.soundvol << '\n';
+    config << "movievol=" << _config.movievol << '\n';
+    config << "logsev=" << _config.logsev << '\n';
+    config << "logbacktraces=" << logSeverityName(_config.logbacktraces) << '\n';
 
-    std::ifstream in(kConfigFilename);
-    for (std::string line; getline(in, line);) {
-        bool add = true;
-        for (auto &opt : recognized) {
-            if (boost::starts_with(line, opt)) {
-                add = false;
-                break;
+    auto path = configFilePath();
+    auto failed = [this, &path]() {
+        wxMessageBox(wxString::Format("Could not save the configuration to %s.", wxString(path.c_str())), "Configuration error", wxOK | wxICON_ERROR, this);
+        return false;
+    };
+
+    // Preserve settings the launcher doesn't manage. Never replace an
+    // unreadable configuration or a symlink to it with a partial copy.
+    std::error_code error;
+    auto status = std::filesystem::symlink_status(path, error);
+    if (status.type() != std::filesystem::file_type::not_found) {
+        if (std::filesystem::is_symlink(status)) {
+            auto target = std::filesystem::canonical(path, error);
+            if (error) {
+                return failed();
+            }
+            path = std::move(target);
+        }
+        if (!std::filesystem::is_regular_file(path, error) || !wxFileName::IsFileWritable(path.c_str())) {
+            return failed();
+        }
+        std::ifstream in(path);
+        for (std::string line; std::getline(in, line);) {
+            if (std::none_of(recognized.begin(), recognized.end(), [&line](const auto &opt) { return boost::starts_with(line, opt); })) {
+                config << line << '\n';
             }
         }
-        if (add) {
-            lines.push_back(line);
+        if (in.bad() || !in.eof()) {
+            return failed();
         }
     }
-
-    std::ofstream config(kConfigFilename);
-    config << "game=" << _config.gameDir << std::endl;
-    for (auto &root : _config.roots) {
-        config << "root=" << root << std::endl;
+    if (!config || !replaceConfiguration(path, config.view())) {
+        return failed();
     }
-    config << "dev=" << (_config.devMode ? 1 : 0) << std::endl;
-    config << "wheelzoom=" << (_config.wheelZoom ? 1 : 0) << std::endl;
-    config << "width=" << _config.width << std::endl;
-    config << "height=" << _config.height << std::endl;
-    config << "winscale=" << _config.winscale << std::endl;
-    config << "fullscreen=" << (_config.fullscreen ? 1 : 0) << std::endl;
-    config << "vsync=" << (_config.vsync ? 1 : 0) << std::endl;
-    config << "grass=" << (_config.grass ? 1 : 0) << std::endl;
-    config << "pbr=" << (_config.pbr ? 1 : 0) << std::endl;
-    config << "ssao=" << (_config.ssao ? 1 : 0) << std::endl;
-    config << "ssr=" << (_config.ssr ? 1 : 0) << std::endl;
-    config << "fxaa=" << (_config.fxaa ? 1 : 0) << std::endl;
-    config << "sharpen=" << (_config.sharpen ? 1 : 0) << std::endl;
-    config << "fullresworld=" << (_config.fullRes ? 1 : 0) << std::endl;
-    config << "stretch=" << (_config.stretch ? 1 : 0) << std::endl;
-    config << "texquality=" << _config.texQuality << std::endl;
-    config << "shadowres=" << _config.shadowres << std::endl;
-    config << "anisofilter=" << _config.anisofilter << std::endl;
-    config << "drawdist=" << _config.drawdist << std::endl;
-    config << "musicvol=" << _config.musicvol << std::endl;
-    config << "voicevol=" << _config.voicevol << std::endl;
-    config << "soundvol=" << _config.soundvol << std::endl;
-    config << "movievol=" << _config.movievol << std::endl;
-    config << "logsev=" << _config.logsev << std::endl;
-    config << "logbacktraces=" << logSeverityName(_config.logbacktraces) << std::endl;
-    for (auto &line : lines) {
-        config << line << std::endl;
-    }
+    return true;
 }
 
 void LauncherFrame::OnSaveConfig(wxCommandEvent &event) {

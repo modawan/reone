@@ -44,7 +44,7 @@ resourcewindow | completed loads a model or texture nothing uses is kept through
 logsev | log levels, see [Logging](logging.md#log-levels) | info
 logbacktraces | least severe log level whose lines carry a backtrace, see [Logging](logging.md#backtraces) | error
 
-Options can be passed on the command line, e.g. `engine --game GAME_DIR --dev 1`, or set as `name=value` in `reone.cfg` in the current working directory. Command-line values take precedence. GUI scale values must be finite and greater than zero.
+Options can be passed on the command line, e.g. `engine --game GAME_DIR --dev 1`, or set as `name=value` in `reone.cfg`: in the current working directory if a `reone.cfg` is already there, otherwise in `~/.config/reone` on Linux (see [Configuration](../README.md#configuration)). Command-line values take precedence. GUI scale values must be finite and greater than zero.
 
 ### Developer Mode
 

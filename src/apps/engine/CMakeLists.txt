@@ -55,3 +55,4 @@ if(MSVC)
 endif()
 
 list(APPEND InstallTargets engine)
+set(InstallTargets ${InstallTargets} PARENT_SCOPE)

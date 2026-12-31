@@ -106,7 +106,7 @@ private:
     void OnFindWorkshop(wxCommandEvent &event);
 
     void LoadConfiguration();
-    void SaveConfiguration();
+    bool SaveConfiguration();
 };
 
 } // namespace reone

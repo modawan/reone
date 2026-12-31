@@ -17,9 +17,11 @@ set(SYSTEM_INCLUDE_DIR ${REONE_INCLUDE_DIR}/reone/system)
 set(SYSTEM_SOURCE_DIR ${CMAKE_SOURCE_DIR}/src/libs/system)
 
 set(SYSTEM_HEADERS
+    ${SYSTEM_INCLUDE_DIR}/appdirs.h
     ${SYSTEM_INCLUDE_DIR}/arrayref.h
     ${SYSTEM_INCLUDE_DIR}/binaryreader.h
     ${SYSTEM_INCLUDE_DIR}/binarywriter.h
+    ${SYSTEM_INCLUDE_DIR}/buildinfo.h
     ${SYSTEM_INCLUDE_DIR}/cast.h
     ${SYSTEM_INCLUDE_DIR}/checkutil.h
     ${SYSTEM_INCLUDE_DIR}/clipboard.h
@@ -66,6 +68,7 @@ set(SYSTEM_HEADERS
     ${SYSTEM_INCLUDE_DIR}/unicodeutil.h)
 
 set(SYSTEM_SOURCES
+    ${SYSTEM_SOURCE_DIR}/appdirs.cpp
     ${SYSTEM_SOURCE_DIR}/binaryreader.cpp
     ${SYSTEM_SOURCE_DIR}/binarywriter.cpp
     ${SYSTEM_SOURCE_DIR}/clipboard.cpp
@@ -87,7 +90,10 @@ set(SYSTEM_SOURCES
     ${SYSTEM_SOURCE_DIR}/textwriter.cpp
     ${SYSTEM_SOURCE_DIR}/threadutil.cpp
     ${SYSTEM_SOURCE_DIR}/timeevents.cpp
-    ${SYSTEM_SOURCE_DIR}/unicodeutil.cpp)
+    ${SYSTEM_SOURCE_DIR}/unicodeutil.cpp
+    ${CMAKE_BINARY_DIR}/generated/system/buildinfo.cpp)
+
+configure_file(${SYSTEM_SOURCE_DIR}/buildinfo.cpp.in ${CMAKE_BINARY_DIR}/generated/system/buildinfo.cpp @ONLY)
 
 if(WIN32)
     list(APPEND SYSTEM_SOURCES ${SYSTEM_SOURCE_DIR}/crashreport/windows.cpp)
@@ -116,7 +122,8 @@ if(MSVC)
 else()
     set_source_files_properties(${SYSTEM_SOURCE_DIR}/crashreport/report.cpp PROPERTIES
         COMPILE_DEFINITIONS "BOOST_STACKTRACE_USE_BACKTRACE;BOOST_STACKTRACE_BACKTRACE_INCLUDE_FILE=<backtrace.h>;BOOST_STACKTRACE_GNU_SOURCE_NOT_REQUIRED;BOOST_STACKTRACE_BACKTRACE_FORCE_STATIC")
-    target_link_libraries(system PRIVATE backtrace)
+    # Crash reports use dladdr, which lives in libdl before glibc 2.34.
+    target_link_libraries(system PRIVATE backtrace ${CMAKE_DL_LIBS})
 endif()
 if(ENABLE_THROW_SITE_TRACES AND TARGET Boost::stacktrace_from_exception)
     # From Boost 1.92 on, the library's usage requirements switch the

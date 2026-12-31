@@ -21,6 +21,8 @@
 #undef min
 #endif
 
+#include "reone/system/appdirs.h"
+#include "reone/system/buildinfo.h"
 #include "reone/system/crashreport.h"
 #include "reone/system/logger.h"
 #include "reone/system/lognames.h"
@@ -85,20 +87,26 @@ int main(int argc, char **argv) {
         std::cerr << "Error parsing options: " << ex.what() << std::endl;
         return 1;
     }
+    if (options->showVersion) {
+        std::cout << "reone " << versionString() << std::endl;
+        return 0;
+    }
     try {
-        Logger::instance.init(options->logging.spec, kLogFilename);
+        Logger::instance.init(options->logging.spec, (stateDirectory() / kLogFilename).string());
         Logger::instance.setBacktraceSeverity(options->logging.backtraceSeverity);
 #ifdef TRACY_ENABLE
         Logger::instance.setListener(sendLineToTracy);
 #endif
         installCrashReport(Logger::instance);
         info(kEngineStartupMessage);
+        info(LogChannel::Global, "reone %1%", versionString());
         // A spec quieter than warn on the global channel would hide these, so
         // they go to the error stream as well.
         for (const auto &line : options->logging.warnings) {
             std::cerr << line << std::endl;
             warn(line);
         }
+        Logger::instance.flush();
     } catch (const std::exception &ex) {
         std::cerr << "Error initializing logging: " << ex.what() << std::endl;
         return 2;

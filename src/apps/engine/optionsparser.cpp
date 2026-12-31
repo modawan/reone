@@ -23,6 +23,7 @@
 #include <iostream>
 #include <optional>
 
+#include "reone/system/appdirs.h"
 #include "reone/system/lognames.h"
 #include "reone/system/logspec.h"
 
@@ -32,8 +33,6 @@ using namespace reone::game;
 using namespace reone::graphics;
 
 namespace reone {
-
-static constexpr char kConfigFilename[] = "reone.cfg";
 
 static float positiveFiniteScale(const variables_map &vars, const char *name) {
     float value = vars[name].as<float>();
@@ -106,17 +105,24 @@ std::unique_ptr<Options> OptionsParser::parse() {
 
     options_description descCmdLine {"Usage"};
     descCmdLine.add(descCommon);
+    descCmdLine.add_options()("version", "print the version and exit");
 
     // Parse command line and configuration file
 
     variables_map vars;
     store(parse_command_line(_argc, _argv, descCmdLine), vars);
+    if (vars.count("version")) {
+        options->showVersion = true;
+        return options;
+    }
+
     // A configuration that is there but cannot be read, whether it fails to
     // open or part way through, leaves the options at their defaults; the log
     // is not open yet, so this is said on the error stream.
+    const auto configPath = configFilePath();
     std::error_code configError;
-    if (std::filesystem::exists(kConfigFilename, configError) || configError) {
-        std::ifstream config(kConfigFilename);
+    if (std::filesystem::exists(configPath, configError) || configError) {
+        std::ifstream config(configPath);
         std::optional<parsed_options> parsed;
         if (config) {
             parsed = parse_config_file<char>(config, descCommon, true);
@@ -124,7 +130,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         if (parsed && !config.bad()) {
             store(*parsed, vars);
         } else {
-            std::cerr << "Unable to read the configuration at " << kConfigFilename << "; the options are left at their defaults" << std::endl;
+            std::cerr << "Unable to read the configuration at " << configPath.string() << "; the options are left at their defaults" << std::endl;
         }
     }
     notify(vars);
@@ -141,7 +147,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->game.wheelZoom = vars["wheelzoom"].as<bool>();
     options->game.brightness = std::clamp(vars["brightness"].as<int>(), 0, game::kMaxBrightness);
     options->game.forceSpeed = vars["forcespeed"].as<bool>();
-    options->game.configurationPath = std::filesystem::absolute(kConfigFilename);
+    options->game.configurationPath = std::filesystem::absolute(configPath);
     options->game.menuPresentation = game::MenuPresentation::load(options->game.configurationPath);
     options->graphics.width = vars["width"].as<int>();
     options->graphics.height = vars["height"].as<int>();

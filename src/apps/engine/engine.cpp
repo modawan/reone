@@ -28,6 +28,7 @@
 #include "reone/graphics/window.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/gameprobe.h"
+#include "reone/system/appdirs.h"
 #include "reone/system/framerate.h"
 #include "reone/system/profilezone.h"
 #include "reone/system/stream/fileoutput.h"
@@ -72,6 +73,9 @@ static void imguiInit(bool systemCursor) {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard; // Enable Keyboard Controls
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;  // Enable Gamepad Controls
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    // ImGui keeps the pointer, so the string must outlive the context.
+    static const std::string iniFilename = (stateDirectory() / "imgui.ini").string();
+    io.IniFilename = iniFilename.c_str();
     // With the game's cursor shown as the system's, the engine alone shows,
     // hides and picks the system cursor.
     if (systemCursor) {

@@ -1,6 +1,6 @@
 # reone
 
-[![Build Status](https://github.com/modawan/reone/actions/workflows/build-test-linux.yml/badge.svg)](https://github.com/modawan/reone/actions/workflows/build-test-linux.yml)
+[![Build Status](https://github.com/modawan/reone/actions/workflows/build-test-nix.yml/badge.svg)](https://github.com/modawan/reone/actions/workflows/build-test-nix.yml)
 
 reone is a free and open source game engine, capable of running Star Wars: Knights of the Old Republic and its sequel, The Sith Lords. We aim to provide an engine that can be used to:
 
@@ -25,15 +25,73 @@ reone is being developed and tested against unmodded Steam versions of both KotO
 
 Install [Visual C++ Redistributable](https://aka.ms/vs/16/release/vc_redist.x64.exe) to run prebuilt Windows executables.
 
+### Linux
+
+Linux releases include an x86_64 AppImage and a tarball of the same files for systems without AppImage support. Both are built against glibc 2.28 and require GTK 3 and an OpenGL 4.0 driver. CI tests both formats on AlmaLinux 8, Ubuntu 22.04 and 26.04, Debian 12, Fedora and Arch Linux.
+
+```sh
+chmod +x reone-*-x86_64.AppImage
+./reone-*-x86_64.AppImage                          # the launcher
+./reone-*-x86_64.AppImage --game /path/to/swkotor  # the engine
+./reone-*-x86_64.AppImage toolkit                  # the toolkit
+./reone-*-x86_64.AppImage --help                   # everything else
+
+tar xf reone-*-linux-x86_64.tar.gz
+reone-*-linux-x86_64/reone                         # same commands as the AppImage
+```
+
+Each release also lists the SHA-256 checksums of both files, and GitHub keeps a [build provenance attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations) for them: `gh attestation verify reone-*-x86_64.AppImage --repo modawan/reone`.
+
+The `reone-*-linux-source.tar.xz` download contains the Linux build sources, including bundled dependencies. License notices are under `usr/share/licenses/reone` in the extracted packages.
+
+`cmake --install` installs the same layout as the packages: `reone`, `reone-launcher` and `reone-toolkit` in `bin`, the applications they start in `libexec/reone`, and their data in `share/reone`, with desktop entries and icons.
+
+### Nix
+
+On x86_64 Linux with [Nix](https://nixos.org) (flakes enabled), the flake builds every application and runs the unit tests:
+
+```sh
+nix build                                  # entry points in result/bin
+nix run . -- --game /path/to/swkotor       # run the engine
+nix run .#launcher                         # run the launcher
+nix run .#toolkit                          # run the toolkit
+nix flake check                            # build, unit tests and install checks
+```
+
+`result/bin` holds `reone` (the engine), `reone-launcher`, `reone-toolkit`, and the command-line tools `dataminer`, `gff2json`, `unerf` and `ncsrun`.
+
+On Linux distributions other than NixOS, Nix-built OpenGL programs cannot see the system GPU driver. Run the engine through [nixGL](https://github.com/nix-community/nixGL): `nix run --impure github:nix-community/nixGL -- result/bin/reone --game /path/to/swkotor`, or use the AppImage.
+
+For development, `nix develop` opens a shell with the same compiler and libraries plus clangd and gdb, then build with CMake and Ninja:
+
+```sh
+nix develop
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+The "Build and test with Nix" workflow's `linux` job builds and tests in the flake's dev shell with ccache, so CI and `nix develop` share one compiler and one set of libraries.
+
 ## Usage
 
-Use launcher application to choose a game directory and launch reone. Alternatively, reone can be started from the command line: `engine --game GAME_DIR` (`engine.exe` on Windows).
+Use launcher application to choose a game directory and launch reone. Alternatively, reone can be started from the command line: `engine --game GAME_DIR` (`engine.exe` on Windows, `reone --game GAME_DIR` for an installed or packaged reone on Linux). `engine --version` prints the version.
 
 ## Configuration
 
 reone can be configured via the launcher, the configuration file or the command line.
 
-The optional configuration file, named "reone.cfg", is read from the current working directory. See complete list of engine options [here](doc/engine-options.md).
+The launcher writes `reone.cfg` and the engine reads it. On Windows and macOS, or when the current directory already contains `reone.cfg`, settings and state stay in the current directory. Otherwise Linux uses these per-user directories:
+
+| Files | Directory | Default |
+|---|---|---|
+| `reone.cfg` | `$XDG_CONFIG_HOME/reone` | `~/.config/reone` |
+| `engine.log`, `launcher.log`, `toolkit.log`, `imgui.ini` | `$XDG_STATE_HOME/reone` | `~/.local/state/reone` |
+| Toolkit `pronouncing.dict` | `$XDG_DATA_HOME/reone` | `~/.local/share/reone` |
+
+An existing `pronouncing.dict` in the working directory still takes precedence.
+
+See the [engine options](doc/engine-options.md) for configuration keys.
 
 ## Mods
 
