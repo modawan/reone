@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include <glad/gl.h>
@@ -25,7 +26,7 @@ namespace reone {
 
 namespace graphics {
 
-/** A fake driver that keeps what it is given while it lives: vertex attributes, the size of the last buffer, instances drawn and the size of each. */
+/** A fake driver that keeps what it is given while it lives: vertex attributes, the size of the last buffer, where draws read positions, instances drawn and the size of each. */
 struct VertexSetupGL {
     struct Attribute {
         GLuint vertexArray;
@@ -39,12 +40,14 @@ struct VertexSetupGL {
         GLuint divisor {0};
     };
     inline static std::vector<Attribute> attributes;
-    inline static std::vector<GLsizei> instancesDrawn; /**< by each draw */
-    inline static GLsizeiptr lastBufferSize;           /**< in bytes */
-    inline static GLsizei lastInstanceSize;            /**< in bytes, of what the last draw read for each instance */
+    inline static std::vector<Attribute> positionsDrawn; /**< what location 0 was read from by each draw without instances */
+    inline static std::vector<GLsizei> instancesDrawn;   /**< by each draw */
+    inline static GLsizeiptr lastBufferSize;             /**< in bytes */
+    inline static GLsizei lastInstanceSize;              /**< in bytes, of what the last draw read for each instance */
 
     VertexSetupGL() {
         attributes.clear();
+        positionsDrawn.clear();
         instancesDrawn.clear();
         lastBufferSize = 0;
         lastInstanceSize = 0;
@@ -72,6 +75,15 @@ struct VertexSetupGL {
                 }
             }
         };
+        glad_glDrawElements = [](GLenum, GLsizei, GLenum, const void *) {
+            // The last pointer given for a location is the one in use.
+            const auto positions = std::find_if(attributes.rbegin(), attributes.rend(), [](const auto &attribute) {
+                return attribute.vertexArray == _vertexArray && attribute.location == 0;
+            });
+            if (positions != attributes.rend()) {
+                positionsDrawn.push_back(*positions);
+            }
+        };
         glad_glDrawElementsInstanced = [](GLenum, GLsizei, GLenum, const void *, GLsizei count) {
             instancesDrawn.push_back(count);
             for (const auto &attribute : attributes) {
@@ -94,6 +106,7 @@ struct VertexSetupGL {
         glad_glVertexAttribPointer = _attributePointer;
         glad_glVertexAttribIPointer = _attributeIPointer;
         glad_glVertexAttribDivisor = _attributeDivisor;
+        glad_glDrawElements = _drawElements;
         glad_glDrawElementsInstanced = _drawElementsInstanced;
         glad_glDeleteVertexArrays = _deleteVertexArrays;
         glad_glDeleteBuffers = _deleteBuffers;
@@ -113,6 +126,7 @@ private:
     decltype(glad_glVertexAttribPointer) _attributePointer {glad_glVertexAttribPointer};
     decltype(glad_glVertexAttribIPointer) _attributeIPointer {glad_glVertexAttribIPointer};
     decltype(glad_glVertexAttribDivisor) _attributeDivisor {glad_glVertexAttribDivisor};
+    decltype(glad_glDrawElements) _drawElements {glad_glDrawElements};
     decltype(glad_glDrawElementsInstanced) _drawElementsInstanced {glad_glDrawElementsInstanced};
     decltype(glad_glDeleteVertexArrays) _deleteVertexArrays {glad_glDeleteVertexArrays};
     decltype(glad_glDeleteBuffers) _deleteBuffers {glad_glDeleteBuffers};
