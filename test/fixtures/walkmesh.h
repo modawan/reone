@@ -49,7 +49,7 @@ struct RoomExit {
  */
 std::shared_ptr<Walkmesh> asRoomWalkmesh(const Walkmesh &made, uint32_t floors = 0, const std::vector<RoomExit> &exits = {});
 
-/** A door's or placeable's walkmesh, written to a file and read from it. */
+/** A door's or placeable's walkmesh, written to a file and read from it. Its faces stand where the object has them, its position included. */
 std::shared_ptr<Walkmesh> asObjectWalkmesh(const Walkmesh &made);
 
 } // namespace graphics
