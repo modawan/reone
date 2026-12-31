@@ -33,6 +33,7 @@
 #include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/layout.h"
+#include "reone/resource/parser/gff/are.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/graph.h"
 #include "reone/system/threadutil.h"
@@ -49,23 +50,31 @@ void reone::game::TestGameModule::loadAreaLayout(Area &area) {
 namespace {
 
 // Rows of surfacemat.2da: dirt is walked on, and nobody walks on the other.
+// Both stop sight.
 constexpr uint32_t kDirt = 1;
 constexpr uint32_t kNonWalk = 7;
 
-// Arbitrary, but taller than anybody.
+// Tall enough that a line at eye height does not run along the seam between the
+// two triangles of a wall.
 constexpr float kWallHeight = 4.0f;
 // The rooms' places in the layout.
 constexpr int kHall = 1;
 constexpr int kYard = 2;
 
+// Rows of the test's genericdoors.2da.
+constexpr int kSolidDoor = 0;
+constexpr int kSeeThroughDoor = 1;
 // Rows of the test's placeables.2da.
 constexpr int kCrate = 0;
 constexpr int kKerb = 1;
+constexpr int kLocker = 2;
 
-// How wide the placeables are. Arbitrary.
+// How wide the placeables are. Arbitrary, but over a metre, which is what a
+// voice counts in.
 constexpr float kPlaceableWidth = 1.2f;
 
 const glm::vec3 kDoorway {10.0f, 5.0f, 0.0f};
+const glm::vec3 kEye {0.0f, 0.0f, Object::kEyeHeight};
 const glm::vec3 kUp {0.0f, 0.0f, 1.0f};
 // kEdgeClearance of Walkmesh::sweep: a walk ends this far short of the walker
 // touching a wall.
@@ -98,6 +107,7 @@ struct Ground {
     std::unique_ptr<Game> game;
     std::shared_ptr<Area> area;
     std::shared_ptr<Creature> walker;
+    std::shared_ptr<Creature> speaker;
 
     explicit Ground(bool balcony = false) {
         markMainThread(); // walkmeshes hand their outlines to the device
@@ -111,12 +121,13 @@ struct Ground {
             "test", engine.sceneModule().renderPipelineFactory(), graphicsOptions, services.graphics, services.audio, services.resource);
         graph->setWalkableSurfaces({kDirt});
         graph->setWalkcheckSurfaces({kDirt, kNonWalk});
+        graph->setLineOfSightSurfaces({kDirt, kNonWalk});
         ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(*graph));
 
-        engine.serveTable("genericdoors", TwoDA::Builder().columns({"modelname"}).row({"door"}));
-        engine.serveTable("placeables", TwoDA::Builder().columns({"modelname"}).row({"crate"}).row({"kerb"}));
+        engine.serveTable("genericdoors", TwoDA::Builder().columns({"modelname", "blocksight"}).row({"door", "1"}).row({"door", "0"}));
+        engine.serveTable("placeables", TwoDA::Builder().columns({"modelname"}).row({"crate"}).row({"kerb"}).row({"locker"}));
         engine.serveTable("placeableobjsnds", TwoDA::Builder().columns({"armortype"}).row({""}));
-        for (const char *name : {"door", "crate", "kerb"}) {
+        for (const char *name : {"door", "crate", "kerb", "locker"}) {
             ON_CALL(engine.resourceModule().models(), get(name)).WillByDefault(Return(scene::makeHookedModel(name, {})));
         }
         serveRooms(balcony);
@@ -126,12 +137,13 @@ struct Ground {
         area = game->newArea();
         TestGameModule::loadAreaLayout(*area);
         walker = game->newCreature();
+        speaker = game->newCreature();
     }
 
-    std::shared_ptr<Door> addDoor(DoorState state = DoorState::Closed) {
+    std::shared_ptr<Door> addDoor(DoorState state = DoorState::Closed, int type = kSolidDoor) {
         auto door = game->newDoor();
         door->deserialize(*placedAt(kDoorway)
-                               .field(Gff::Field::newByte("GenericType", 0))
+                               .field(Gff::Field::newByte("GenericType", static_cast<uint32_t>(type)))
                                .field(Gff::Field::newByte("OpenState", static_cast<uint32_t>(state)))
                                .build(),
                           SerializedIdentityContext::templateResource());
@@ -157,6 +169,19 @@ struct Ground {
     bool canWalk(const glm::vec3 &from, const glm::vec3 &to) const {
         return walk(from, to).result == Area::DirectLine::Clear &&
                area->testWalkStep(*walker, from, to).result == Area::DirectLine::Clear;
+    }
+
+    bool canSee(const glm::vec3 &from, const glm::vec3 &to, const Object *target = nullptr) const {
+        return area->isEyeLineClear(from + kEye, to + kEye, std::nullopt, target ? std::make_optional(std::cref(*target)) : std::nullopt);
+    }
+
+    float muffled(const glm::vec3 &from, const glm::vec3 &to) const {
+        return area->soundObstruction(from + kEye, to + kEye);
+    }
+
+    /** What a voice loses on its way through the hall along y = 8, to a Listen check. */
+    int voiceLost() const {
+        return area->soundOcclusion(*walker, *speaker, glm::vec3(1.0f, 8.0f, 0.0f) + kEye, glm::vec3(9.0f, 8.0f, 0.0f) + kEye);
     }
 
 private:
@@ -223,6 +248,13 @@ private:
         kerb.position = {0.5f, 0.0f, 0.0f};
         graphics::addWall(kerb, {0.5f, half}, {0.5f, -half}, 0.0f, 0.2f, kNonWalk);
         serveWalkmesh("kerb", ResType::Pwk, graphics::asObjectWalkmesh(kerb));
+        // Walls taller than an eye on all four sides, as a force cage has.
+        const std::vector<glm::vec2> corners {{half, half}, {half, -half}, {-half, -half}, {-half, half}, {half, half}};
+        graphics::Walkmesh locker;
+        for (size_t i = 1; i < corners.size(); ++i) {
+            graphics::addWall(locker, corners[i], corners[i - 1], 0.0f, 2.0f, kNonWalk);
+        }
+        serveWalkmesh("locker", ResType::Pwk, graphics::asObjectWalkmesh(locker));
     }
 };
 
@@ -394,4 +426,90 @@ TEST(AreaGround, a_creature_walks_through_a_door_it_is_told_to_ignore) {
 
     ground.walker->setIgnoredObject(door->id());
     EXPECT_TRUE(ground.canWalk({8.0f, 5.0f, 0.0f}, {12.0f, 5.0f, 0.0f}));
+}
+
+TEST(AreaGround, a_shut_door_hides_what_is_behind_it_and_not_itself) {
+    const glm::vec3 inHall {5.0f, 5.0f, 0.0f};
+    const glm::vec3 inYard {13.0f, 5.0f, 0.0f};
+    for (DoorState state : {DoorState::Closed, DoorState::Opened1, DoorState::Opened2}) {
+        Ground ground;
+        auto door = ground.addDoor(state);
+        EXPECT_EQ(state != DoorState::Closed, ground.canSee(inHall, inYard));
+        EXPECT_TRUE(ground.canSee(inHall, inYard, door.get()));
+    }
+}
+
+TEST(AreaGround, an_archer_sees_through_a_door_that_lets_sight_through) {
+    const glm::vec3 from {5.0f, 5.0f, Object::kEyeHeight};
+    const glm::vec3 to {13.0f, 5.0f, Object::kEyeHeight};
+    for (int type : {kSolidDoor, kSeeThroughDoor}) {
+        Ground ground;
+        ground.addDoor(DoorState::Closed, type);
+        EXPECT_FALSE(ground.area->isEyeLineClear(from, to, std::nullopt, std::nullopt));
+        EXPECT_EQ(type == kSeeThroughDoor, ground.area->isEyeLineClear(from, to, std::nullopt, std::nullopt, /*pastSeeThroughDoor=*/true));
+    }
+}
+
+TEST(AreaGround, a_placeables_walls_turn_move_and_go_with_it) {
+    Ground ground;
+    const glm::vec3 place {5.0f, 8.0f, 0.0f};
+    const glm::vec3 west {2.0f, 8.0f, 0.0f};
+    const glm::vec3 east {8.0f, 8.0f, 0.0f};
+    // Passes the locker by 0.7: clear of its side, not of a corner turned that way.
+    const glm::vec3 aside {0.0f, 0.7f, 0.0f};
+    auto locker = ground.addPlaceable(kLocker, place);
+    EXPECT_FALSE(ground.canSee(west, east));
+    EXPECT_TRUE(ground.canSee(west + aside, east + aside));
+
+    locker->setFacing(glm::quarter_pi<float>());
+    EXPECT_FALSE(ground.canSee(west + aside, east + aside));
+
+    locker->setPosition({5.0f, 2.0f, 0.0f});
+    EXPECT_TRUE(ground.canSee(west, east));
+    EXPECT_FALSE(ground.canSee({4.0f, 2.0f, 0.0f}, {6.0f, 2.0f, 0.0f}));
+
+    ground.area->destroyObject(*locker);
+    ground.area->update(0.0f);
+    EXPECT_TRUE(ground.canSee({4.0f, 2.0f, 0.0f}, {6.0f, 2.0f, 0.0f}));
+}
+
+TEST(AreaGround, an_outline_on_the_floor_hides_and_muffles_nothing) {
+    Ground ground;
+    const glm::vec3 from {2.0f, 8.0f, 0.0f};
+    const glm::vec3 to {8.0f, 8.0f, 0.0f};
+    ground.addPlaceable(kCrate, {5.0f, 8.0f, 0.0f});
+
+    EXPECT_TRUE(ground.canSee(from, to));
+    EXPECT_FLOAT_EQ(0.0f, ground.muffled(from, to));
+}
+
+TEST(AreaGround, what_a_creature_sees_is_hidden_by_rooms_and_not_by_placeables) {
+    Ground ground;
+    ground.walker->setPosition({1.0f, 2.0f, 0.0f});
+    auto behindTheWall = ground.addPlaceable(kCrate, {6.0f, 2.0f, 0.0f});
+    auto besideIt = ground.addPlaceable(kCrate, {6.0f, 8.0f, 0.0f});
+    ground.addPlaceable(kLocker, {3.5f, 5.0f, 0.0f});
+
+    EXPECT_FALSE(ground.area->isObjectSeen(*ground.walker, *behindTheWall));
+    EXPECT_TRUE(ground.area->isObjectSeen(*ground.walker, *besideIt));
+}
+
+TEST(AreaGround, a_sound_is_muffled_by_a_wall_and_more_by_a_door) {
+    Ground ground;
+    ground.addDoor();
+
+    EXPECT_FLOAT_EQ(0.0f, ground.muffled({4.0f, 5.0f, 0.0f}, {9.0f, 5.0f, 0.0f}));
+    EXPECT_FLOAT_EQ(0.4f, ground.muffled({1.0f, 2.0f, 0.0f}, {6.0f, 2.0f, 0.0f}));
+    EXPECT_FLOAT_EQ(0.55f, ground.muffled({5.0f, 5.0f, 0.0f}, {13.0f, 5.0f, 0.0f}));
+}
+
+TEST(AreaGround, a_voice_goes_round_a_placeable_indoors) {
+    Ground ground;
+    resource::generated::ARE are;
+    are.Flags = 1; // the bit of an interior
+    TestGameModule::loadAreaARE(*ground.area, are);
+    EXPECT_EQ(0, ground.voiceLost());
+
+    ground.addPlaceable(kLocker, {5.0f, 8.0f, 0.0f});
+    EXPECT_EQ(-2, ground.voiceLost());
 }
