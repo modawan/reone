@@ -635,6 +635,14 @@ std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
     active.movieHeld = _soundsHeldForMovie && type != AudioType::Movie;
     active.modePaused = _modeKeptGroups && type != AudioType::Movie && !(group && _modeKeptGroups->count(*group) > 0);
     active.focusPaused = _focusLost;
+    // The arbiter counts a sound from when it admits it, and only the sources
+    // the mixer keeps are let go of later. One that fails to start before it
+    // is kept is let go of here.
+    struct SlotRelease {
+        AudioMixer &mixer;
+        ActiveSource &active;
+        ~SlotRelease() { mixer.release(active); }
+    } slotRelease {*this, active};
     if (group) {
         syncArbiter();
         ArbitedSource arbited;
@@ -643,13 +651,13 @@ std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
         arbited.streamed = _streamedGroups.count(*group) > 0;
         arbited.positional = positional;
         Admission admission = _arbiter.admit(arbited, inRange);
+        active.slotId = admission.id;
         // A sound the admission displaced stops or waits, even when the new
         // sound finds no voice after all.
         applyChanges(admission.changes);
         if (!admission.id) {
             return source;
         }
-        active.slotId = admission.id;
         active.outOfRange = admission.slot == SourceSlot::Away;
     } else if (!inRange) {
         if (!loop) {
@@ -687,7 +695,8 @@ std::shared_ptr<AudioSource> AudioMixer::start(std::shared_ptr<AudioClip> clip,
     } else {
         source->play();
     }
-    _sources.push_back(std::move(active));
+    _sources.push_back(active);
+    active.slotId.reset();
     return source;
 }
 
