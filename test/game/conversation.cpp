@@ -1350,6 +1350,21 @@ TEST_F(ConversationInputTest, a_number_key_chooses_a_reply_at_once) {
     EXPECT_EQ(1, _listed->chosenReplies());
 }
 
+TEST_F(ConversationInputTest, a_button_held_while_a_key_chooses_a_reply_leaves_the_movie_after_it_playing) {
+    auto movie = std::make_shared<NiceMock<movie::MockMovie>>();
+    ON_CALL(_engine.resourceModule().movies(), get("scene")).WillByDefault(Return(movie));
+    show(linesThenReplies(1));
+    key(input::KeyCode::Return);
+    wait(500);
+    press();
+    key(input::KeyCode::Key1);
+    ASSERT_EQ(1, _listed->chosenReplies());
+    _game->playVideo("scene");
+
+    EXPECT_CALL(*movie, finish()).Times(0);
+    release();
+}
+
 TEST_F(ConversationInputTest, a_button_held_since_the_replies_before_chooses_no_reply) {
     auto dialog = linesThenReplies(1);
     // The line the replies lead to lists them again.
