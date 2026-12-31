@@ -2032,6 +2032,7 @@ void Game::updateFrame(float frameTime) {
         queryExit();
     }
     updateSoloModeQuery();
+    tellAutoSaveFailure();
     // The models go through the time the world did, also in a frame in which
     // a script or an action opened a menu over it, or time was stopped.
     updateSceneGraph(dt, worldHeld ? std::nullopt : std::make_optional(worldDt), movingInTimeStop);
@@ -3675,6 +3676,7 @@ void Game::retireRuntimeSession() {
         cancelled.message = "Runtime session retired before save execution";
         finalizeSaveRequest(request, std::move(cancelled));
     }
+    _autoSaveFailure.clear();
     _parsedWorkingState.reset();
     ++_runtimeSessionGeneration;
     // What was read ahead for a load the session did not finish is let go.
@@ -13646,8 +13648,13 @@ bool Game::showMessagePopup(
 }
 
 // TSL adds a script's message box without its opening sound.
-void Game::showScriptMessageBox(const std::string &text, const std::string &iconResRef) {
-    auto onConfirm = [this]() { releaseBoxPause(_scriptBoxHoldsPause); };
+void Game::showScriptMessageBox(const std::string &text, const std::string &iconResRef, std::function<void()> onClosed) {
+    auto onConfirm = [this, onClosed = std::move(onClosed)]() {
+        releaseBoxPause(_scriptBoxHoldsPause);
+        if (onClosed) {
+            onClosed();
+        }
+    };
     if (!showMessagePopup(text, boost::to_lower_copy(iconResRef), std::move(onConfirm), std::nullopt, false)) {
         return;
     }

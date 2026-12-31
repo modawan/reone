@@ -532,6 +532,7 @@ public:
     prepareCurrentModuleWorkingState(Game &game, const std::string &destination = {});
     static void setSnapshotModuleName(Game &game, std::string name);
     static void setSoundPitchVariation(Sound &sound, float pitchVariation);
+    static void setEstimatedSaveSize(Game &game, uint64_t size);
     static bool hasPendingSave(const Game &game);
     static void setRuntimeSessionPlayable(Game &game, bool playable);
     static MainMenu &installMainMenu(Game &game);

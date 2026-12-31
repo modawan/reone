@@ -190,6 +190,7 @@ constexpr char kAutoSaveName[] = "AUTOSAVE";
 // more than 1 hit point.
 constexpr int kScriptAutoSaveMembers = 3;
 constexpr int kScriptAutoSaveHitPoints = 1;
+constexpr int kStrRefAutosave = 1472;
 
 // The share of the load bar a save fills: all of it, or for a save on entering
 // a module its first tenth, before the load's own steps.
@@ -423,6 +424,31 @@ void Game::tellQuickSaveFailure() {
     }
 }
 
+// The autosave of entering a module is tried whatever the room, so a full disk
+// shows as a write that failed.
+void Game::keepAutoSaveFailure(SaveResult result) {
+    if (result.status == SaveStatus::PublicationFailure && !hasRoomForSave()) {
+        result.reason = SaveEligibilityReason::NotEnoughSpace;
+    }
+    _autoSaveFailure = _services.resource.strings.getText(kStrRefAutosave) + "\n\n" + detail::saveFailureMessage(result);
+}
+
+// The player asked for no save and may be anywhere when one fails: the message
+// waits for play to have the screen, with nothing else on it to answer, and for
+// an autosave a script has asked for since, which may make it good. A screen
+// that takes the box away unread leaves the message to be shown again.
+void Game::tellAutoSaveFailure() {
+    if (_autoSaveFailure.empty() || _scriptAutoSavePending || !playTakesKeys() || _dialogUnderWay ||
+        isModuleTransitionScheduled() || _fadeArrival || _gameOver || _movie || _credits || topShownPopup()) {
+        return;
+    }
+    showScriptMessageBox(_autoSaveFailure, "", [this]() { _autoSaveFailure.clear(); });
+    if (!topShownPopup()) {
+        // A box that would not load is not tried again every frame.
+        _autoSaveFailure.clear();
+    }
+}
+
 // The save's estimated size must fit in the free space: one written over goes
 // only once the new one is whole. Free space that cannot be measured refuses
 // nothing.
@@ -514,6 +540,15 @@ void Game::finalizeSaveRequest(const SaveRequest &request, SaveResult result) {
         info(summary, LogChannel::Game);
     } else {
         warn(summary, LogChannel::Game);
+    }
+    // Only a later autosave makes a failed one good: any other save leaves the
+    // autosave as old as it was.
+    if (request.kind == SaveKind::Auto) {
+        if (_lastSaveResult->durable) {
+            _autoSaveFailure.clear();
+        } else if (_lastSaveResult->status != SaveStatus::Cancelled) {
+            keepAutoSaveFailure(*_lastSaveResult);
+        }
     }
 
     if (request.kind == SaveKind::Developer) {
@@ -917,10 +952,16 @@ void Game::updateScriptAutoSave() {
             return;
         }
     }
-    // The autosave is dropped without room for it, and nothing else
-    // happens; room that cannot be measured counts as none.
-    const uint64_t freeSpace = savedGamesFreeSpace(_path).value_or(0);
-    if (freeSpace / kSaveSpaceBlockSize < kSaveWriteSpaceBlocks) {
+    // The autosave is dropped without room for it; room that cannot be
+    // measured counts as none.
+    const auto freeSpace = savedGamesFreeSpace(_path);
+    if (freeSpace.value_or(0) / kSaveSpaceBlockSize < kSaveWriteSpaceBlocks) {
+        SaveRequest request {SaveKind::Auto, kAutoSaveSlot, kAutoSaveName, true};
+        request.requestId = _nextSaveRequestId++;
+        finalizeSaveRequest(request, {SaveStatus::NotAllowed,
+                                      freeSpace ? SaveEligibilityReason::NotEnoughSpace : SaveEligibilityReason::None,
+                                      SaveSlotPublishError::None,
+                                      freeSpace ? "Not enough free space to write the save" : "The free space cannot be measured"});
         return;
     }
     requestAutoSave();
@@ -1004,9 +1045,9 @@ void Game::writeEntryAutosave(
     info("Autosave on entering '" + destination.name + "'", LogChannel::Game);
     // The load took a hint as it began. The autosave takes the next, by whether
     // the module was visited before, saves the turns past it, and the load goes
-    // on showing it. A failed autosave is logged; the transition goes on. The
-    // loading screen says it saves while the autosave is written, and its music
-    // plays on.
+    // on showing it. The transition goes on after a failed autosave, which is
+    // told of on arrival. The loading screen says it saves while the autosave is
+    // written, and its music plays on.
     showNextLoadScreenHint(destination.name, restoresSavedWorld(destination.context));
     _loadScreenSaving = true;
     runSave(request, std::move(workingState));
