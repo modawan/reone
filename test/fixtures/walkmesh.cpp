@@ -56,7 +56,8 @@ constexpr uint32_t kHeaderSize = 136;
 constexpr uint32_t kVectorSize = 3 * sizeof(float);
 constexpr uint32_t kFaceSize = 3 * sizeof(uint32_t);
 constexpr uint32_t kTreeNodeSize = 2 * kVectorSize + 5 * sizeof(uint32_t);
-// Stands for no face or child in it.
+constexpr uint32_t kPerimeterEdgeSize = 2 * sizeof(uint32_t);
+// Stands for no face, neighbour or child in it.
 constexpr uint32_t kNone = 0xffffffff;
 
 struct TreeNode {
@@ -88,10 +89,37 @@ uint32_t addTreeNode(std::vector<TreeNode> &tree, const Walkmesh &walkmesh, uint
     return place;
 }
 
-std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room) {
+// The ends of an edge, given as three times its face plus its place in it.
+std::pair<glm::vec3, glm::vec3> edgeEnds(const Walkmesh &walkmesh, uint32_t edge) {
+    const auto &corners = walkmesh.faces[edge / 3].indices;
+    return {walkmesh.vertices[corners[edge % 3]], walkmesh.vertices[corners[(edge + 1) % 3]]};
+}
+
+bool liesAlong(const glm::vec2 &point, const RoomExit &exit) {
+    static constexpr float kTolerance = 1e-4f; // arbitrary, for the rounding of three distances
+    return std::abs(glm::distance(point, exit.from) + glm::distance(point, exit.to) - glm::distance(exit.from, exit.to)) < kTolerance;
+}
+
+std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room, uint32_t floors, const std::vector<RoomExit> &exits) {
     std::vector<TreeNode> tree;
+    std::vector<uint32_t> neighbours(3 * floors, kNone);
+    std::vector<std::pair<uint32_t, int>> perimeter;
     if (room) {
         addTreeNode(tree, made, 0, static_cast<uint32_t>(made.faces.size()));
+        for (uint32_t edge = 0; edge < 3 * floors; ++edge) {
+            const auto [from, to] = edgeEnds(made, edge);
+            for (uint32_t other = 0; other < 3 * floors; ++other) {
+                if (edgeEnds(made, other) == std::make_pair(to, from)) {
+                    neighbours[edge] = other;
+                }
+            }
+            if (neighbours[edge] == kNone) {
+                const auto exit = std::ranges::find_if(exits, [&](const RoomExit &each) {
+                    return liesAlong(glm::vec2(from), each) && liesAlong(glm::vec2(to), each);
+                });
+                perimeter.emplace_back(edge, exit != exits.end() ? exit->room : -1);
+            }
+        }
     }
 
     ByteBuffer bytes;
@@ -120,8 +148,13 @@ std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room) {
     writer.writeUint32(0); // planar distances, which are not read
     writer.writeUint32(static_cast<uint32_t>(tree.size()));
     writeArray(tree.size(), kTreeNodeSize);
-    writer.writeUint32(0);                 // unknown
-    writer.write(6 * sizeof(uint32_t), 0); // neighbours and perimeter: none
+    writer.writeUint32(0); // unknown
+    writer.writeUint32(floors);
+    writeArray(neighbours.size(), sizeof(uint32_t));
+    writer.writeUint32(static_cast<uint32_t>(perimeter.size()));
+    writeArray(perimeter.size(), kPerimeterEdgeSize);
+    writer.writeUint32(0); // the loops of the perimeter, which are not read
+    writer.writeUint32(0);
     for (const auto &vertex : made.vertices) {
         writeVector(vertex);
     }
@@ -145,6 +178,13 @@ std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room) {
         writer.writeUint32(node.left);
         writer.writeUint32(node.right);
     }
+    for (uint32_t neighbour : neighbours) {
+        writer.writeUint32(neighbour);
+    }
+    for (const auto &[edge, leadsTo] : perimeter) {
+        writer.writeUint32(edge);
+        writer.writeInt32(leadsTo);
+    }
 
     MemoryInputStream input(bytes);
     BwmReader reader(input);
@@ -154,12 +194,12 @@ std::shared_ptr<Walkmesh> writeAndRead(const Walkmesh &made, bool room) {
 
 } // namespace
 
-std::shared_ptr<Walkmesh> asRoomWalkmesh(const Walkmesh &made) {
-    return writeAndRead(made, true);
+std::shared_ptr<Walkmesh> asRoomWalkmesh(const Walkmesh &made, uint32_t floors, const std::vector<RoomExit> &exits) {
+    return writeAndRead(made, true, floors, exits);
 }
 
 std::shared_ptr<Walkmesh> asObjectWalkmesh(const Walkmesh &made) {
-    return writeAndRead(made, false);
+    return writeAndRead(made, false, 0, {});
 }
 
 } // namespace graphics

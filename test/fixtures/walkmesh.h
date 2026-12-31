@@ -32,11 +32,22 @@ void addRamp(Walkmesh &walkmesh, const glm::vec2 &low, const glm::vec2 &high, fl
 /** Adds an upright wall between two points, from \p lowZ to \p highZ. Its front is on the right of the way from the first to the second. */
 void addWall(Walkmesh &walkmesh, const glm::vec2 &from, const glm::vec2 &to, float lowZ, float highZ, uint32_t material);
 
+/** A line along which the ground of a room goes on in another. */
+struct RoomExit {
+    glm::vec2 from;
+    glm::vec2 to;
+    int room {0}; /**< by its place in the layout */
+};
+
 /**
- * A room's walkmesh, written to a file and read from it as the game reads one,
- * with a box tree. It has no floors, so no neighbours or perimeter either.
+ * A room's walkmesh, written to a file and read from it as the game reads one:
+ * with a box tree, the neighbours of its floors' edges, and its perimeter. The
+ * perimeter comes edge by edge, not in loops as the games' files have it.
+ *
+ * @param made its faces, the floors before all others
+ * @param floors how many of them are floors
  */
-std::shared_ptr<Walkmesh> asRoomWalkmesh(const Walkmesh &made);
+std::shared_ptr<Walkmesh> asRoomWalkmesh(const Walkmesh &made, uint32_t floors = 0, const std::vector<RoomExit> &exits = {});
 
 /** A door's or placeable's walkmesh, written to a file and read from it. */
 std::shared_ptr<Walkmesh> asObjectWalkmesh(const Walkmesh &made);
