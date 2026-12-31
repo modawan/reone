@@ -22,6 +22,7 @@
 #include "../fixtures/game.h"
 #include "../fixtures/graphics.h"
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 #include "reone/game/game.h"
 #include "reone/game/location.h"
@@ -74,15 +75,7 @@ constexpr uint32_t kWallMaterial = 1;
 // An upright wall across the line y = 0, at x, from y = -2 to 2 and from the
 // ground to 3 up.
 void addWall(graphics::Walkmesh &walkmesh, float x) {
-    const auto first = static_cast<uint32_t>(walkmesh.vertices.size());
-    walkmesh.vertices.push_back(glm::vec3(x, -2.0f, 0.0f));
-    walkmesh.vertices.push_back(glm::vec3(x, 2.0f, 0.0f));
-    walkmesh.vertices.push_back(glm::vec3(x, 2.0f, 3.0f));
-    walkmesh.vertices.push_back(glm::vec3(x, -2.0f, 3.0f));
-    walkmesh.faces.push_back({first, first + 1, first + 2});
-    walkmesh.faces.push_back({first, first + 2, first + 3});
-    walkmesh.normals.insert(walkmesh.normals.end(), 2, glm::vec3(-1.0f, 0.0f, 0.0f));
-    walkmesh.materials.insert(walkmesh.materials.end(), 2, kWallMaterial);
+    graphics::addWall(walkmesh, {x, 2.0f}, {x, -2.0f}, 0.0f, 3.0f, kWallMaterial);
 }
 
 /** A game with an area that has nothing in it. */
