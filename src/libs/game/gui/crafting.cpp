@@ -2331,6 +2331,47 @@ void UpgradeSelectionGUI::init() {
     }
 }
 
+// The row below TSL's lists as Upgrade Item and Create Item share it, in the
+// layout's pixels, and the measures of its buttons' frames.
+static constexpr int kUpgradeItemsWidth = 204;
+static constexpr int kCreateItemsGap = 4;
+static constexpr int kCreateItemsWidth = 208;
+static constexpr int kRowFrameDimension = 16;
+static constexpr int kRowFrameInnerOffset = 14;
+
+// TSL's layout leaves the button that opens creation without words or a frame,
+// in the corner of the screen. It goes beside Upgrade Item and looks like it.
+void UpgradeSelectionGUI::showCreateItems() {
+    auto &create = *_controls.BTN_CREATEITEMS;
+    auto &beside = *_controls.BTN_UPGRADEITEMS;
+    // A layout that names the button has given it its place.
+    if (!create.text().text.empty()) {
+        return;
+    }
+    create.setTextMessage(_services.resource.strings.getText(kCreateButtonStrRef));
+    create.setTextColor(kTSLColorUpgradeText);
+    const auto framed = [](Control::Border frame) {
+        frame.dimension = kRowFrameDimension;
+        frame.innerOffset = kRowFrameInnerOffset;
+        frame.innerOffsetY = kRowFrameInnerOffset;
+        return frame;
+    };
+    if (beside.hasBorder()) {
+        create.setBorder(framed(beside.border()));
+        create.setBorderColor(kTSLColorUpgradeBorder);
+    }
+    if (beside.hasHilight()) {
+        create.setHilight(framed(beside.hilight()));
+    }
+    auto extent = beside.authoredExtent();
+    extent.width = kUpgradeItemsWidth;
+    beside.setAuthoredExtent(extent);
+    extent.left += extent.width + kCreateItemsGap;
+    extent.width = kCreateItemsWidth;
+    create.setAuthoredExtent(extent);
+    _gui->refreshLayout();
+}
+
 void UpgradeSelectionGUI::onGUILoaded() {
     const bool tsl = _game.isTSL();
     loadBackground(BackgroundType::Upgrade);
@@ -2348,6 +2389,7 @@ void UpgradeSelectionGUI::onGUILoaded() {
         _controls.BTN_CREATEITEMS->setOnClick([this]() {
             openCreation();
         });
+        showCreateItems();
         _filterButtons = {
             {UpgradeFilter::All, findControl<Button>("BTN_ALL")},
             {UpgradeFilter::Lightsaber, findControl<Button>("BTN_LIGHTSABER")},
