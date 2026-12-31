@@ -111,6 +111,13 @@ public:
         _gameModule->combatTables().init(combatTables, resource::GameID::KotOR);
     }
 
+    /** Gives the game this table by its name from now on. */
+    void serveTable(const std::string &name, resource::TwoDA::Builder &table) {
+        EXPECT_CALL(_resourceModule->twoDas(), get(name))
+            .Times(testing::AnyNumber())
+            .WillRepeatedly(testing::Return(std::shared_ptr<resource::TwoDA>(table.build())));
+    }
+
     /**
      * Load the combat tables again from the tables the test gives; a table
      * the test does not give reads as at start.

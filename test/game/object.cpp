@@ -10151,11 +10151,7 @@ public:
         rebuildBody();
     }
 
-    void serveTable(const std::string &name, TwoDA::Builder &table) {
-        EXPECT_CALL(engine.resourceModule().twoDas(), get(name))
-            .Times(AnyNumber())
-            .WillRepeatedly(Return(std::shared_ptr<TwoDA>(table.build())));
-    }
+    void serveTable(const std::string &name, TwoDA::Builder &table) { engine.serveTable(name, table); }
 
     // Serves a model under its own name.
     void serveModel(const std::shared_ptr<graphics::Model> &model) {
