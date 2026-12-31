@@ -1208,8 +1208,9 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
     }
     const bool candidateExists = hasFolder(candidate);
     const bool backupExists = !backup.empty() && hasFolder(backup);
-    // The new save took the slot's place and was read back whole: it is the
-    // slot's whatever failed since, and the old save may be half removed.
+    // The new save took the slot's place and was read back whole: the old save
+    // is not put back, whatever failed since, and may be half removed. What the
+    // new one holds now is another matter.
     const bool newSaveVerified = marker.phase == TransactionPhase::NewTargetReopened;
 
     // The save the slot had before this one is the player's, and is put back
@@ -1269,10 +1270,11 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
     } else if (targetExists && backupExists) {
         // The new save is in the slot and the old one beside it.
         bool keepNew = newSaveVerified || recovery == Recovery::Found;
-        if (keepNew && !newSaveVerified) {
-            // The save that put it there did not get to its last look at it.
-            // One that cannot be read now, or that there is no memory to look
-            // at, is not judged: all stays as it is for another try.
+        if (recovery == Recovery::Found) {
+            // The save that put it there may not have got to its last look at
+            // it, or it may have been damaged since. One that cannot be read
+            // now, or that there is no memory to look at, is not judged: all
+            // stays as it is for another try.
             try {
                 state = validateSlot(target.directory).state;
             } catch (const ReadFailure &) {
@@ -1281,7 +1283,16 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
                 throw;
             } catch (const std::bad_alloc &) {
                 throw;
-            } catch (const std::exception &) {
+            } catch (const std::exception &e) {
+                if (newSaveVerified) {
+                    // The slot is the new save's, and the old one may be all
+                    // there is that loads: neither is removed.
+                    removeMarker(markerFile);
+                    SaveSlotPublishResult result;
+                    result.message = "Left the old save '" + marker.backupName +
+                                     "' beside the slot's save, which no longer passes the check (" + e.what() + ")";
+                    return result;
+                }
                 keepNew = false;
             }
         }

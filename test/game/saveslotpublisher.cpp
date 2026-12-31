@@ -1022,7 +1022,9 @@ void interruptSaveAt(const PreparedSave &prepared, const SaveSlotDescriptor &tar
     input.failureInjector = [checkpoint](SaveSlotPublishCheckpoint value) {
         return value == checkpoint;
     };
-    ASSERT_FALSE(SaveSlotPublisher().publish(std::move(input)));
+    auto result = SaveSlotPublisher().publish(std::move(input));
+    // Once only the clearing up is left, the save is made.
+    ASSERT_EQ(static_cast<bool>(result), checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup) << result.message;
 }
 
 std::vector<std::filesystem::path> transactionFolders(const std::filesystem::path &parent, const std::string &kind) {
@@ -1397,24 +1399,84 @@ TEST(SaveSlotPublisher, marker_that_cannot_be_opened_is_left_for_another_try) {
 // A new save in the slot that cannot be read now is not taken for one that
 // does not pass the check: neither it nor the old save goes.
 TEST(SaveSlotPublisher, new_save_that_cannot_be_opened_is_not_judged) {
-    PreparedSave prepared;
-    const auto &saves = prepared.rootDirectory.path;
-    auto target = descriptor(saves / "new-is-shut");
-    makeSlot(target, oldArchiveBytes());
-    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
-    const auto archive = readBytes(target.archive);
-    if (!shut(target.archive)) {
-        GTEST_SKIP() << "a file cannot be kept from being opened here";
+    for (auto checkpoint : {SaveSlotPublishCheckpoint::AfterTargetPublish, SaveSlotPublishCheckpoint::BeforeBackupCleanup}) {
+        SCOPED_TRACE(static_cast<int>(checkpoint));
+        PreparedSave prepared;
+        const auto &saves = prepared.rootDirectory.path;
+        auto target = descriptor(saves / "new-is-shut");
+        makeSlot(target, oldArchiveBytes());
+        interruptSaveAt(prepared, target, checkpoint);
+        const auto archive = readBytes(target.archive);
+        if (!shut(target.archive)) {
+            GTEST_SKIP() << "a file cannot be kept from being opened here";
+        }
+
+        EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::RecoveryFailure);
+
+        EXPECT_TRUE(SaveSlotPublisher().interrupted(target));
+        EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
+        std::filesystem::permissions(target.archive, std::filesystem::perms::owner_all);
+        EXPECT_TRUE(SaveSlotPublisher().recover(target));
+        EXPECT_EQ(readBytes(target.archive), archive);
+        EXPECT_FALSE(hasTransactionArtifact(saves));
     }
+}
 
-    EXPECT_EQ(SaveSlotPublisher().recover(target).error, SaveSlotPublishError::RecoveryFailure);
+// A save read back whole when it was made can be damaged by the time the game
+// next starts. The old save beside it is not removed then, nor put in the place
+// of a save the player had finished: both stay, however often they are looked
+// at, and the slot can be saved to and deleted.
+TEST(SaveSlotPublisher, finished_save_damaged_since_leaves_the_old_one_where_it_is) {
+    for (auto gameId : {GameID::KotOR, GameID::TSL}) {
+        for (const std::string damage : {"archive cut short", "no description", "no party", "no archive"}) {
+            SCOPED_TRACE(damage + (gameId == GameID::TSL ? ", TSL" : ", KotOR"));
+            PreparedSave prepared(gameId);
+            const auto saves = prepared.rootDirectory.path / "saves";
+            std::filesystem::create_directory(saves);
+            auto target = descriptor(saves / "000002 - Game1");
+            makeSlot(target, oldArchiveBytes(), true);
+            interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::BeforeBackupCleanup);
+            if (damage == "archive cut short") {
+                std::filesystem::resize_file(target.archive, std::filesystem::file_size(target.archive) / 2);
+            } else if (damage == "no description") {
+                std::filesystem::remove(target.directory / "savenfo.res");
+            } else if (damage == "no party") {
+                std::filesystem::remove(target.directory / "PARTYTABLE.res");
+            } else {
+                std::filesystem::remove(target.archive);
+            }
 
-    EXPECT_TRUE(SaveSlotPublisher().interrupted(target));
-    EXPECT_EQ(transactionFolders(saves, "backup").size(), 1u);
-    std::filesystem::permissions(target.archive, std::filesystem::perms::owner_all);
-    EXPECT_TRUE(SaveSlotPublisher().recover(target));
-    EXPECT_EQ(readBytes(target.archive), archive);
-    EXPECT_FALSE(hasTransactionArtifact(saves));
+            auto recovered = SaveSlotPublisher().recover(target);
+
+            EXPECT_FALSE(recovered) << recovered.message;
+            EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+            auto backups = transactionFolders(saves, "backup");
+            EXPECT_EQ(backups.size(), 1u) << recovered.message;
+            if (backups.empty()) {
+                continue;
+            }
+            EXPECT_NE(recovered.message.find(backups.front().filename().string()), std::string::npos) << recovered.message;
+            auto expectOldKept = [&]() {
+                EXPECT_EQ(readBytes(backups.front() / "SAVEGAME.sav"), oldArchiveBytes());
+                for (const auto &[name, bytes] : looseFiles()) {
+                    EXPECT_EQ(readBytes(backups.front() / name), bytes) << name;
+                }
+                EXPECT_EQ(readBytes(backups.front() / "Screen.tga"), tga());
+            };
+            expectOldKept();
+            EXPECT_TRUE(std::filesystem::exists(target.directory));
+
+            SaveSlotPublisher().recoverPending(saves);
+            expectOldKept();
+            auto later = SaveSlotPublisher().publish(prepared.input(target));
+            EXPECT_TRUE(later) << later.message;
+            EXPECT_EQ(later.error, SaveSlotPublishError::None) << later.message;
+            EXPECT_TRUE(deleteSavedGame(prepared.rootDirectory.path, target));
+            SaveSlotPublisher().recoverPending(saves);
+            EXPECT_FALSE(std::filesystem::exists(target.directory));
+            expectOldKept();
+        }
+    }
 }
 
 // Whatever fails after the new save was read back whole, it stays the slot's.
@@ -1583,30 +1645,32 @@ TEST(SaveSlotPublisher, finished_save_with_a_folder_too_many_keeps_all_there_is)
 // Running out of memory while a marker or a new save is looked at says nothing
 // of either: the new save stays the slot's, wherever that happens.
 TEST(SaveSlotPublisher, running_out_of_memory_does_not_make_a_save_or_its_marker_damaged) {
-    PreparedSave prepared;
-    const auto &saves = prepared.rootDirectory.path;
-    auto target = descriptor(saves / "short-of-memory");
-    makeSlot(target, oldArchiveBytes());
-    interruptSaveAt(prepared, target, SaveSlotPublishCheckpoint::AfterTargetPublish);
-    const auto archive = readBytes(target.archive);
+    for (auto checkpoint : {SaveSlotPublishCheckpoint::AfterTargetPublish, SaveSlotPublishCheckpoint::BeforeBackupCleanup}) {
+        PreparedSave prepared;
+        const auto &saves = prepared.rootDirectory.path;
+        auto target = descriptor(saves / "short-of-memory");
+        makeSlot(target, oldArchiveBytes());
+        interruptSaveAt(prepared, target, checkpoint);
+        const auto archive = readBytes(target.archive);
 
-    int failed = 0;
-    for (size_t before = 0;; before += 1 + before / 64) {
-        SCOPED_TRACE(before);
-        allocationsBeforeFailure = before;
-        auto recovered = SaveSlotPublisher().recover(target);
-        const bool reached = !allocationsBeforeFailure;
-        allocationsBeforeFailure.reset();
-        ASSERT_TRUE(std::filesystem::exists(target.archive)) << recovered.message;
-        ASSERT_EQ(readBytes(target.archive), archive) << recovered.message;
-        if (!reached) {
-            EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
-            break;
+        int failed = 0;
+        for (size_t before = 0;; before += 1 + before / 64) {
+            SCOPED_TRACE(std::to_string(static_cast<int>(checkpoint)) + ", " + std::to_string(before));
+            allocationsBeforeFailure = before;
+            auto recovered = SaveSlotPublisher().recover(target);
+            const bool reached = !allocationsBeforeFailure;
+            allocationsBeforeFailure.reset();
+            ASSERT_TRUE(std::filesystem::exists(target.archive)) << recovered.message;
+            ASSERT_EQ(readBytes(target.archive), archive) << recovered.message;
+            if (!reached) {
+                EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+                break;
+            }
+            ++failed;
         }
-        ++failed;
+        EXPECT_GT(failed, 0);
+        EXPECT_FALSE(hasTransactionArtifact(saves));
     }
-    EXPECT_GT(failed, 0);
-    EXPECT_FALSE(hasTransactionArtifact(saves));
 }
 
 // Nor does it leave a marker that is damaged: a save that ran out of memory
