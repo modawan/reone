@@ -318,7 +318,39 @@ struct PreparedSave {
         result.screenshot = std::move(screenshot);
         return result;
     }
+
+    /** An autosave on the way into a module: no state for it, and the player in the player info given, if any. */
+    SaveSlotPackageInput autosave(
+        const SaveSlotDescriptor &target,
+        const std::optional<ByteBuffer> &info,
+        const std::string &lastModule = "module_b") const {
+        auto result = input(target);
+        result.currentModule.reset();
+        result.saveWide.moduleName = lastModule;
+        auto params = Gff::Builder()
+                          .field(Gff::Field::newCExoString("STARTWAYPOINT", "*"))
+                          .build();
+        auto nfo = structured("NFO ", {
+            Gff::Field::newCExoString("LASTMODULE", lastModule),
+            Gff::Field::newCExoString("AREANAME", "Human-readable area"),
+            Gff::Field::newStruct("AUTOSAVEPARAMS", params)});
+        result.saveWide.looseSlotResources[ResourceId("savenfo", ResType::Res)] = nfo;
+        result.saveWide.semanticResources[ResourceId("savenfo", ResType::Res)] = decode(nfo);
+        if (info) {
+            result.saveWide.looseSlotResources.emplace(ResourceId("pifo", ResType::Ifo), *info);
+            result.saveWide.semanticResources.emplace(ResourceId("pifo", ResType::Ifo), decode(*info));
+        }
+        return result;
+    }
 };
+
+ByteBuffer playerInfo(bool primary = true) {
+    auto player = Gff::Builder().type(0xbead)
+                      .field(Gff::Field::newCExoString("Tag", "player"))
+                      .field(Gff::Field::newByte("Mod_IsPrimaryPlr", primary))
+                      .build();
+    return encode("IFO ", *root({Gff::Field::newList("Mod_PlayerList", {player})}));
+}
 
 bool hasTransactionArtifact(const std::filesystem::path &parent) {
     for (const auto &entry : std::filesystem::directory_iterator(parent)) {
@@ -699,37 +731,9 @@ TEST(SaveSlotPublisher, rejects_missing_required_outer_resource_and_bad_module) 
 
 TEST(SaveSlotPublisher, template_world_save_lists_its_player_in_the_player_info) {
     PreparedSave prepared;
-    auto playerInfo = [](bool primary) {
-        auto player = Gff::Builder().type(0xbead)
-                          .field(Gff::Field::newCExoString("Tag", "player"))
-                          .field(Gff::Field::newByte("Mod_IsPrimaryPlr", primary))
-                          .build();
-        return encode("IFO ", *root({Gff::Field::newList("Mod_PlayerList", {player})}));
-    };
     // An autosave taken on the way into a module has no state for it: the
     // player comes from the player info instead.
-    auto templateWorld = [&](const std::string &name, std::optional<ByteBuffer> info) {
-        auto input = prepared.input(descriptor(prepared.rootDirectory.path / name));
-        input.currentModule.reset();
-        auto params = Gff::Builder()
-                          .field(Gff::Field::newCExoString("STARTWAYPOINT", "*"))
-                          .build();
-        auto nfo = structured("NFO ", {
-            Gff::Field::newCExoString("LASTMODULE", "module_b"),
-            Gff::Field::newCExoString("AREANAME", "Human-readable area"),
-            Gff::Field::newStruct("AUTOSAVEPARAMS", params)});
-        input.saveWide.looseSlotResources[ResourceId("savenfo", ResType::Res)] = nfo;
-        input.saveWide.semanticResources[ResourceId("savenfo", ResType::Res)] = decode(nfo);
-        if (info) {
-            input.saveWide.looseSlotResources.emplace(
-                ResourceId("pifo", ResType::Ifo), *info);
-            input.saveWide.semanticResources.emplace(
-                ResourceId("pifo", ResType::Ifo), decode(*info));
-        }
-        return input;
-    };
-
-    auto saved = templateWorld("template", playerInfo(true));
+    auto saved = prepared.autosave(descriptor(prepared.rootDirectory.path / "template"), playerInfo());
     auto target = saved.target;
     auto result = SaveSlotPublisher().publish(std::move(saved));
 
@@ -744,7 +748,7 @@ TEST(SaveSlotPublisher, template_world_save_lists_its_player_in_the_player_info)
     for (auto [name, info] : {std::pair {"no-info", std::optional<ByteBuffer>()},
                               std::pair {"not-primary", std::optional(playerInfo(false))}}) {
         SCOPED_TRACE(name);
-        auto rejected = templateWorld(name, info);
+        auto rejected = prepared.autosave(descriptor(prepared.rootDirectory.path / name), info);
         auto rejectedTarget = rejected.target;
         auto rejectedResult = SaveSlotPublisher().publish(std::move(rejected));
         EXPECT_FALSE(rejectedResult);
@@ -1018,9 +1022,8 @@ TEST(SaveSlotPublisher, malformed_marker_cannot_redirect_transaction_cleanup) {
 
 namespace {
 
-/** Leaves a save of \p target unfinished at \p checkpoint, as ending the game there would. */
-void interruptSaveAt(const PreparedSave &prepared, const SaveSlotDescriptor &target, SaveSlotPublishCheckpoint checkpoint) {
-    auto input = prepared.input(target);
+/** Leaves the save \p input unfinished at \p checkpoint, as ending the game there would. */
+void interruptAt(SaveSlotPackageInput input, SaveSlotPublishCheckpoint checkpoint) {
     input.leaveRecoveryStateOnInjectedFailure = true;
     input.failureInjector = [checkpoint](SaveSlotPublishCheckpoint value) {
         return value == checkpoint;
@@ -1028,6 +1031,10 @@ void interruptSaveAt(const PreparedSave &prepared, const SaveSlotDescriptor &tar
     auto result = SaveSlotPublisher().publish(std::move(input));
     // Once only the clearing up is left, the save is made.
     ASSERT_EQ(static_cast<bool>(result), checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup) << result.message;
+}
+
+void interruptSaveAt(const PreparedSave &prepared, const SaveSlotDescriptor &target, SaveSlotPublishCheckpoint checkpoint) {
+    interruptAt(prepared.input(target), checkpoint);
 }
 
 std::vector<std::filesystem::path> transactionFolders(const std::filesystem::path &parent, const std::string &kind) {
@@ -1478,6 +1485,63 @@ TEST(SaveSlotPublisher, finished_save_damaged_since_leaves_the_old_one_where_it_
             SaveSlotPublisher().recoverPending(saves);
             EXPECT_FALSE(std::filesystem::exists(target.directory));
             expectOldKept();
+        }
+    }
+}
+
+// A load takes the player of an autosave from its player info, whether or not
+// the game had saved the module it was taken on entering, and the player of any
+// other save from its module's state. A new save without them cannot be loaded
+// and does not cost the slot its old one.
+TEST(SaveSlotPublisher, new_save_without_its_player_does_not_replace_the_old_one) {
+    const auto noPlayers = encode("IFO ", *root({Gff::Field::newList("Mod_PlayerList", {})}));
+    for (auto gameId : {GameID::KotOR, GameID::TSL}) {
+        for (auto checkpoint : {SaveSlotPublishCheckpoint::AfterTargetPublish, SaveSlotPublishCheckpoint::BeforeBackupCleanup}) {
+            for (const std::string what : {"revisit without player info", "first visit without player info", "player info names nobody",
+                                           "no state for the module", "whole autosave", "whole save"}) {
+                SCOPED_TRACE(what + ", " + std::to_string(static_cast<int>(gameId)) + ", " + std::to_string(static_cast<int>(checkpoint)));
+                PreparedSave prepared(gameId);
+                const auto &saves = prepared.rootDirectory.path;
+                auto target = descriptor(saves / "000001 - AUTOSAVE");
+                makeSlot(target, oldArchiveBytes());
+                if (what == "no state for the module" || what == "whole save") {
+                    interruptSaveAt(prepared, target, checkpoint);
+                } else {
+                    interruptAt(prepared.autosave(target, playerInfo(), what == "first visit without player info" ? "module_d" : "module_b"), checkpoint);
+                }
+                const bool whole = what == "whole autosave" || what == "whole save";
+                if (what == "player info names nobody") {
+                    writeBytes(target.directory / "pifo.ifo", noPlayers);
+                } else if (what == "no state for the module") {
+                    writeBytes(target.directory / "savenfo.res", looseFiles(gameId, "module_d").at("savenfo.res"));
+                } else if (!whole) {
+                    ASSERT_TRUE(std::filesystem::remove(target.directory / "pifo.ifo"));
+                }
+                const auto archive = readBytes(target.archive);
+
+                auto recovered = SaveSlotPublisher().recover(target);
+
+                EXPECT_EQ(recovered.error, SaveSlotPublishError::None) << recovered.message;
+                EXPECT_FALSE(SaveSlotPublisher().interrupted(target));
+                auto backups = transactionFolders(saves, "backup");
+                if (whole) {
+                    EXPECT_TRUE(recovered) << recovered.message;
+                    EXPECT_EQ(readBytes(target.archive), archive);
+                    EXPECT_TRUE(backups.empty());
+                } else if (checkpoint == SaveSlotPublishCheckpoint::BeforeBackupCleanup) {
+                    EXPECT_FALSE(recovered) << recovered.message;
+                    EXPECT_EQ(readBytes(target.archive), archive);
+                    EXPECT_TRUE(backups.size() == 1 && readBytes(backups.front() / "SAVEGAME.sav") == oldArchiveBytes())
+                        << recovered.message;
+                } else {
+                    EXPECT_TRUE(recovered) << recovered.message;
+                    EXPECT_EQ(readBytes(target.archive), oldArchiveBytes());
+                    EXPECT_TRUE(backups.empty());
+                }
+                auto later = SaveSlotPublisher().publish(prepared.autosave(target, playerInfo()));
+                EXPECT_TRUE(later) << later.message;
+                EXPECT_EQ(later.error, SaveSlotPublishError::None) << later.message;
+            }
         }
     }
 }

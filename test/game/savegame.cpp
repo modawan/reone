@@ -2683,6 +2683,34 @@ TEST_P(LoadTransactionFixture, aMissingRequiredSaveRecordFailsBeforeTheCommitBou
     EXPECT_EQ(modulePtr, game->module().get());
 }
 
+TEST_P(LoadTransactionFixture, anAutosaveWithoutItsPlayerFailsBeforeTheCommitBoundary) {
+    // The player of an autosave is in its pifo.ifo, whether or not the game
+    // had saved the module it was taken on entering.
+    writeTemplateAutosaveMetadata();
+    ASSERT_TRUE(std::filesystem::remove(slot.directory / "pifo.ifo"));
+
+    auto &director = engine.resourceModule().director();
+    EXPECT_CALL(director, prepareGameLoad(_))
+        .WillRepeatedly(Invoke([](const SaveSlotDescriptor &descriptor) {
+            return std::make_unique<SaveSessionState>(descriptor);
+        }));
+    EXPECT_CALL(director, commitGameLoad(_)).Times(0);
+
+    auto generation = TestGameModule::runtimeSessionGeneration(*game);
+    auto *modulePtr = game->module().get();
+    for (int useTemplates : {0, 1}) {
+        SCOPED_TRACE(useTemplates);
+        destinationGit = Gff::Builder()
+                             .field(Gff::Field::newByte("UseTemplates", useTemplates))
+                             .build();
+
+        EXPECT_THROW(game->loadGame(slot), ValidationException);
+
+        EXPECT_EQ(generation, TestGameModule::runtimeSessionGeneration(*game));
+        EXPECT_EQ(modulePtr, game->module().get());
+    }
+}
+
 TEST_P(LoadTransactionFixture, invalidDestinationStructureLeavesTheRunningWorldUntouched) {
     writeRequiredMetadata();
     destinationGit.reset();

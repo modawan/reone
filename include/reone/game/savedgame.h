@@ -103,6 +103,15 @@ std::optional<std::filesystem::path> savedGameDirectoryOfSlot(const std::filesys
  */
 std::string savedGameCharacterName(const SavedGame &save);
 
+/**
+ * Checks the player a load rebuilds a save's party from. A save that carries
+ * AUTOSAVEPARAMS, or holds no state for the module it names, needs those
+ * parameters and a player listed in its pifo.ifo, \p playerInfo; any other
+ * takes its player from the module's state. Throws where one is needed and
+ * missing.
+ */
+void validateSavedPlayer(const resource::Gff &saveInfo, const resource::Gff *playerInfo, bool templateWorld);
+
 /** Whether a cheat was used in the game a save comes from: any CHEATUSED in KotOR, its first bit in TSL. */
 bool savedWithCheat(const resource::NFO &nfo, bool tsl);
 
