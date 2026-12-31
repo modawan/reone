@@ -26,6 +26,7 @@
 #include "reone/audio/source.h"
 #include "reone/system/jobs.h"
 
+#include "../fixtures/allocations.h"
 #include "../fixtures/audio.h"
 #include "../fixtures/system.h"
 
@@ -1815,6 +1816,33 @@ protected:
 };
 
 } // namespace
+
+// A source whose feed fails to take it, its thread not started or its list
+// not grown, is let go of as one never fed. The feed must not have kept it,
+// and takes the next one as ever.
+TEST_F(FedIncrementalSource, is_not_kept_by_a_feed_that_could_not_take_it) {
+    size_t before = 0;
+    for (bool taken = false; !taken; ++before) {
+        ASSERT_LT(before, 100u);
+        auto mus = sound(1.0f);
+        auto clip = std::make_shared<IncrementalClip>("mus", std::vector<IncrementalClip::Source> {mus->source()}, _jobs, _clock);
+        AudioSource source(clip, nullptr, 1.0f, false);
+        allocationsBeforeFailure = before;
+        try {
+            taken = _feed->add(source);
+        } catch (const std::bad_alloc &) {
+        }
+        allocationsBeforeFailure.reset();
+        const auto kept = _feed->sources();
+        _feed->remove(source);
+        ASSERT_EQ(taken ? 1u : 0u, kept) << before;
+    }
+    // At the least the thread's start and the list each failed once.
+    EXPECT_GT(before, 2u);
+
+    play(sound(600.0f));
+    EXPECT_TRUE(playUntil([this]() { return heard(); }));
+}
 
 TEST_F(FedIncrementalSource, plays_on_in_order_refill_after_refill_with_nothing_but_its_feed_to_move_it_on) {
     auto mus = sound(600.0f);
