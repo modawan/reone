@@ -3909,17 +3909,7 @@ Game::PreparedSaveLoad Game::prepareSaveLoad(const resource::SaveSlotDescriptor 
     if (templateWorld || params) {
         prepared.playerInfo = decodeSaveGff(
             prepared.session->findMetadata(ResourceId("pifo", ResType::Ifo)));
-        if (!prepared.playerInfo ||
-            prepared.playerInfo->getList("Mod_PlayerList").empty()) {
-            throw ValidationException(
-                templateWorld
-                    ? "Template-world save restore requires pifo.ifo player state"
-                    : "Autosave restore requires pifo.ifo player state");
-        }
-        if (!params) {
-            throw ValidationException(
-                "Template-world save restore requires AUTOSAVEPARAMS");
-        }
+        validateSavedPlayer(*prepared.saveInfo, prepared.playerInfo.get(), templateWorld);
         // An autosave taken on the way into a module resumes as the module is
         // entered.
         prepared.destination.placesPartyAtEntry = !templateWorld || prepared.nfo.pcAutoSave;

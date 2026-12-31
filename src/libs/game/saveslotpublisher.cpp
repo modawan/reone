@@ -24,6 +24,7 @@
 #include <Windows.h>
 #endif
 
+#include "reone/game/savedgame.h"
 #include "reone/resource/format/erfreader.h"
 #include "reone/resource/format/erfwriter.h"
 #include "reone/resource/format/gffreader.h"
@@ -744,7 +745,8 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
 }
 
 // Reads each file of a slot once. With the files expected of it, each must hold
-// the very bytes, and there must be a screenshot only if one is expected.
+// the very bytes, and there must be a screenshot or player info only if one is
+// expected.
 SlotContents readSlot(
     const std::filesystem::path &directory,
     const ExpectedSlot *expected = nullptr) {
@@ -760,8 +762,10 @@ SlotContents readSlot(
         }
     }
     std::set<std::string> names {kArchiveName, kGlobalsName, kPartyName, kNfoName};
-    if (std::filesystem::exists(directory / kScreenshotName)) {
-        names.insert(kScreenshotName);
+    for (const auto *name : {kPlayerInfoName, kScreenshotName}) {
+        if (std::filesystem::exists(directory / name)) {
+            names.insert(name);
+        }
     }
     if (expected) {
         for (const auto &[name, bytes] : expected->files) {
@@ -814,7 +818,7 @@ ValidatedSlot validateSlot(
     (void)resource::parseGVT(*globals);
     readGff(*files.at(kPartyName), "PT  V3.2");
     auto nfo = readGff(*files.at(kNfoName), "NFO V3.2");
-    (void)resource::parseNFO(*nfo);
+    const auto info = resource::parseNFO(*nfo);
     if (auto screenshot = files.find(kScreenshotName); screenshot != files.end()) {
         validateTga(*screenshot->second);
     }
@@ -843,9 +847,13 @@ ValidatedSlot validateSlot(
         nestedModules += validateNestedModule(state->find(id)->data);
         step();
     }
-    if (nestedModules == 0 && !nfo->findStruct("AUTOSAVEPARAMS")) {
-        throw std::runtime_error("Published outer archive contains no saved module");
+    std::shared_ptr<Gff> playerInfo;
+    if (auto found = files.find(kPlayerInfoName); found != files.end() && nfo->findStruct("AUTOSAVEPARAMS")) {
+        playerInfo = readGff(*found->second, "IFO V3.2");
     }
+    validateSavedPlayer(
+        *nfo, playerInfo.get(),
+        !state->contains({info.lastModule, ResType::Sav}) && !state->contains({info.lastModule, ResType::Rsv}));
 
     if (expected) {
         std::set<ResourceId> actual(

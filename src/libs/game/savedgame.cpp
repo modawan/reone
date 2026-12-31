@@ -13,6 +13,7 @@
 #include "reone/resource/format/erfreader.h"
 #include "reone/resource/format/gffreader.h"
 #include "reone/resource/gff.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/logutil.h"
 #include "reone/system/stream/fileinput.h"
@@ -302,6 +303,22 @@ std::optional<std::filesystem::path> savedGameDirectoryOfSlot(const std::filesys
         return std::nullopt;
     }
     return found->second;
+}
+
+void validateSavedPlayer(const resource::Gff &saveInfo, const resource::Gff *playerInfo, bool templateWorld) {
+    const bool autosave = saveInfo.findStruct("AUTOSAVEPARAMS") != nullptr;
+    if (!autosave && !templateWorld) {
+        return;
+    }
+    if (!playerInfo || playerInfo->getList("Mod_PlayerList").empty()) {
+        throw ValidationException(
+            templateWorld
+                ? "Template-world save restore requires pifo.ifo player state"
+                : "Autosave restore requires pifo.ifo player state");
+    }
+    if (!autosave) {
+        throw ValidationException("Template-world save restore requires AUTOSAVEPARAMS");
+    }
 }
 
 bool savedWithCheat(const resource::NFO &nfo, bool tsl) {
