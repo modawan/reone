@@ -295,7 +295,7 @@ void CharacterGeneration::changeScreen(CharGenScreen screen) {
     dropTutorialRequests();
     getSubGUI()->clearSelection();
     _screen = screen;
-    getSubGUI()->hoverOnOpening(_game.pointerPosition());
+    getSubGUI()->hoverOnOpening(_game.pointerForOpening());
 }
 
 void CharacterGeneration::hoverOnOpening(glm::ivec2 pointer) {

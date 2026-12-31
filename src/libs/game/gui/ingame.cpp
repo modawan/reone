@@ -353,7 +353,7 @@ void InGameMenu::navigate(InGameMenuTab tab) {
     if (tab == previous) {
         if (_host->activeTab() != tab) {
             open(tab);
-            hoverOnOpening(_game.pointerPosition());
+            hoverOnOpening(_game.pointerForOpening());
         }
         return;
     }
@@ -363,7 +363,7 @@ void InGameMenu::navigate(InGameMenuTab tab) {
     }
     _host->selectTabButton(true);
     // The page opened hovers what is under the pointer.
-    hoverOnOpening(_game.pointerPosition());
+    hoverOnOpening(_game.pointerForOpening());
     _game.onInGameMenuPageChanged();
 }
 

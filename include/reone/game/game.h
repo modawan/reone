@@ -490,7 +490,12 @@ public:
      * layouts made for a controller, where the game has them; those on the
      * screen change once play or the title screen is back.
      */
-    void setControllerConnected(bool connected) { _controllerConnected = connected; }
+    void setControllerConnected(bool connected) {
+        _controllerConnected = connected;
+        if (!connected) {
+            _idlePointer.reset();
+        }
+    }
     bool isControllerConnected() const { return _controllerConnected; }
     /**
      * Sets what the buttons of the controller in use are called, by the key
@@ -1334,6 +1339,14 @@ public:
     glm::ivec2 pointerPosition() const {
         return _pointer->position();
     }
+    /**
+     * Whether the player last used a controller rather than the mouse. The
+     * pointer then does not show and is on nothing in play, until the mouse is
+     * moved or pressed.
+     */
+    bool isPointerIdle() const { return _idlePointer.has_value(); }
+    /** Where a screen or panel that comes up finds the pointer: past every control while a controller is in use. */
+    glm::ivec2 pointerForOpening() const;
     /** Moves the pointer, and the system cursor with it, to \p position. */
     void movePointerTo(glm::ivec2 position);
     /** Puts the pointer back where it was before the container screen, if it is still to go there. */
@@ -2769,6 +2782,12 @@ private:
     bool _mouseLookHeld {false};
     Gamepads _gamepads;
     bool _controllerConnected {false};
+    /** Where the mouse left the pointer as a controller took over; none while the mouse has it. */
+    std::optional<glm::ivec2> _idlePointer;
+    /** Follows whether the mouse or a controller is in use; see isPointerIdle. */
+    void followPointerUse(const input::Event &event);
+    /** Has the screen and the box over it follow the pointer to \p position, where the mouse did not take it. */
+    void tellPointerAt(glm::ivec2 position);
     std::map<input::KeyCode, std::string> _controllerButtonNames;
     /** The screens load the layouts made for a controller. */
     bool _controllerLayouts {false};

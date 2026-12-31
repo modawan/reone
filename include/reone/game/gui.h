@@ -55,7 +55,8 @@ public:
     /**
      * Moves the pointer to the middle of the named control as the screen or
      * panel opens, and returns where it is to go back to as that closes;
-     * none when the layout lacks the control.
+     * none when the layout lacks the control, or while a controller is in
+     * use, whose player has no pointer to move.
      */
     std::optional<glm::ivec2> pointAtControl(const std::string &tag);
     /** The middle of the named control on screen; none when the layout lacks it. */

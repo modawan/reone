@@ -203,7 +203,7 @@ void ConfirmPopup::open(const std::string &message, const std::string &iconResRe
     // The box hovers what is under the pointer, then OK takes the keys, at
     // every opening.
     _visible = true;
-    hoverOnOpening(_game.pointerPosition());
+    hoverOnOpening(_game.pointerForOpening());
     _gui->clearActiveControl();
     _gui->selectActiveControl(*_controls.BTN_OK);
     if (openSound) {
@@ -542,6 +542,10 @@ void ConfirmPopup::update(float dt) {
 }
 
 void ConfirmPopup::pointAtButton() {
+    // With a controller OK keeps the keys.
+    if (_game.isPointerIdle()) {
+        return;
+    }
     const auto centre = screenCentreOf(_controls.BTN_CANCEL->isVisible() ? "BTN_CANCEL" : "BTN_OK");
     if (!centre) {
         return;
