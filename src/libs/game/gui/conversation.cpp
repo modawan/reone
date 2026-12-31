@@ -1580,9 +1580,11 @@ std::shared_ptr<ListBox> Conversation::replyList() const {
 }
 
 // The reply is chosen with the click sound. A row the mouse holds pressed
-// meanwhile is given up, so that letting go chooses no reply listed later.
+// meanwhile is given up, so that letting go chooses no reply listed later and
+// ends no movie the reply plays.
 void Conversation::pickReplyByKey(int index) {
     if (_game.isLeftButtonHeld()) {
+        _game.useUpLeftPress();
         _gui->clearSelection();
     }
     _services.game.guiSounds.play(_services.game.guiSounds.getOnClick());
