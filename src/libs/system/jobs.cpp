@@ -77,6 +77,10 @@ void JobService::startWorkers() {
     if (!_workers.empty() || _stopping) {
         return;
     }
+    // Room for them all is made first. Were it made with a thread already
+    // started, a failure would destroy that thread unjoined, which ends the
+    // program.
+    _workers.reserve(_options.workers);
     for (int i = 0; i < _options.workers; ++i) {
         _workers.push_back(startThread(
             "job" + std::to_string(i + 1),

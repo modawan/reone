@@ -23,6 +23,7 @@ set(TESTS_SOURCE_DIR ${CMAKE_SOURCE_DIR}/test)
 
 set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/checkutil.h
+    ${TESTS_SOURCE_DIR}/fixtures/allocations.h
     ${TESTS_SOURCE_DIR}/fixtures/archive.h
     ${TESTS_SOURCE_DIR}/fixtures/audio.h
     ${TESTS_SOURCE_DIR}/fixtures/flac.h

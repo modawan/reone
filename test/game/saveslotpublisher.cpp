@@ -21,17 +21,14 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryinput.h"
 
+#include "../fixtures/allocations.h"
+
 using namespace reone;
 using namespace reone::game;
 using namespace reone::resource;
 using namespace testing;
 
-namespace {
-
-/** How many more allocations of this thread succeed before one fails; none is made to fail while empty. */
 thread_local std::optional<size_t> allocationsBeforeFailure;
-
-} // namespace
 
 void *operator new(std::size_t size, const std::nothrow_t &) noexcept {
     if (allocationsBeforeFailure && (*allocationsBeforeFailure)-- == 0) {

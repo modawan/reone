@@ -19,6 +19,7 @@
 
 #include "reone/system/jobs.h"
 
+#include "../fixtures/allocations.h"
 #include "../fixtures/system.h"
 
 using namespace reone;
@@ -446,6 +447,32 @@ TEST(JobService, picks_default_workers_from_the_hardware_threads_keeping_two_bac
     EXPECT_EQ(1, defaultJobWorkers(2));
     EXPECT_EQ(2, defaultJobWorkers(4));
     EXPECT_EQ(8, defaultJobWorkers(64));
+}
+
+// Whatever fails as the workers start is thrown to whoever starts them, and
+// the workers that did start end with the service.
+TEST(JobService, ends_the_workers_it_started_when_it_cannot_start_them_all) {
+    JobServiceOptions options;
+    options.workers = 3;
+    size_t before = 0;
+    for (bool started = false; !started; ++before) {
+        ASSERT_LT(before, 100u);
+        JobService jobs(options);
+        allocationsBeforeFailure = before;
+        try {
+            jobs.init();
+            started = true;
+        } catch (const std::bad_alloc &) {
+        }
+        allocationsBeforeFailure.reset();
+        if (started) {
+            auto job = submitJob(jobs, request("after"), [](const JobContext &) { return 7; });
+            jobs.wait(job);
+            EXPECT_EQ(7, job->value());
+        }
+    }
+    // At the least each worker's start failed once.
+    EXPECT_GT(before, 3u);
 }
 
 TEST(JobService, tells_whoever_asked_that_a_job_is_finished_once_its_state_and_value_are_there_to_read) {
