@@ -1634,7 +1634,7 @@ bool Conversation::acceptsSkip() const {
 // The row under a resting pointer is selected; the list sounds a newly
 // selected row as it does for any move of the pointer.
 void Conversation::selectReplyUnderPointer() {
-    if (!replyList()) {
+    if (!replyList() || _game.isPointerIdle()) {
         return;
     }
     const glm::ivec2 pointer = _game.pointerPosition();

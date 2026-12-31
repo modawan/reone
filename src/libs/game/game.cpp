@@ -1330,8 +1330,76 @@ static bool isAlternateActionsKey(input::KeyCode key) {
     return key == input::KeyCode::LeftShift || key == input::KeyCode::RightShift;
 }
 
+// A stick or a trigger moved less than this share of the way may only be worn.
+static constexpr float kGamepadUseTilt = 0.25f;
+
+// The screen's pixels the mouse has to move before it takes the pointer back
+// from a controller. A mouse at rest can jitter, and the pointer moved for a
+// screen comes back as the mouse's own move there.
+static constexpr int kMouseUseDistance = 3;
+
+// A place past every control, those a layout keeps off the screen too.
+static const glm::ivec2 kPointerAway {-100000, -100000};
+
+glm::ivec2 Game::pointerForOpening() const {
+    return isPointerIdle() ? kPointerAway : pointerPosition();
+}
+
+void Game::tellPointerAt(glm::ivec2 position) {
+    if (relativeMouseMode()) {
+        return;
+    }
+    const auto motion = input::Event::newMouseMotion(input::MouseMotionEvent {position.x, position.y, 0.0f, 0.0f});
+    auto &tooltip = _services.gui.guis.tooltip();
+    tooltip.beginPointerMove();
+    // A box keeps the pointer from the screen under it, but not from leaving.
+    auto popup = topShownPopup();
+    if (popup) {
+        popup->handle(motion);
+    }
+    if (auto gui = getScreenGUI(); gui && (!popup || position == kPointerAway)) {
+        gui->handle(motion);
+    }
+    tooltip.endPointerMove();
+}
+
+// A controller takes the pointer off whatever it was on, but not off a control
+// the mouse holds. A click or a turn of the wheel finds it back there.
+void Game::followPointerUse(const input::Event &event) {
+    switch (event.type) {
+    case input::EventType::GamepadAxisMotion:
+        if (std::abs(event.gamepadAxisMotion.value) < kGamepadUseTilt) {
+            return;
+        }
+        [[fallthrough]];
+    case input::EventType::GamepadButtonDown:
+        if (!_idlePointer) {
+            _idlePointer = pointerPosition();
+            if (!_leftButtonHeld) {
+                tellPointerAt(kPointerAway);
+            }
+        }
+        return;
+    case input::EventType::MouseMotion:
+        if (_idlePointer && (std::abs(event.motion.x - _idlePointer->x) > kMouseUseDistance ||
+                             std::abs(event.motion.y - _idlePointer->y) > kMouseUseDistance)) {
+            _idlePointer.reset();
+        }
+        return;
+    case input::EventType::MouseButtonDown:
+    case input::EventType::MouseWheel:
+        if (std::exchange(_idlePointer, std::nullopt)) {
+            tellPointerAt(pointerPosition());
+        }
+        return;
+    default:
+        return;
+    }
+}
+
 // The mouse buttons act as the player has them.
 bool Game::handle(const input::Event &event) {
+    followPointerUse(event);
     // Pressing a Shift holds the alternate actions key and releasing one lets
     // it go. A press counts only in the input classes whose keymap column
     // takes the Shift's event, the menus' while a menu, the credits or a popup
@@ -1357,6 +1425,11 @@ bool Game::handle(const input::Event &event) {
     // The pointer is on the control the screens shown find under it, or on
     // none; a move no screen follows starts the tooltip's wait again.
     if (event.type == input::EventType::MouseMotion) {
+        // Nothing follows a pointer that a controller has hidden. The camera
+        // still turns by the mouse.
+        if (isPointerIdle() && !relativeMouseMode()) {
+            return true;
+        }
         auto &tooltip = _services.gui.guis.tooltip();
         tooltip.beginPointerMove();
         const bool taken {handleInput(event)};
@@ -2005,9 +2078,9 @@ void Game::updateFrame(float frameTime) {
         *_tooltipPanelScreenSize != glm::ivec2(_options.graphics.width, _options.graphics.height)) {
         loadTooltipPanel();
     }
-    // The tooltip waits in real time, and not at all in free-look or while
-    // the mouse turns the camera.
-    if (!_freeLook && !isMouseLooking()) {
+    // The tooltip waits in real time, and not at all in free-look, while the
+    // mouse turns the camera or while a controller is in use.
+    if (!_freeLook && !isMouseLooking() && !isPointerIdle()) {
         _services.gui.guis.tooltip().update(frameTime);
     }
     // The credits run in real time and hold still while the game is paused.
@@ -2358,7 +2431,7 @@ void Game::reloadScreens() {
     }
     _mainMenu = std::make_unique<MainMenu>(*this, _services);
     _mainMenu->init();
-    _mainMenu->hoverOnOpening(pointerPosition());
+    _mainMenu->hoverOnOpening(pointerForOpening());
     _mainMenu->open();
 }
 
@@ -2516,7 +2589,7 @@ void Game::setInputClass(InputClass inputClass, bool hidesHUD) {
     // the world; under another screen it does as that screen closes.
     if (hudPanelReturns && _screen == Screen::InGame) {
         if (auto *hud = getScreenGUI()) {
-            hud->hoverOnOpening(pointerPosition());
+            hud->hoverOnOpening(pointerForOpening());
         }
     }
 }
@@ -7050,23 +7123,23 @@ void Game::renderGUI() {
         renderPopup(_confirmPopup, _messageBoxUnderStation);
     }
     renderPopup(_datapadBox, _datapadUnderStation);
-    // The tooltip shows over the screens, but not in free-look or while the
-    // mouse turns the camera.
-    if (!_freeLook && !isMouseLooking()) {
+    // The tooltip shows over the screens, but not in free-look, while the
+    // mouse turns the camera or while a controller is in use.
+    if (!_freeLook && !isMouseLooking() && !isPointerIdle()) {
         _services.gui.guis.tooltip().render();
     }
     // The credits cover everything, the fade included, and hide the pointer.
-    // The pointer also hides while the mouse turns the camera, while a
-    // conversation's line hides it with the conversation on top and no
-    // message box over it, and while a minigame's input class does, unless a
-    // message box is up.
+    // The pointer also hides while a controller is in use, while the mouse
+    // turns the camera, while a conversation's line hides it with the
+    // conversation on top and no message box over it, and while a minigame's
+    // input class does, unless a message box is up.
     if (_credits) {
         _credits->render();
     } else {
         // The loading screen has nothing to point at, and the pointer's
         // position waits with the rest of the input until the load ends.
         _pointer->render(_options.graphics,
-                         relativeMouseMode() || _screen == Screen::Loading ||
+                         isPointerIdle() || relativeMouseMode() || _screen == Screen::Loading ||
                              (_conversationHidesPointer && _screen == Screen::Conversation && !topShownPopup()) ||
                              (_minigameHidesPointer && !topShownPopup()));
     }
@@ -9215,12 +9288,23 @@ void Game::updateMouseLookPointer() {
     } else if (!looking && _mouseLookPointer) {
         const glm::ivec2 position = *_mouseLookPointer;
         _mouseLookPointer.reset();
-        _pointerWarp = position;
+        movePointerTo(position);
+        // A pointer that a controller has hidden goes back unseen, and is on
+        // nothing that it was on before the look.
+        if (isPointerIdle()) {
+            if (!_leftButtonHeld) {
+                tellPointerAt(kPointerAway);
+            }
+            return;
+        }
         handle(input::Event::newMouseMotion(input::MouseMotionEvent {position.x, position.y, 0.0f, 0.0f}));
     }
 }
 
 void Game::movePointerTo(glm::ivec2 position) {
+    if (_idlePointer) {
+        _idlePointer = position;
+    }
     _pointer->setPosition(position);
     _pointerWarp = position;
 }
@@ -13231,7 +13315,7 @@ void Game::changeScreen(Screen screen) {
     }
     _screen = screen;
     if (auto opened = getScreenGUI()) {
-        opened->hoverOnOpening(pointerPosition());
+        opened->hoverOnOpening(pointerForOpening());
     }
 }
 

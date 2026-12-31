@@ -205,7 +205,7 @@ bool StatusSummary::presentPending() {
     // The pointer goes to the middle of OK, and back where it was as the
     // summary closes.
     _pointerReturn = pointAtControl("BTN_OK");
-    hoverOnOpening(_game.pointerPosition());
+    hoverOnOpening(_game.pointerForOpening());
     // A summary that reports a journal update asks for its tutorial window.
     if (displayed && displayed->entry(StatusSummaryCategory::Journal).active) {
         _game.requestTutorialWindow(kJournalSummaryTutorial);

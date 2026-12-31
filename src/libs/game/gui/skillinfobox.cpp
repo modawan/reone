@@ -126,7 +126,7 @@ void SkillInfoBox::show(int titleStrRef, std::vector<ListBox::Item> items, std::
     _gui->setActiveControl(*_controls.LB_SKILLS);
     _onClosed = std::move(onClosed);
     _visible = true;
-    hoverOnOpening(_game.pointerPosition());
+    hoverOnOpening(_game.pointerForOpening());
 }
 
 void SkillInfoBox::hide() {

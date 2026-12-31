@@ -1413,9 +1413,10 @@ void HUD::updateStatusSummary(float dt) {
 }
 
 void HUD::update(float dt) {
-    // The pointer is on nothing here while the mouse turns the camera, or
-    // while a box or a conversation's control over the HUD has it.
-    if (_game.isMouseLooking() || _game.hasModalPanel() || isStatusSummaryShown() || _game.isPointerOnConversation()) {
+    // The pointer is on nothing here while the mouse turns the camera or a
+    // controller is in use, or while a box or a conversation's control over the
+    // HUD has it.
+    if (_game.isMouseLooking() || _game.isPointerIdle() || _game.hasModalPanel() || isStatusSummaryShown() || _game.isPointerOnConversation()) {
         clearSelection();
     }
     _gui->update(dt);

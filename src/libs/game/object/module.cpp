@@ -592,13 +592,13 @@ void Module::updateHover() {
     const glm::ivec2 point = _game.pointerPosition();
     CursorType cursor = CursorType::Default;
 
-    // While the mouse turns the camera, the pointer is on a HUD control or
-    // the target menu's columns, or a conversation is under way, nothing in
-    // the world is under the pointer. On the target menu's name or health bar
-    // the pointer is on the menu's target.
+    // While a controller is in use, the mouse turns the camera, the pointer is
+    // on a HUD control or the target menu's columns, or a conversation is under
+    // way, nothing in the world is under the pointer. On the target menu's name
+    // or health bar the pointer is on the menu's target.
     const Camera *camera = _game.getActiveCamera();
     const TargetMenuPart menuPart = _game.targetMenuPartAt(point.x, point.y);
-    const bool worldHidden = (camera && camera->isMouseLookMode()) || _game.isPointerOnHUD(point.x, point.y) ||
+    const bool worldHidden = _game.isPointerIdle() || (camera && camera->isMouseLookMode()) || _game.isPointerOnHUD(point.x, point.y) ||
                              menuPart == TargetMenuPart::Actions || _game.isDialogUnderWay();
     std::shared_ptr<Object> objectPtr;
     if (!worldHidden) {

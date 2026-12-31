@@ -76,7 +76,7 @@ void GameGUI::showOnlyNamedControls(
 }
 
 std::optional<glm::ivec2> GameGUI::pointAtControl(const std::string &tag) {
-    const auto centre = screenCentreOf(tag);
+    const auto centre = _game.isPointerIdle() ? std::nullopt : screenCentreOf(tag);
     if (!centre) {
         return std::nullopt;
     }
@@ -159,7 +159,7 @@ void GameGUI::openModalPanel(std::shared_ptr<gui::IGUI> panel, std::function<voi
                              std::function<void()> escape) {
     auto &gui = *panel;
     _modalPanels.push_back({std::move(panel), std::move(leave), std::move(escape)});
-    gui.hoverOnOpening(_game.pointerPosition());
+    gui.hoverOnOpening(_game.pointerForOpening());
 }
 
 void GameGUI::closeModalPanel() {

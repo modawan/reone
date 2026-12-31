@@ -114,7 +114,7 @@ void OptionsMenu::describeForNextStart(ListBox &box, const std::string &text) {
 // option already entered.
 void OptionsMenu::focusFrontPage() {
     _gui->clearActiveControl();
-    _gui->hoverOnOpening(_game.pointerPosition());
+    _gui->hoverOnOpening(_game.pointerForOpening());
     const auto hovered = std::find_if(_frontOptions.begin(), _frontOptions.end(), [](const auto &option) {
         return option->isSelected();
     });
