@@ -21,6 +21,7 @@
 #include <optional>
 
 #include "aabb.h"
+#include "surfaceset.h"
 #include "types.h"
 
 namespace reone {
@@ -42,11 +43,6 @@ struct Raycast {
 
 class Walkmesh : boost::noncopyable {
 public:
-    /**
-     * How many surface materials a set of them can name. A face whose
-     * material is this or greater counts as its material modulo this.
-     */
-    static constexpr uint32_t kSurfaceMaterialCount = 32;
     /**
      * How far from a point's height a floor counts as at its level: a floor
      * more than this over it is a floor over it (see standingFace), and two
@@ -155,7 +151,7 @@ public:
      * intersection.
      */
     Raycast raycast(
-        const std::set<uint32_t> &walkcheckSurfaces,
+        SurfaceSet walkcheckSurfaces,
         const glm::vec3 &origin,
         const glm::vec3 &dir,
         float maxDistance,
@@ -168,7 +164,7 @@ public:
      * the walkmesh's own.
      */
     bool hasFaceWithin(
-        const std::set<uint32_t> &materials,
+        SurfaceSet materials,
         const glm::vec3 &from,
         const glm::vec3 &to,
         float radius,
@@ -193,7 +189,7 @@ public:
      * walkmesh's own.
      */
     std::optional<Contact> sweep(
-        const std::set<uint32_t> &materials,
+        SurfaceSet materials,
         const glm::vec3 &from,
         const glm::vec3 &to,
         float radius,
@@ -213,7 +209,7 @@ public:
      *
      * @param stacked whether the walkmesh lays floors over floors
      */
-    std::optional<Standing> standingFace(const std::set<uint32_t> &surfaces, const std::set<uint32_t> &walkable,
+    std::optional<Standing> standingFace(SurfaceSet surfaces, SurfaceSet walkable,
                                          const glm::vec3 &point, float top, float reach, bool stacked) const;
 
     /**
@@ -231,7 +227,7 @@ public:
      *
      * @param stacked whether the walkmesh lays floors over floors
      */
-    std::optional<FaceWalk> walkFaces(const std::set<uint32_t> &surfaces, const std::set<uint32_t> &walkable,
+    std::optional<FaceWalk> walkFaces(SurfaceSet surfaces, SurfaceSet walkable,
                                       const glm::vec3 &from, const glm::vec3 &to, bool stacked) const;
 
     /**
@@ -247,7 +243,7 @@ public:
      *
      * @param floors the walkable materials
      */
-    FloorNormals floorNormals(const std::set<uint32_t> &floors) const;
+    FloorNormals floorNormals(SurfaceSet floors) const;
     /**
      * Whether two of the walkmesh's walkable faces lie over the same ground
      * more than kFloorHeadroom apart somewhere: whether it lays floors over
@@ -273,10 +269,10 @@ public:
 
     /**
      * Whether a face's material is one of a set of surface materials, the
-     * material taken modulo kSurfaceMaterialCount.
+     * material taken modulo SurfaceSet::kCount.
      */
     static bool hasSurfaceMaterial(const std::set<uint32_t> &materials, uint32_t material) {
-        return materials.count(material % kSurfaceMaterialCount) > 0;
+        return materials.contains(material % SurfaceSet::kCount);
     }
 
     bool isAreaWalkmesh() const { return _area; }
@@ -338,7 +334,7 @@ private:
     bool _area {false};
 
     Raycast raycastAABB(
-        const std::set<uint32_t> &surfaces,
+        SurfaceSet surfaces,
         const glm::vec3 &origin,
         const glm::vec3 &dir,
         float maxDistance,
@@ -349,7 +345,7 @@ private:
                        const std::optional<glm::mat4> &toThis) const;
 
     Raycast raycastFace(
-        const std::set<uint32_t> &surfaces,
+        SurfaceSet surfaces,
         const Walkmesh::Face &face,
         const glm::vec3 &origin,
         const glm::vec3 &dir,

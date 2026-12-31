@@ -311,11 +311,11 @@ public:
     /** The wind's velocity at a point, gusts included. */
     virtual glm::vec3 windAt(const glm::vec3 &position) const = 0;
 
-    virtual void setWalkableSurfaces(std::set<uint32_t> surfaces) = 0;
-    virtual void setWalkcheckSurfaces(std::set<uint32_t> surfaces) = 0;
-    virtual void setLineOfSightSurfaces(std::set<uint32_t> surfaces) = 0;
+    virtual void setWalkableSurfaces(graphics::SurfaceSet surfaces) = 0;
+    virtual void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) = 0;
+    virtual void setLineOfSightSurfaces(graphics::SurfaceSet surfaces) = 0;
     /** The surfaces whose faces of a room model's AABB mesh stop a camera (see testCameraLine). */
-    virtual void setCameraSurfaces(std::set<uint32_t> surfaces) = 0;
+    virtual void setCameraSurfaces(graphics::SurfaceSet surfaces) = 0;
     /**
      * The walkmeshes of the area's rooms, by their place in the layout; empty
      * for a room loaded without one. Walks through the rooms follow them.
@@ -525,7 +525,7 @@ public:
     bool testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &dest, const std::vector<const IUser *> &excluded, Collision &outCollision) const override;
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
     std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
-    void setCameraSurfaces(std::set<uint32_t> surfaces) override { _cameraSurfaces = std::move(surfaces); }
+    void setCameraSurfaces(graphics::SurfaceSet surfaces) override { _cameraSurfaces = surfaces; }
     std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const override;
     std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const override;
     bool testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, float radius, float height,
@@ -537,10 +537,10 @@ public:
     ModelSceneNode *pickModelAt(int x, int y, IUser *except = nullptr) const override;
     std::optional<std::reference_wrapper<ModelSceneNode>> pickModelRay(const glm::vec3 &origin, const glm::vec3 &dir) const override;
 
-    void setWalkableSurfaces(std::set<uint32_t> surfaces) override;
-    void setWalkcheckSurfaces(std::set<uint32_t> surfaces) override;
-    void setLineOfSightSurfaces(std::set<uint32_t> surfaces) override {
-        _lineOfSightSurfaces = std::move(surfaces);
+    void setWalkableSurfaces(graphics::SurfaceSet surfaces) override;
+    void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) override;
+    void setLineOfSightSurfaces(graphics::SurfaceSet surfaces) override {
+        _lineOfSightSurfaces = surfaces;
         ++_walkmeshRevision;
     }
     void setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) override;
@@ -699,15 +699,13 @@ private:
 
     // Surfaces
 
-    std::set<uint32_t> _walkableSurfaces;
-    std::set<uint32_t> _walkcheckSurfaces;
-    std::set<uint32_t> _lineOfSightSurfaces;
+    graphics::SurfaceSet _walkableSurfaces;
+    graphics::SurfaceSet _walkcheckSurfaces;
+    graphics::SurfaceSet _lineOfSightSurfaces;
     uint32_t _walkmeshRevision {0};
     /** A hash of every walkmesh root, the walkmesh it holds, its enabled flag and its transform, as of the last update. */
     size_t _walkmeshSignature {0};
-    std::set<uint32_t> _cameraSurfaces;
-    /** The walk-check surfaces that are not walkable. */
-    std::set<uint32_t> _blockingSurfaces;
+    graphics::SurfaceSet _cameraSurfaces;
 
     // END Surfaces
 
@@ -736,8 +734,6 @@ private:
      * unobstructed.
      */
     std::optional<float> nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const;
-    /** Keeps the blocking surfaces in step with the walkable and walk-check ones. */
-    void updateBlockingSurfaces();
     const FloorStacking &floorStacking() const;
     /** Whether a room walkmesh lays floors over its own. */
     bool isStacked(const WalkmeshSceneNode &room) const { return floorStacking().rooms.count(&room) > 0; }

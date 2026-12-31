@@ -45,7 +45,7 @@ public:
     /**
      * The surfaces whose faces grow grass: grass cell not zero. Like the sets
      * below, it is taken over the table's first
-     * graphics::Walkmesh::kSurfaceMaterialCount rows only.
+     * graphics::SurfaceSet::kCount rows only.
      */
     virtual std::set<uint32_t> getGrassSurfaces() const = 0;
     /** The surfaces whose faces are walkable in a walkmesh: walk cell 1. */
