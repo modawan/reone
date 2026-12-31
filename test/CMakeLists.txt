@@ -157,6 +157,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/graphics/format/tpcreader.cpp
     ${TESTS_SOURCE_DIR}/graphics/grass.cpp
     ${TESTS_SOURCE_DIR}/graphics/material.cpp
+    ${TESTS_SOURCE_DIR}/graphics/mesh.cpp
     ${TESTS_SOURCE_DIR}/graphics/meshregistry.cpp
     ${TESTS_SOURCE_DIR}/graphics/model.cpp
     ${TESTS_SOURCE_DIR}/graphics/shadersemantics.cpp
