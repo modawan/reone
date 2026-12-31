@@ -2393,12 +2393,6 @@ static bool clearsHeights(const Creature &creature, float low, float high) {
     return feet > high || feet + standingHeight(creature) < low;
 }
 
-// Blocking faces are the non-walkable ones that walking is checked against,
-// in the rooms and in doors and placeables alike.
-static SurfaceSet blockingSurfaces(const ISurfaces &surfaces) {
-    return SurfaceSet(surfaces.getWalkcheckSurfaces()).without(SurfaceSet(surfaces.getWalkableSurfaces()));
-}
-
 // Whether an enabled walkmesh has a blocking face within radius of the level
 // segment between two points, between two heights.
 static bool hasBlockingFaceWithin(const std::shared_ptr<scene::WalkmeshSceneNode> &node, SurfaceSet blocking,
@@ -2451,7 +2445,7 @@ std::vector<const scene::IUser *> Area::walkExcluded(const Creature &creature) c
 }
 
 bool Area::hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const {
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const float radius = creature.personalSpace();
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
         if (object->id() == creature.ignoredObject()) {
@@ -2465,7 +2459,7 @@ bool Area::hasDoorWallAlong(const glm::vec3 &from, const glm::vec3 &to, const Cr
 }
 
 bool Area::isClosedDoorBetween(const glm::vec3 &from, const glm::vec3 &to) const {
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const auto &doors = _objectsByType.at(ObjectType::Door);
     // Only a door that stands closed has its closed walls enabled.
     return std::any_of(doors.begin(), doors.end(), [&](const auto &object) {
@@ -2475,7 +2469,7 @@ bool Area::isClosedDoorBetween(const glm::vec3 &from, const glm::vec3 &to) const
 
 std::optional<std::reference_wrapper<const Object>> Area::findStaticWallAlong(
     const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const {
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const float radius = creature.personalSpace();
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
         if (object->id() != creature.ignoredObject() &&
@@ -2494,7 +2488,7 @@ std::optional<std::reference_wrapper<const Object>> Area::findStaticWallAlong(
 
 std::optional<Area::StaticWallContact> Area::findStaticWallContact(
     const glm::vec3 &from, const glm::vec3 &to, const Creature &creature, float minZ, float maxZ) const {
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const float radius = creature.personalSpace();
     std::optional<StaticWallContact> nearest;
     const auto consider = [&](const Object &object, const std::shared_ptr<scene::WalkmeshSceneNode> &node) {
@@ -2525,7 +2519,7 @@ bool Area::isSafeLocationPoint(const glm::vec3 &point, const Creature &creature)
         return false;
     }
 
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const float radius = creature.personalSpace();
     const float minZ = point.z - kSafeLocationFloorBand;
     const float maxZ = point.z + creature.collisionHeight();
@@ -2587,7 +2581,7 @@ glm::vec3 Area::placedCreaturePosition(const glm::vec3 &position, const Creature
     const float minZ = grounded.z - kSafeLocationFloorBand;
     const float maxZ = grounded.z + creature.collisionHeight();
     if (isPositionWalkable(grounded) &&
-        !hasObjectWallWithin(blockingSurfaces(_services.game.surfaces), grounded, 0.0f, minZ, maxZ) &&
+        !hasObjectWallWithin(_services.game.surfaces.getBlockingSurfaces(), grounded, 0.0f, minZ, maxZ) &&
         !hasCreatureWithin(grounded, creature)) {
         return grounded;
     }
@@ -2942,7 +2936,7 @@ Area::DirectLineTest Area::testDirectLine(
     if (stretches.empty()) {
         stretches.push_back(scene::RoomStretch {});
     }
-    const auto blocking = blockingSurfaces(_services.game.surfaces);
+    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
     const float radius = mover.personalSpace();
     for (size_t i = 0; i < stretches.size(); ++i) {
         const scene::RoomStretch &stretch = stretches[i];

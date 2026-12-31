@@ -54,7 +54,11 @@ MockReputes::~MockReputes() = default;
 MockSkills::MockSkills() = default;
 MockSkills::~MockSkills() = default;
 
-MockSurfaces::MockSurfaces() = default;
+MockSurfaces::MockSurfaces() {
+    ON_CALL(*this, getBlockingSurfaces()).WillByDefault([this] {
+        return graphics::SurfaceSet(getWalkcheckSurfaces()).without(graphics::SurfaceSet(getWalkableSurfaces()));
+    });
+}
 MockSurfaces::~MockSurfaces() = default;
 
 MockProjectiles::MockProjectiles() = default;
