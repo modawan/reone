@@ -2328,7 +2328,9 @@ enum class Wall {
     // A room walkmesh wall over room geometry that is not drawn.
     UndrawnRoomWall,
     // A door or placeable walkmesh wall.
-    ObjectWalkmesh
+    ObjectWalkmesh,
+    // A wall of the model's own object.
+    OwnWalkmesh
 };
 
 // Whether a model straight ahead at x = 2 is picked with a wall at x = 1
@@ -2349,13 +2351,13 @@ bool pickModelBehindWall(Wall kind) {
     MockUser targetUser;
     target->setUser(targetUser);
 
-    const bool roomWall = kind != Wall::ObjectWalkmesh;
+    const bool roomWall = kind != Wall::ObjectWalkmesh && kind != Wall::OwnWalkmesh;
     auto walkmesh = loadWallWalkmesh(roomWall);
     EXPECT_EQ(roomWall, walkmesh->isAreaWalkmesh());
     // Built without init(), which would upload a GPU mesh the test does not need.
     auto wall = test.makeNode<WalkmeshSceneNode>(walkmesh);
     MockUser wallUser;
-    wall->setUser(wallUser);
+    wall->setUser(kind == Wall::OwnWalkmesh ? targetUser : wallUser);
     test.scene->addRoot(wall);
 
     // The room's geometry over the wall: a square across x = 1, |y| and |z|
@@ -2412,6 +2414,10 @@ TEST(ModelSceneNode, pick_model_at_reaches_an_object_behind_room_geometry_that_i
 
 TEST(ModelSceneNode, pick_model_at_does_not_reach_an_object_behind_a_door_or_placeable_walkmesh) {
     EXPECT_FALSE(pickModelBehindWall(Wall::ObjectWalkmesh));
+}
+
+TEST(ModelSceneNode, pick_model_at_reaches_an_object_behind_a_wall_of_its_own) {
+    EXPECT_TRUE(pickModelBehindWall(Wall::OwnWalkmesh));
 }
 
 TEST(ModelSceneNode, should_propagate_animation_object_to_creature_attachment) {
