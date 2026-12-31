@@ -701,11 +701,12 @@ public:
         bool openSound = true);
     /**
      * A message box that holds play: TSL's scripts show one, and so does a
-     * quick save that fails. It shows \p text with the icon \p iconResRef
-     * when it names one. Play pauses while it shows, unless it is paused
-     * already or a conversation is under way.
+     * quick save or an autosave that fails. It shows \p text with the icon
+     * \p iconResRef when it names one. Play pauses while it shows, unless it is
+     * paused already or a conversation is under way. \p onClosed is called when
+     * the player closes it, not when something else takes it away.
      */
-    void showScriptMessageBox(const std::string &text, const std::string &iconResRef = "");
+    void showScriptMessageBox(const std::string &text, const std::string &iconResRef = "", std::function<void()> onClosed = {});
     /**
      * Show a Yes/No message box, in the given colours or in those the box
      * has, sounding as it opens unless \p openSound is false. False when the
@@ -1412,7 +1413,7 @@ public:
     /**
      * DoSinglePlayerAutoSave: the autosave is written once play can be
      * saved; in TSL only while one of the first three party members has more
-     * than 1 hit point. Without room for it, it is dropped.
+     * than 1 hit point. Without room for it, it is dropped, and the player told.
      */
     void requestScriptAutoSave() { _scriptAutoSavePending = true; }
     /** Load the quick save at once; nothing happens without one. */
@@ -3122,6 +3123,11 @@ private:
     uint64_t _estimatedSaveSize {0};
     std::optional<SaveResult> _lastSaveResult;
     /**
+     * What a failed autosave tells the player, until the player has closed its
+     * message, a later autosave is made or the session ends; empty with none.
+     */
+    std::string _autoSaveFailure;
+    /**
      * The state the session was left on by its last save, whose saved modules
      * have all been parsed; none before the first.
      */
@@ -3413,6 +3419,10 @@ private:
     void recoverInterruptedSaves();
     /** Shows a message box when the last save, a quick save, failed or found no room. */
     void tellQuickSaveFailure();
+    /** Keeps what a failed autosave tells the player until tellAutoSaveFailure() can show it. */
+    void keepAutoSaveFailure(SaveResult result);
+    /** Shows a kept autosave failure in a message box, once play has the screen to itself. */
+    void tellAutoSaveFailure();
     /**
      * Carry out a save request at a stable point, from the committed working
      * state given, and record its result.

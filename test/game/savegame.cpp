@@ -9,6 +9,7 @@
 #include "../fixtures/archive.h"
 #include "../fixtures/engine.h"
 #include "../fixtures/game.h"
+#include "../fixtures/itempresentation.h"
 #include "../fixtures/modelfiles.h"
 #include "../fixtures/scene.h"
 #include "../fixtures/system.h"
@@ -124,6 +125,10 @@ reone::game::TestGameModule::prepareCurrentModuleWorkingState(
 void reone::game::TestGameModule::setSnapshotModuleName(
     Game &game, std::string name) {
     game._module->_name = std::move(name);
+}
+
+void reone::game::TestGameModule::setEstimatedSaveSize(Game &game, uint64_t size) {
+    game._estimatedSaveSize = size;
 }
 
 bool reone::game::TestGameModule::hasPendingSave(const Game &game) {
@@ -3172,6 +3177,268 @@ TEST_P(LoadTransactionFixture, aCommittedLoadReplacesTheRunningSessionInOrder) {
     EXPECT_LT(modulePrepared, retired);
     EXPECT_LT(retired, committed);
 }
+
+namespace {
+
+// A game in play whose autosaves end as the test says, with a message box that
+// can be read.
+struct AutosaveFailureFixture : LoadTransactionFixture {
+    void SetUp() override {
+        LoadTransactionFixture::SetUp();
+        auto &options = engine.options().graphics;
+        screens = std::make_unique<ScreenResources>(options, engine.sceneModule(), engine.graphicsModule(), engine.resourceModule());
+        fontContext = std::make_unique<graphics::Context>(options);
+        uniforms = std::make_unique<graphics::Uniforms>(*fontContext);
+        auto font = std::make_shared<graphics::Font>(*fontContext, meshes, shaders, statistic, *uniforms);
+        font->load(blankTexture());
+        EXPECT_CALL(static_cast<MockFonts &>(engine.services().resource.fonts), get(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(font));
+        EXPECT_CALL(engine.guiModule().guis(), load(_, _)).Times(AnyNumber());
+        EXPECT_CALL(engine.guiModule().guis(), load(StartsWith("confirm"), _))
+            .Times(AnyNumber())
+            .WillRepeatedly(Invoke([this](const std::string &name, std::function<void(gui::IGUI &)> preload) {
+                return screens->get(name, std::move(preload));
+            }));
+        EXPECT_CALL(engine.resourceModule().strings(), getText(1472))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return("Autosave"));
+        EXPECT_CALL(engine.resourceModule().director(), moduleSaveRules(_))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(ModuleSaveRules {}));
+        writeRestorableSave();
+        SaveOrchestrationSeams seams;
+        seams.captureModule = [](const Game &, const std::string &group) {
+            return moduleSnapshot(group);
+        };
+        seams.captureSaveWide = [](const Game &, SaveMetadataInput) {
+            return saveWideSnapshot();
+        };
+        seams.publish = [this](SaveSlotPackageInput input) {
+            SaveSlotPublishResult result;
+            if (writeFails) {
+                result.error = SaveSlotPublishError::TransactionFailure;
+                result.message = "Short write to /a/private/path";
+                return result;
+            }
+            result.publishedSlot = input.target;
+            result.committedWorkingState = std::make_shared<const SaveWorkingState>();
+            result.durable = true;
+            result.cleanupPending = cleanupPending;
+            return result;
+        };
+        TestGameModule::configureSaveOrchestration(*game, std::move(seams));
+        ASSERT_TRUE(game->loadGame(slot));
+        play();
+    }
+
+    // The box's screen goes with the game, and before what it is drawn with.
+    void TearDown() override {
+        game.reset();
+        LoadTransactionFixture::TearDown();
+    }
+
+    static std::shared_ptr<graphics::Texture> blankTexture() {
+        auto texture = std::make_shared<graphics::Texture>("font", graphics::TextureType::TwoDim, graphics::Texture::Properties {});
+        texture->setPixels(1, 1, graphics::PixelFormat::RGBA8, graphics::Texture::Layer {std::make_shared<ByteBuffer>(4, '\0')});
+        graphics::Texture::Features features;
+        features.fontHeight = 0.12f;
+        texture->setFeatures(std::move(features));
+        return texture;
+    }
+
+    void play() {
+        standUp();
+        game->update(0.016f);
+    }
+
+    void enterWithAutosave(const std::string &module) {
+        ModuleSaveRules rules;
+        rules.autosaveOnEnter = ModuleAutosave::Always;
+        EXPECT_CALL(engine.resourceModule().director(), moduleSaveRules(module))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(rules));
+        ASSERT_TRUE(game->loadModule(module));
+        ASSERT_EQ(module, game->module()->name());
+    }
+
+    void autosaveFromScript() {
+        game->requestScriptAutoSave();
+        play();
+        play();
+        ASSERT_EQ(SaveKind::Auto, game->lastSaveResult()->kind);
+    }
+
+    /** What the message box says, its lines one after another; nothing while none is up. */
+    std::string shownMessage() {
+        if (!game->isMessageBoxUp()) {
+            return "";
+        }
+        auto box = screens->screens.at(GetParam() == GameID::TSL ? "confirm_p" : "confirm");
+        auto message = std::static_pointer_cast<gui::ListBox>(box->findControl("LB_MESSAGE"));
+        std::string text;
+        for (int i = 0; i < message->getItemCount(); ++i) {
+            text += message->getItemAt(i).text + "|";
+        }
+        return text;
+    }
+
+    std::unique_ptr<ScreenResources> screens;
+    std::unique_ptr<graphics::Context> fontContext;
+    graphics::Statistic statistic;
+    graphics::MeshRegistry meshes {statistic};
+    graphics::ShaderRegistry shaders;
+    std::unique_ptr<graphics::Uniforms> uniforms;
+    bool writeFails {true};
+    bool cleanupPending {false};
+};
+
+} // namespace
+
+// The failed autosave of entering a module lets the party arrive, and is told
+// of there, once: with what failed, and not where on the disk it did.
+TEST_P(AutosaveFailureFixture, aFailedAutosaveOfEnteringAModuleIsToldOnArrival) {
+    enterWithAutosave("module_c");
+    EXPECT_FALSE(game->isMessageBoxUp());
+
+    play();
+
+    EXPECT_THAT(shownMessage(), AllOf(HasSubstr("Autosave"), HasSubstr("could not be written"), Not(HasSubstr("private"))));
+    EXPECT_TRUE(game->isPausedAtFrameEnd());
+
+    game->closeMessagePopup();
+    play();
+    play();
+
+    EXPECT_FALSE(game->isMessageBoxUp());
+    EXPECT_FALSE(game->isPausedAtFrameEnd());
+}
+
+// It is tried whatever the room, so a full disk shows as a write that failed.
+TEST_P(AutosaveFailureFixture, anAutosaveThatFailedForWantOfRoomSaysSo) {
+    TestGameModule::setEstimatedSaveSize(*game, std::numeric_limits<uint64_t>::max());
+
+    enterWithAutosave("module_c");
+    play();
+
+    EXPECT_THAT(shownMessage(), HasSubstr("not enough free space"));
+}
+
+// A script's autosave is told of in play, one that fails as one that is
+// dropped before it is asked for: here the room cannot be measured.
+TEST_P(AutosaveFailureFixture, aScriptsAutosaveThatFailsOrIsDroppedIsTold) {
+    autosaveFromScript();
+    EXPECT_THAT(shownMessage(), HasSubstr("could not be written"));
+    game->closeMessagePopup();
+    play();
+    ASSERT_FALSE(game->isMessageBoxUp());
+
+    std::filesystem::remove_all(root.path);
+    game->requestScriptAutoSave();
+    play();
+
+    EXPECT_THAT(shownMessage(), HasSubstr("cannot be saved"));
+}
+
+// It waits for a conversation the arrival asked for, before that has the screen
+// too, for the credits, which have the keys, and for a box that is up. It is
+// told again when a screen takes its own box away before the player has closed
+// it.
+TEST_P(AutosaveFailureFixture, aFailedAutosaveIsToldUntilThePlayerClosesIt) {
+    enterWithAutosave("module_c");
+    game->setDialogUnderWay(true);
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+    game->setDialogUnderWay(false);
+    EXPECT_CALL(engine.guiModule().guis(), get(_, _)).Times(AnyNumber());
+    EXPECT_CALL(engine.guiModule().guis(), get(StartsWith("credits"), _))
+        .WillOnce(Invoke([this](const std::string &name, std::function<void(gui::IGUI &)> preload) {
+            return screens->get(name, std::move(preload));
+        }));
+    EXPECT_CALL(engine.resourceModule().twoDas(), get("credits"))
+        .WillOnce(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().columns({"name"}).row({"1"}).build())));
+    game->startCreditSequence(false, "");
+    ASSERT_EQ(InputClass::Menu, game->inputClass());
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+    game->handle(input::Event::newKeyDown(input::KeyEvent(true, input::KeyCode::Return, 0, false)));
+    game->showMessagePopup("Another message");
+    play();
+    EXPECT_THAT(shownMessage(), HasSubstr("Another message"));
+    game->closeMessagePopup();
+    play();
+    ASSERT_THAT(shownMessage(), HasSubstr("Autosave"));
+
+    // Another module takes the screen, box and all; its own autosave is not due.
+    ASSERT_TRUE(game->loadModule("module_d"));
+    ASSERT_FALSE(game->isMessageBoxUp());
+    play();
+    EXPECT_THAT(shownMessage(), HasSubstr("Autosave"));
+}
+
+// Another save leaves the autosave as old as it was, so its failure is still
+// told, and told again when a screen takes the box away. A later autosave makes
+// it good, also while the box is up.
+TEST_P(AutosaveFailureFixture, onlyALaterAutosaveMakesAFailedOneGood) {
+    enterWithAutosave("module_c");
+    game->setDialogUnderWay(true);
+    writeFails = false;
+    const auto save = [this](SaveKind kind) {
+        game->requestSave({kind, 5, "Another save"});
+        play();
+        ASSERT_EQ(kind, game->lastSaveResult()->kind);
+        ASSERT_TRUE(game->lastSaveResult()->durable);
+    };
+    save(SaveKind::Manual);
+    save(SaveKind::Quick);
+    save(SaveKind::Developer);
+    game->setDialogUnderWay(false);
+    play();
+    ASSERT_THAT(shownMessage(), HasSubstr("Autosave"));
+
+    save(SaveKind::Developer);
+    ASSERT_TRUE(game->loadModule("module_d"));
+    play();
+    ASSERT_THAT(shownMessage(), HasSubstr("Autosave"));
+
+    save(SaveKind::Auto);
+    ASSERT_TRUE(game->loadModule("module_c"));
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+}
+
+// Nothing is told of an autosave that was made, its cleanup done or not, of one
+// that a later autosave made good, or of one that failed in a game since left.
+TEST_P(AutosaveFailureFixture, nothingIsToldOfAnAutosaveMadeOrMadeGoodOrOfAGameLeft) {
+    writeFails = false;
+    enterWithAutosave("module_c");
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+    cleanupPending = true;
+    autosaveFromScript();
+    EXPECT_EQ(SaveStatus::DurableSuccessCleanupPending, game->lastSaveResult()->status);
+    EXPECT_FALSE(game->isMessageBoxUp());
+
+    writeFails = true;
+    enterWithAutosave("module_d");
+    writeFails = false;
+    autosaveFromScript();
+    EXPECT_FALSE(game->isMessageBoxUp());
+
+    writeFails = true;
+    enterWithAutosave("module_c");
+    ASSERT_TRUE(game->loadGame(slot));
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    BothGames,
+    AutosaveFailureFixture,
+    ::testing::Values(GameID::KotOR, GameID::TSL),
+    [](const ::testing::TestParamInfo<GameID> &info) {
+        return info.param == GameID::TSL ? "TSL" : "KotOR";
+    });
 
 INSTANTIATE_TEST_SUITE_P(
     BothGames,
