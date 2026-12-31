@@ -312,6 +312,7 @@ void Placeable::loadAppearance() {
     auto walkmesh = _services.resource.walkmeshes.get(modelName, ResType::Pwk);
     if (walkmesh) {
         _walkmesh = sceneGraph.newWalkmesh(walkmesh);
+        _walkmesh->setUser(*this);
     }
 }
 

@@ -513,3 +513,47 @@ TEST(AreaGround, a_voice_goes_round_a_placeable_indoors) {
     ground.addPlaceable(kLocker, {5.0f, 8.0f, 0.0f});
     EXPECT_EQ(-2, ground.voiceLost());
 }
+
+// A line that meets a placeable's wall knows whose it is.
+
+TEST(AreaGround, a_placeable_is_not_hidden_by_its_own_walls) {
+    Ground ground;
+    const glm::vec3 place {5.0f, 8.0f, 0.0f};
+    const glm::vec3 before {2.0f, 8.0f, 0.0f};
+    const glm::vec3 behind {7.0f, 8.0f, 0.0f};
+    auto locker = ground.addPlaceable(kLocker, place);
+    auto other = ground.addPlaceable(kLocker, behind);
+
+    EXPECT_TRUE(ground.canSee(before, place, locker.get()));
+    EXPECT_FALSE(ground.canSee(before, behind, other.get())) << "the first stands before it";
+    EXPECT_FALSE(ground.canSee(before, place));
+}
+
+TEST(AreaGround, a_creature_walks_through_a_placeable_it_is_told_to_ignore) {
+    Ground ground;
+    auto locker = ground.addPlaceable(kLocker, {5.0f, 8.0f, 0.0f});
+    EXPECT_FALSE(ground.canWalk({2.0f, 8.0f, 0.0f}, {8.0f, 8.0f, 0.0f}));
+
+    ground.walker->setIgnoredObject(locker->id());
+    EXPECT_TRUE(ground.canWalk({2.0f, 8.0f, 0.0f}, {8.0f, 8.0f, 0.0f}));
+}
+
+TEST(AreaGround, a_sound_is_muffled_once_by_a_placeable_and_not_by_the_one_it_comes_from) {
+    Ground ground;
+    const glm::vec3 place {5.0f, 8.0f, 0.0f};
+    ground.addPlaceable(kLocker, place);
+
+    EXPECT_FLOAT_EQ(0.4f, ground.muffled({2.0f, 8.0f, 0.0f}, {8.0f, 8.0f, 0.0f})) << "in through one wall and out through another";
+    EXPECT_FLOAT_EQ(0.0f, ground.muffled(place, {8.0f, 8.0f, 0.0f}));
+}
+
+TEST(AreaGround, a_voice_outdoors_loses_nothing_to_one_placeable_and_five_a_metre_between_two) {
+    Ground ground;
+    EXPECT_EQ(0, ground.voiceLost());
+
+    ground.addPlaceable(kLocker, {4.0f, 8.0f, 0.0f});
+    EXPECT_EQ(0, ground.voiceLost());
+
+    ground.addPlaceable(kLocker, {7.0f, 8.0f, 0.0f});
+    EXPECT_EQ(-15, ground.voiceLost());
+}
