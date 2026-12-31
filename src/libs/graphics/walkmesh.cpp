@@ -39,7 +39,7 @@ graphics::AABB Walkmesh::bounds() const {
 }
 
 Raycast Walkmesh::raycast(
-    const std::set<uint32_t> &surfaces,
+    SurfaceSet surfaces,
     const glm::vec3 &origin,
     const glm::vec3 &dir,
     float maxDistance,
@@ -86,7 +86,7 @@ Raycast Walkmesh::raycast(
 }
 
 Raycast Walkmesh::raycastAABB(
-    const std::set<uint32_t> &surfaces,
+    SurfaceSet surfaces,
     const glm::vec3 &origin,
     const glm::vec3 &dir,
     float maxDistance,
@@ -143,7 +143,7 @@ Raycast Walkmesh::raycastAABB(
 }
 
 Raycast Walkmesh::raycastFace(
-    const std::set<uint32_t> &surfaces,
+    SurfaceSet surfaces,
     const Face &face,
     const glm::vec3 &origin,
     const glm::vec3 &dir,
@@ -152,7 +152,7 @@ Raycast Walkmesh::raycastFace(
 
     Raycast result = {0};
 
-    if (!hasSurfaceMaterial(surfaces, face.material)) {
+    if (!surfaces.contains(face.material)) {
         result.fail = RAYCAST_NO_MATERIAL;
         return result;
     }
@@ -212,7 +212,7 @@ static float distanceBetweenSegments2D(const glm::vec2 &a, const glm::vec2 &b, c
                      distanceToSegment2D(d, a, b)});
 }
 
-bool Walkmesh::hasFaceWithin(const std::set<uint32_t> &materials,
+bool Walkmesh::hasFaceWithin(SurfaceSet materials,
                              const glm::vec3 &from,
                              const glm::vec3 &to,
                              float radius,
@@ -221,7 +221,7 @@ bool Walkmesh::hasFaceWithin(const std::set<uint32_t> &materials,
     glm::vec2 p {from};
     glm::vec2 q {to};
     for (size_t index = 0; index < faces.size(); ++index) {
-        if (!hasSurfaceMaterial(materials, this->materials[index])) {
+        if (!materials.contains(this->materials[index])) {
             continue;
         }
         Face face = getFace(static_cast<uint32_t>(index));
@@ -358,7 +358,7 @@ static glm::vec2 levelUnit(const glm::vec2 &vector) {
     return length > 0.0f ? vector / length : glm::vec2(0.0f);
 }
 
-std::optional<Walkmesh::Contact> Walkmesh::sweep(const std::set<uint32_t> &materials,
+std::optional<Walkmesh::Contact> Walkmesh::sweep(SurfaceSet materials,
                                                  const glm::vec3 &from,
                                                  const glm::vec3 &to,
                                                  float radius,
@@ -405,7 +405,7 @@ std::optional<Walkmesh::Contact> Walkmesh::sweep(const std::set<uint32_t> &mater
     // Looks at one face, keeping where the walker first meets it; whether the
     // walker starts over it.
     const auto startsOver = [&](uint32_t index) {
-        if (!hasSurfaceMaterial(materials, this->materials[index])) {
+        if (!materials.contains(this->materials[index])) {
             return false;
         }
         const Face face = getFace(index);
@@ -581,8 +581,8 @@ static boost::container::small_vector<glm::vec2, 9> levelOverlap(const Walkmesh:
     return polygon;
 }
 
-std::optional<Walkmesh::Standing> Walkmesh::standingFace(const std::set<uint32_t> &surfaces, const std::set<uint32_t> &walkable,
-                                                           const glm::vec3 &point, float top, float reach, bool stacked) const {
+std::optional<Walkmesh::Standing> Walkmesh::standingFace(SurfaceSet surfaces, SurfaceSet walkable,
+                                                         const glm::vec3 &point, float top, float reach, bool stacked) const {
     // The normal tested against kLevelCosine is the one the walkmesh holds,
     // as for the raycast that finds the face.
     const float bottom = top - reach;
@@ -598,7 +598,7 @@ std::optional<Walkmesh::Standing> Walkmesh::standingFace(const std::set<uint32_t
     };
     const auto first = meet(top);
     if (!stacked || !first || first->height <= point.z + kFloorHeadroom ||
-        (!hasSurfaceMaterial(walkable, materials[first->face]) && normals[first->face].z < kLevelCosine)) {
+        (!walkable.contains(materials[first->face]) && normals[first->face].z < kLevelCosine)) {
         return first;
     }
     // A floor over the point: the face under it at its level, if any, is the
@@ -607,7 +607,7 @@ std::optional<Walkmesh::Standing> Walkmesh::standingFace(const std::set<uint32_t
     return under && under->height >= point.z - kFloorHeadroom ? under : first;
 }
 
-std::optional<Walkmesh::FaceWalk> Walkmesh::walkFaces(const std::set<uint32_t> &surfaces, const std::set<uint32_t> &walkable,
+std::optional<Walkmesh::FaceWalk> Walkmesh::walkFaces(SurfaceSet surfaces, SurfaceSet walkable,
                                                       const glm::vec3 &from, const glm::vec3 &to, bool stacked) const {
     // The start face is looked for from this high down to as far below.
     static constexpr float kColumnReach = 1000.0f;
@@ -697,10 +697,10 @@ std::optional<Walkmesh::FaceWalk> Walkmesh::walkFaces(const std::set<uint32_t> &
     return std::nullopt;
 }
 
-Walkmesh::FloorNormals Walkmesh::floorNormals(const std::set<uint32_t> &floors) const {
+Walkmesh::FloorNormals Walkmesh::floorNormals(SurfaceSet floors) const {
     FloorNormals result(faces.size());
     for (uint32_t index = 0; index < faces.size(); ++index) {
-        if (!hasSurfaceMaterial(floors, materials[index])) {
+        if (!floors.contains(materials[index])) {
             continue;
         }
         const glm::vec3 normal {cornerNormal(getFace(index))};

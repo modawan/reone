@@ -18,7 +18,7 @@
 #include "reone/game/surfaces.h"
 
 #include "reone/game/twodautil.h"
-#include "reone/graphics/walkmesh.h"
+#include "reone/graphics/surfaceset.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
 
@@ -47,7 +47,7 @@ void Surfaces::init() {
 bool Surfaces::isWalkable(int index) const {
     // A material counts modulo the materials a walkmesh can name; a surface
     // the table has no row for has a blank walk cell.
-    const uint32_t row = static_cast<uint32_t>(index) % graphics::Walkmesh::kSurfaceMaterialCount;
+    const uint32_t row = static_cast<uint32_t>(index) % graphics::SurfaceSet::kCount;
     return row < _surfaces.size() && _surfaces[row].walk != 0;
 }
 
@@ -62,7 +62,7 @@ const Surface &Surfaces::getSurface(int index) const {
 
 std::set<uint32_t> Surfaces::getSurfaceIndices(const std::function<bool(const Surface &)> &pred) const {
     // Only the first rows, one per material a set can name, take part.
-    const size_t count = std::min<size_t>(_surfaces.size(), graphics::Walkmesh::kSurfaceMaterialCount);
+    const size_t count = std::min<size_t>(_surfaces.size(), graphics::SurfaceSet::kCount);
     std::set<uint32_t> result;
     for (size_t i = 0; i < count; ++i) {
         if (pred(_surfaces[i])) {
@@ -93,7 +93,7 @@ static constexpr uint32_t kTriggerSurface = 30;
 
 std::set<uint32_t> Surfaces::getCameraSurfaces() const {
     std::set<uint32_t> result;
-    for (uint32_t material = 0; material < graphics::Walkmesh::kSurfaceMaterialCount; ++material) {
+    for (uint32_t material = 0; material < graphics::SurfaceSet::kCount; ++material) {
         if (material != kTriggerSurface) {
             result.insert(material);
         }

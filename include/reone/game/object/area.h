@@ -58,6 +58,7 @@ class AudioSource;
 namespace graphics {
 
 class AABB;
+class SurfaceSet;
 
 }
 
@@ -1399,7 +1400,7 @@ private:
      * placeable walkmesh lies within radius of a point, between two heights.
      */
     bool hasObjectWallWithin(
-        const std::set<uint32_t> &blocking, const glm::vec3 &point, float radius, float minZ, float maxZ) const;
+        graphics::SurfaceSet blocking, const glm::vec3 &point, float radius, float minZ, float maxZ) const;
     /**
      * Where a creature placed by the area file or a script stands. It keeps
      * its position, set on the ground, when that is walkable, outside every

@@ -100,12 +100,12 @@ public:
     MOCK_METHOD(void, setBlendedModelOrder, (BlendedModelOrder), (override));
     MOCK_METHOD(glm::vec3, windAt, (const glm::vec3 &), (const override));
 
-    MOCK_METHOD(void, setWalkableSurfaces, (std::set<uint32_t>), (override));
-    MOCK_METHOD(void, setWalkcheckSurfaces, (std::set<uint32_t>), (override));
+    MOCK_METHOD(void, setWalkableSurfaces, (graphics::SurfaceSet), (override));
+    MOCK_METHOD(void, setWalkcheckSurfaces, (graphics::SurfaceSet), (override));
     MOCK_METHOD(void, setRoomWalkmeshes, (std::vector<std::shared_ptr<WalkmeshSceneNode>>), (override));
     MOCK_METHOD(void, setRoomTest, (std::weak_ptr<const RoomTest>), (override));
-    MOCK_METHOD(void, setLineOfSightSurfaces, (std::set<uint32_t>), (override));
-    MOCK_METHOD(void, setCameraSurfaces, (std::set<uint32_t>), (override));
+    MOCK_METHOD(void, setLineOfSightSurfaces, (graphics::SurfaceSet), (override));
+    MOCK_METHOD(void, setCameraSurfaces, (graphics::SurfaceSet), (override));
 
     MOCK_METHOD(void, setActiveCamera, (std::shared_ptr<CameraSceneNode>), (override));
 

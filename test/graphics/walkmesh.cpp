@@ -75,7 +75,7 @@ TEST(Walkmesh, should_find_ray_walkmesh_intersection__intersection_from_close) {
     walkmesh.setRootAABB(rootAabb);
 
     // when
-    auto raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(-0.5f, 0.25, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
+    auto raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(-0.5f, 0.25, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
 
     // then
     EXPECT_EQ(RAYCAST_OK, raycast.fail);
@@ -131,7 +131,7 @@ TEST(Walkmesh, should_find_ray_walkmesh_intersection__intersection_from_far) {
     walkmesh.setRootAABB(rootAabb);
 
     // when
-    auto raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(-0.5f, 0.25, 20.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
+    auto raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(-0.5f, 0.25, 20.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
 
     // then
     EXPECT_EQ(RAYCAST_NO_INTERSECTION, raycast.fail);
@@ -185,7 +185,7 @@ TEST(Walkmesh, should_find_ray_walkmesh_intersection__no_intersection) {
     walkmesh.setRootAABB(rootAabb);
 
     // when
-    auto raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(-0.5f, 0.25, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, /*ignoreBackface=*/false);
+    auto raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(-0.5f, 0.25, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f), 10.0f, /*ignoreBackface=*/false);
 
     // then
     EXPECT_EQ(RAYCAST_NO_INTERSECTION, raycast.fail);
@@ -231,14 +231,14 @@ TEST(Walkmesh, should_find_ray_walkmesh_intersection__ignore_backface) {
 
     // When ignoreBackface is false, we should hit the top face first
     // regardless of its orientation (normal is up or down).
-    auto raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
+    auto raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/false);
     EXPECT_EQ(RAYCAST_OK, raycast.fail);
     EXPECT_EQ(1, raycast.face);
     EXPECT_NEAR(1.0f, raycast.distance, 1e-5);
 
     // When ignoreBackface is true, we should ignore the top face and
     // hit the bottom face.
-    raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
+    raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
     EXPECT_EQ(RAYCAST_OK, raycast.fail);
     EXPECT_EQ(0, raycast.face);
     EXPECT_NEAR(2.0f, raycast.distance, 1e-5);
@@ -284,14 +284,14 @@ TEST(Walkmesh, should_find_ray_walkmesh_intersection__multi_level) {
 
     // With both triangles are facing up, we should pick the one
     // closer to the origin.
-    auto raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(0.0f, 0.0f, 1.1f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
+    auto raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(0.0f, 0.0f, 1.1f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
     EXPECT_EQ(RAYCAST_OK, raycast.fail);
     EXPECT_EQ(1, raycast.face);
     EXPECT_NEAR(0.1f, raycast.distance, 1e-5);
 
     // Now move the origin closer to the bottom triangle. Raycast
     // should pick it instead of the top triangle.
-    raycast = walkmesh.raycast(std::set<uint32_t> {0}, glm::vec3(0.0f, 0.0f, 0.2f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
+    raycast = walkmesh.raycast(SurfaceSet {0}, glm::vec3(0.0f, 0.0f, 0.2f), glm::vec3(0.0f, 0.0f, -1.0f), 10.0f, /*ignoreBackface=*/true);
     EXPECT_EQ(RAYCAST_OK, raycast.fail);
     EXPECT_EQ(0, raycast.face);
     EXPECT_NEAR(0.2f, raycast.distance, 1e-5);
@@ -302,9 +302,9 @@ namespace {
 constexpr uint32_t kFloor = 0;
 constexpr uint32_t kWall = 1;
 
-const std::set<uint32_t> kFloors {kFloor};
-const std::set<uint32_t> kWalls {kWall};
-const std::set<uint32_t> kFloorsAndWalls {kFloor, kWall};
+const SurfaceSet kFloors {kFloor};
+const SurfaceSet kWalls {kWall};
+const SurfaceSet kFloorsAndWalls {kFloor, kWall};
 
 // A level floor over the box from (x0, y0) to (x1, y1) at height z, as two
 // faces facing up, the second sharing the first's diagonal.

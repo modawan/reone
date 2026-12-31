@@ -720,7 +720,7 @@ void SceneGraph::renderOpaque(IRenderPass &pass) {
     if (_renderWalkmeshes || _renderTriggers) {
         _graphicsSvc.uniforms.setWalkmesh([this](auto &walkmesh) {
             for (int i = 0; i < kMaxWalkmeshMaterials - 1; ++i) {
-                walkmesh.materials[i] = _walkableSurfaces.count(i) > 0 ? glm::vec4(0.0f, 1.0f, 0.0f, 1.0f) : glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+                walkmesh.materials[i] = _walkableSurfaces.contains(i) ? glm::vec4(0.0f, 1.0f, 0.0f, 1.0f) : glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
             }
             walkmesh.materials[kMaxWalkmeshMaterials - 1] = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f); // triggers
         });
@@ -1216,7 +1216,7 @@ bool SceneGraph::testWalkExcluding(const glm::vec3 &origin, const glm::vec3 &des
 // it first meets a face of one of the surfaces, from either side, within its
 // length; and which face. The tree's boxes pass over what the line misses and
 // what lies beyond the nearest face found.
-static std::optional<float> raycastAABBMesh(const ModelNode::TriangleMesh &mesh, const std::set<uint32_t> &surfaces,
+static std::optional<float> raycastAABBMesh(const ModelNode::TriangleMesh &mesh, SurfaceSet surfaces,
                                             const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, uint32_t &outFace) {
     const auto &faces = mesh.mesh->faces();
     const auto &vertices = mesh.mesh->vertices();
@@ -1246,7 +1246,7 @@ static std::optional<float> raycastAABBMesh(const ModelNode::TriangleMesh &mesh,
             continue;
         }
         const auto &face = faces[faceIndex];
-        if (surfaces.count(face.material) == 0 ||
+        if (!surfaces.contains(face.material) ||
             std::any_of(face.vertices.begin(), face.vertices.end(), [&vertices](uint16_t vertex) {
                 return vertex >= vertices.size();
             })) {
@@ -1404,24 +1404,13 @@ bool SceneGraph::testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, co
     return nearest != std::numeric_limits<float>::max();
 }
 
-void SceneGraph::setWalkableSurfaces(std::set<uint32_t> surfaces) {
-    _walkableSurfaces = std::move(surfaces);
-    updateBlockingSurfaces();
+void SceneGraph::setWalkableSurfaces(SurfaceSet surfaces) {
+    _walkableSurfaces = surfaces;
     _floorStacking.reset();
 }
 
-void SceneGraph::setWalkcheckSurfaces(std::set<uint32_t> surfaces) {
-    _walkcheckSurfaces = std::move(surfaces);
-    updateBlockingSurfaces();
-}
-
-void SceneGraph::updateBlockingSurfaces() {
-    _blockingSurfaces.clear();
-    for (uint32_t material : _walkcheckSurfaces) {
-        if (_walkableSurfaces.count(material) == 0) {
-            _blockingSurfaces.insert(material);
-        }
-    }
+void SceneGraph::setWalkcheckSurfaces(SurfaceSet surfaces) {
+    _walkcheckSurfaces = surfaces;
 }
 
 void SceneGraph::setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) {
@@ -1454,7 +1443,7 @@ const SceneGraph::FloorStacking &SceneGraph::floorStacking() const {
         const Walkmesh &walkmesh = room->walkmesh();
         Floors box {room.get()};
         for (size_t index = 0; index < walkmesh.faces.size(); ++index) {
-            if (!Walkmesh::hasSurfaceMaterial(_walkableSurfaces, walkmesh.materials[index])) {
+            if (!_walkableSurfaces.contains(walkmesh.materials[index])) {
                 continue;
             }
             for (uint32_t vertex : walkmesh.faces[index].indices) {
@@ -1503,8 +1492,8 @@ static constexpr float kRoomSurfaceReach = 1000.0f;
 // walkmesh's own coordinates, stands on (see Walkmesh::standingFace), going
 // down from a height over twice kRoomSurfaceReach; a vertical that meets none
 // is tried once more, shifted 0.001 along the diagonal of x and y.
-static std::optional<Walkmesh::Standing> standingRoomFace(const WalkmeshSceneNode &room, const std::set<uint32_t> &surfaces,
-                                                          const std::set<uint32_t> &walkable, const glm::vec3 &point, float top,
+static std::optional<Walkmesh::Standing> standingRoomFace(const WalkmeshSceneNode &room, SurfaceSet surfaces,
+                                                          SurfaceSet walkable, const glm::vec3 &point, float top,
                                                           bool stacked) {
     static const glm::vec3 kRetryShift {0.001f * glm::normalize(glm::vec3 {1.0f, 1.0f, 0.0f})};
     auto found = room.walkmesh().standingFace(surfaces, walkable, point, top, 2.0f * kRoomSurfaceReach, stacked);
@@ -1545,18 +1534,11 @@ std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 
 }
 
 std::optional<RoomFace> SceneGraph::findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const {
-    static const std::set<uint32_t> kAllSurfaces = [] {
-        std::set<uint32_t> all;
-        for (uint32_t material = 0; material < Walkmesh::kSurfaceMaterialCount; ++material) {
-            all.insert(material);
-        }
-        return all;
-    }();
     const glm::vec3 local {room.absoluteTransformInverse() * glm::vec4(position, 1.0f)};
     const float top = probe == RoomFaceProbe::Locating
                           ? (room.absoluteTransformInverse() * glm::vec4(position + glm::vec3 {0.0f, 0.0f, kRoomSurfaceReach}, 1.0f)).z
                           : kRoomSurfaceReach;
-    const auto standing = standingRoomFace(room, probe == RoomFaceProbe::Any ? kAllSurfaces : _walkcheckSurfaces, _walkableSurfaces, local, top,
+    const auto standing = standingRoomFace(room, probe == RoomFaceProbe::Any ? SurfaceSet::all() : _walkcheckSurfaces, _walkableSurfaces, local, top,
                                            isStacked(room));
     if (!standing) {
         return std::nullopt;
@@ -1686,7 +1668,7 @@ bool SceneGraph::testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, fl
     const float shift = localExit.z - exit.z;
     const float minZ = std::min(entry.z, exit.z) - kBandMargin + shift;
     const float maxZ = std::max(entry.z, exit.z) + height + kBandMargin + shift;
-    return !room->walkmesh().hasFaceWithin(_blockingSurfaces, localExit, localExit, radius, minZ, maxZ);
+    return !room->walkmesh().hasFaceWithin(_walkcheckSurfaces.without(_walkableSurfaces), localExit, localExit, radius, minZ, maxZ);
 }
 
 ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {

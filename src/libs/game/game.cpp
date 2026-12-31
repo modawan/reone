@@ -1299,10 +1299,10 @@ void Game::initLocalServices() {
 }
 
 void Game::setSceneSurfaces() {
-    auto walkable = _services.game.surfaces.getWalkableSurfaces();
-    auto walkcheck = _services.game.surfaces.getWalkcheckSurfaces();
-    auto lineOfSight = _services.game.surfaces.getLineOfSightSurfaces();
-    auto camera = _services.game.surfaces.getCameraSurfaces();
+    const graphics::SurfaceSet walkable(_services.game.surfaces.getWalkableSurfaces());
+    const graphics::SurfaceSet walkcheck(_services.game.surfaces.getWalkcheckSurfaces());
+    const graphics::SurfaceSet lineOfSight(_services.game.surfaces.getLineOfSightSurfaces());
+    const graphics::SurfaceSet camera(_services.game.surfaces.getCameraSurfaces());
     for (auto &name : _services.scene.graphs.sceneNames()) {
         auto &scene = _services.scene.graphs.get(name);
         scene.setWalkableSurfaces(walkable);

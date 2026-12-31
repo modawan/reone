@@ -123,14 +123,6 @@ static constexpr float kSharedObstacleThickness2 = 0.16f;
 // and for each whole metre of obstacle elsewhere.
 static constexpr int kSoundDetourPenalty = 2;
 static constexpr int kSoundWallPenaltyPerMetre = 5;
-// Every surface material, for lines that any face stops.
-static const std::set<uint32_t> kEverySurface = [] {
-    std::set<uint32_t> materials;
-    for (uint32_t material = 0; material < Walkmesh::kSurfaceMaterialCount; ++material) {
-        materials.insert(material);
-    }
-    return materials;
-}();
 
 static constexpr float kMaxCollisionDistance = 8.0f;
 static constexpr float kMaxCollisionDistance2 = kMaxCollisionDistance * kMaxCollisionDistance;
@@ -1571,7 +1563,7 @@ static constexpr uint32_t kTriggerSurfaceMaterial = 30;
 
 // Casts down through a room's walkmesh from a point to twice kRoomSurfaceReach
 // below it, meeting only faces of the given materials seen from above.
-static graphics::Raycast raycastRoomDown(const Room &room, const std::set<uint32_t> &materials, const glm::vec3 &top) {
+static graphics::Raycast raycastRoomDown(const Room &room, SurfaceSet materials, const glm::vec3 &top) {
     auto mesh = room.walkmesh();
     auto localOrigin = glm::vec3(mesh->absoluteTransformInverse() * glm::vec4(top, 1.0f));
     return mesh->walkmesh().raycast(
@@ -1580,15 +1572,7 @@ static graphics::Raycast raycastRoomDown(const Room &room, const std::set<uint32
 
 bool Area::testRoomSurface(const glm::vec2 &point, Collision &outCollision) const {
     // Every surface material but Trigger counts here, walkable or not.
-    static const std::set<uint32_t> surfaces = [] {
-        std::set<uint32_t> all;
-        for (uint32_t material = 0; material < graphics::Walkmesh::kSurfaceMaterialCount; ++material) {
-            if (material != kTriggerSurfaceMaterial) {
-                all.insert(material);
-            }
-        }
-        return all;
-    }();
+    static constexpr SurfaceSet surfaces {SurfaceSet::all().without({kTriggerSurfaceMaterial})};
     std::optional<float> nearest;
     for (const Room *room : _roomOrder) {
         auto mesh = room->walkmesh();
@@ -2427,20 +2411,13 @@ static bool clearsHeights(const Creature &creature, float low, float high) {
 
 // Blocking faces are the non-walkable ones that walking is checked against,
 // in the rooms and in doors and placeables alike.
-static std::set<uint32_t> blockingSurfaces(const ISurfaces &surfaces) {
-    const auto walkable = surfaces.getWalkableSurfaces();
-    std::set<uint32_t> blocking;
-    for (uint32_t material : surfaces.getWalkcheckSurfaces()) {
-        if (walkable.count(material) == 0) {
-            blocking.insert(material);
-        }
-    }
-    return blocking;
+static SurfaceSet blockingSurfaces(const ISurfaces &surfaces) {
+    return SurfaceSet(surfaces.getWalkcheckSurfaces()).without(SurfaceSet(surfaces.getWalkableSurfaces()));
 }
 
 // Whether an enabled walkmesh has a blocking face within radius of the level
 // segment between two points, between two heights.
-static bool hasBlockingFaceWithin(const std::shared_ptr<scene::WalkmeshSceneNode> &node, const std::set<uint32_t> &blocking,
+static bool hasBlockingFaceWithin(const std::shared_ptr<scene::WalkmeshSceneNode> &node, SurfaceSet blocking,
                                   const glm::vec3 &from, const glm::vec3 &to, float radius, float minZ, float maxZ) {
     if (!node || !node->isEnabled()) {
         return false;
@@ -2454,7 +2431,7 @@ static bool hasBlockingFaceWithin(const std::shared_ptr<scene::WalkmeshSceneNode
 // Where a walker of the given radius, swept along the level segment between
 // two points, first meets a blocking face of an enabled walkmesh between two
 // heights; the contact's normal in world coordinates.
-static std::optional<graphics::Walkmesh::Contact> sweepWalkmesh(const std::shared_ptr<scene::WalkmeshSceneNode> &node, const std::set<uint32_t> &blocking,
+static std::optional<graphics::Walkmesh::Contact> sweepWalkmesh(const std::shared_ptr<scene::WalkmeshSceneNode> &node, SurfaceSet blocking,
                                                                 const glm::vec3 &from, const glm::vec3 &to, float radius, float minZ, float maxZ) {
     if (!node || !node->isEnabled()) {
         return std::nullopt;
@@ -2471,7 +2448,7 @@ static std::optional<graphics::Walkmesh::Contact> sweepWalkmesh(const std::share
 
 // Whether a wall of a door as it stands lies within radius of the level
 // segment between two points, between two heights.
-static bool hasDoorWallWithin(const Door &door, const std::set<uint32_t> &blocking,
+static bool hasDoorWallWithin(const Door &door, SurfaceSet blocking,
                               const glm::vec3 &from, const glm::vec3 &to, float radius, float minZ, float maxZ) {
     for (const auto &node : {door.walkmeshOpen1(), door.walkmeshOpen2(), door.walkmeshClosed()}) {
         if (hasBlockingFaceWithin(node, blocking, from, to, radius, minZ, maxZ)) {
@@ -2584,7 +2561,7 @@ bool Area::isSafeLocationPoint(const glm::vec3 &point, const Creature &creature)
 }
 
 bool Area::hasObjectWallWithin(
-    const std::set<uint32_t> &blocking, const glm::vec3 &point, float radius, float minZ, float maxZ) const {
+    SurfaceSet blocking, const glm::vec3 &point, float radius, float minZ, float maxZ) const {
     for (const auto &object : _objectsByType.at(ObjectType::Door)) {
         if (hasDoorWallWithin(static_cast<const Door &>(*object), blocking, point, point, radius, minZ, maxZ)) {
             return true;
@@ -3718,7 +3695,7 @@ bool Area::isObjectSeen(const Creature &subject, const Object &object) const {
 
     for (const auto &room : _rooms) {
         const auto &walkmesh = room.second->walkmesh();
-        if (walkmesh && !walkmesh->walkmesh().raycast(kEverySurface, origin, dir, length, /*ignoreBackface=*/false).fail) {
+        if (walkmesh && !walkmesh->walkmesh().raycast(SurfaceSet::all(), origin, dir, length, /*ignoreBackface=*/false).fail) {
             return false;
         }
     }
