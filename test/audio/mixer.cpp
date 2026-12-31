@@ -432,6 +432,51 @@ ALint stateOf(const AudioSource &source) {
 
 } // namespace
 
+// The arbiter has let a sound in before the mixer starts it. One that then
+// fails to start leaves its room: a loop that gave way to it plays again.
+TEST(AudioMixer, sound_that_fails_to_start_leaves_its_room_to_others) {
+    Context openAL;
+    if (!openTestContext(openAL)) {
+        GTEST_SKIP() << "no OpenAL device opens";
+    }
+    AudioOptions options;
+    NiceMock<MockContext> context;
+    bool failing = false;
+    ON_CALL(context, setReverbSend(_, _)).WillByDefault([&failing](AudioSource &, float) {
+        if (failing) {
+            throw std::bad_alloc();
+        }
+    });
+    AudioMixer mixer(options, context);
+    PriorityGroup row;
+    row.maxPlaying = 1;
+    mixer.setPriorityGroups({row});
+    auto loop = mixer.play(silentClip(), AudioType::Sound, 0, 1.0f, true);
+    ASSERT_EQ(AL_PLAYING, stateOf(*loop));
+
+    // As the source is made ready.
+    auto unplayable = std::make_shared<AudioClip>();
+    unplayable->add(AudioClip::Frame {SampleFormat {3, kSilentClipRate, SampleType::Uint8}, ByteBuffer(3)});
+    EXPECT_THROW(mixer.play(unplayable, AudioType::Sound, 0), std::invalid_argument);
+    EXPECT_EQ(AL_PAUSED, stateOf(*loop));
+    mixer.render();
+    EXPECT_EQ(AL_PLAYING, stateOf(*loop));
+
+    // Once it is ready, as the mixer sets it up.
+    failing = true;
+    EXPECT_THROW(mixer.play(silentClip(), AudioType::Sound, 0), std::bad_alloc);
+    failing = false;
+    EXPECT_EQ(AL_PAUSED, stateOf(*loop));
+    mixer.render();
+    EXPECT_EQ(AL_PLAYING, stateOf(*loop));
+
+    // One that starts keeps its room.
+    auto started = mixer.play(silentClip(), AudioType::Sound, 0, 1.0f, true);
+    mixer.render();
+    EXPECT_EQ(AL_PLAYING, stateOf(*started));
+    EXPECT_EQ(AL_PAUSED, stateOf(*loop));
+}
+
 TEST(AudioMixer, source_of_a_clip_being_decoded_counts_as_playing_and_is_heard_once_the_clip_comes) {
     Context openAL;
     if (!openTestContext(openAL)) {
