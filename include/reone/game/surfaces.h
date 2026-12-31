@@ -17,6 +17,8 @@
 
 #pragma once
 
+#include "reone/graphics/surfaceset.h"
+
 #include "surface.h"
 
 namespace reone {
@@ -52,6 +54,8 @@ public:
     virtual std::set<uint32_t> getWalkableSurfaces() const = 0;
     /** The surfaces whose faces are checked when walking: walkcheck cell 1. */
     virtual std::set<uint32_t> getWalkcheckSurfaces() const = 0;
+    /** The surfaces whose faces are walls to a walk, in rooms, doors and placeables alike: checked when walking, and not walkable. */
+    virtual graphics::SurfaceSet getBlockingSurfaces() const = 0;
     /** The surfaces whose faces block line of sight: lineofsight cell 1. */
     virtual std::set<uint32_t> getLineOfSightSurfaces() const = 0;
     /**
@@ -77,6 +81,7 @@ public:
     std::set<uint32_t> getGrassSurfaces() const override;
     std::set<uint32_t> getWalkableSurfaces() const override;
     std::set<uint32_t> getWalkcheckSurfaces() const override;
+    graphics::SurfaceSet getBlockingSurfaces() const override { return _blocking; }
     std::set<uint32_t> getLineOfSightSurfaces() const override;
     std::set<uint32_t> getCameraSurfaces() const override;
 
@@ -84,6 +89,7 @@ private:
     resource::TwoDAs &_twoDas;
 
     std::vector<Surface> _surfaces;
+    graphics::SurfaceSet _blocking;
 
     inline std::set<uint32_t> getSurfaceIndices(const std::function<bool(const Surface &)> &pred) const;
 };

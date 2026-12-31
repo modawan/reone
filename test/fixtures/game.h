@@ -263,6 +263,8 @@ public:
     MOCK_METHOD(std::set<uint32_t>, getGrassSurfaces, (), (const override));
     MOCK_METHOD(std::set<uint32_t>, getWalkableSurfaces, (), (const override));
     MOCK_METHOD(std::set<uint32_t>, getWalkcheckSurfaces, (), (const override));
+    /** Worked out from the two above as the game does, unless a test says otherwise. */
+    MOCK_METHOD(graphics::SurfaceSet, getBlockingSurfaces, (), (const override));
     MOCK_METHOD(std::set<uint32_t>, getLineOfSightSurfaces, (), (const override));
     MOCK_METHOD(std::set<uint32_t>, getCameraSurfaces, (), (const override));
 };

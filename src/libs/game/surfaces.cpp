@@ -18,7 +18,6 @@
 #include "reone/game/surfaces.h"
 
 #include "reone/game/twodautil.h"
-#include "reone/graphics/surfaceset.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/provider/2das.h"
 
@@ -42,6 +41,7 @@ void Surfaces::init() {
         surface.name = surfacemat->getString(row, "name");
         _surfaces.push_back(std::move(surface));
     }
+    _blocking = graphics::SurfaceSet(getWalkcheckSurfaces()).without(graphics::SurfaceSet(getWalkableSurfaces()));
 }
 
 bool Surfaces::isWalkable(int index) const {
