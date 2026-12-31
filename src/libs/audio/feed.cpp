@@ -77,10 +77,13 @@ bool IncrementalFeed::add(AudioSource &source) {
         if (_stopped) {
             return false;
         }
-        _sources.push_back(&source);
+        // Started before the source is listed: were that to fail, the source
+        // would be let go of as one never fed and stay on the list. The
+        // thread waits for the list until this is done.
         if (!_thread.joinable()) {
             _thread = startThread("audiofeed", [this]() { run(); });
         }
+        _sources.push_back(&source);
     }
     _signal->raise();
     return true;
