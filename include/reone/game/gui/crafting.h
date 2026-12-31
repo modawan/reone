@@ -999,6 +999,8 @@ private:
      * joined.
      */
     std::shared_ptr<Item> putBack(const std::shared_ptr<Item> &item);
+    /** TSL: gives the button that opens creation its words, its look and its place. */
+    void showCreateItems();
     /** Opens the creation panel over the screen. */
     void openCreation();
     /** The creation panel closed: with creation all there is, the workbench closes too. */
