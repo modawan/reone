@@ -18,7 +18,10 @@
 #include "reone/resource/provider/walkmeshes.h"
 
 #include "reone/graphics/format/bwmreader.h"
+#include "reone/resource/exception/readfailed.h"
 #include "reone/resource/resources.h"
+#include "reone/system/exception/endofstream.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 
 using namespace reone::graphics;
@@ -35,16 +38,25 @@ void Walkmeshes::clear() {
     _cache.clear();
 }
 
+// A walkmesh no source holds is none: many a room that is only looked at has
+// none. One that is held and cannot be read is not taken for that, as what is
+// walked on, or keeps a closed door closed, would be missing with it.
 std::shared_ptr<Walkmesh> Walkmeshes::get(const std::string &resRef, ResType type) {
     ResourceId id(resRef, type);
     return _cache.get(id, [this, &id](ResourceReads &reads) -> std::shared_ptr<Walkmesh> {
-        auto res = reads.find(_resources, id);
-        if (!res) {
+        if (!reads.locate(_resources, id)) {
             return nullptr;
         }
-        auto bwm = MemoryInputStream(res->data);
+        auto res = _resources.get(id);
+        auto bwm = MemoryInputStream(res.data);
         auto reader = BwmReader(bwm);
-        reader.load();
+        try {
+            reader.load();
+        } catch (const EndOfStreamException &e) {
+            throw ResourceReadException(id, res.source, e.what());
+        } catch (const ValidationException &e) {
+            throw ResourceReadException(id, res.source, e.what());
+        }
         return reader.walkmesh();
     }).value;
 }

@@ -2980,6 +2980,18 @@ struct Game::ModuleLoad {
         game(game) {
     }
 
+    /** What the load is doing, for a report of its failure. */
+    const char *doing() const {
+        switch (stage) {
+        case Stage::Leaving:
+            return "opening it";
+        case Stage::Rooms:
+            return "reading its rooms";
+        default:
+            return "building it";
+        }
+    }
+
     ~ModuleLoad() {
         game._transitionInProgress = false;
         // Equipment read during the load waits for its place in it; none of
@@ -3089,7 +3101,7 @@ bool Game::stepLoad(std::optional<std::chrono::steady_clock::time_point> until) 
             if (!load->screenUp) {
                 throw;
             }
-            error("Failed loading module '" + name + "': " + std::string(e.what()), LogChannel::Loading);
+            error("Failed loading module '" + name + "' while " + load->doing() + ": " + std::string(e.what()), LogChannel::Loading);
             // Source retirement is the commit boundary for an ordinary
             // transition, just as resetGame is for a disk load. Authored or
             // otherwise post-commit failure cannot resurrect the old world;
