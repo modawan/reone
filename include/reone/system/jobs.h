@@ -71,7 +71,9 @@ struct JobRequest {
     /**
      * Jobs to finish first. This one starts only when all of them are done,
      * and is cancelled if any of them is not. A job never waits on a worker
-     * for another job: it is simply not started until then.
+     * for another job: it is simply not started until then. Each has been
+     * handed over before: submit throws for one that has not, or for the job
+     * itself, since nothing would ever finish it.
      */
     std::vector<std::shared_ptr<class Job>> after;
     /**

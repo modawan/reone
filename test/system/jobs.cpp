@@ -562,6 +562,26 @@ TEST(JobService, is_as_it_was_after_it_fails_to_take_a_job_and_takes_it_when_ask
     }
 }
 
+// Nothing would finish what it waits for.
+TEST(JobService, takes_no_job_that_follows_one_never_submitted_or_itself) {
+    JobService jobs;
+    auto before = std::make_shared<JobOf<void>>([](const JobContext &) {});
+    auto job = std::make_shared<JobOf<int>>([](const JobContext &) { return 7; });
+    auto asked = request("job");
+    asked.after = {before};
+    auto itself = request("job");
+    itself.after = {job};
+
+    EXPECT_THROW(jobs.submit(job, asked), std::logic_error);
+    EXPECT_THROW(jobs.submit(job, itself), std::logic_error);
+    EXPECT_EQ((std::array<int, kNumJobPriorities> {}), jobs.stats().pending);
+
+    jobs.submit(before, request("before"));
+    jobs.submit(job, asked);
+    jobs.wait(job);
+    EXPECT_EQ(7, job->value());
+}
+
 // One not handed over again never runs, though the jobs it was to follow do,
 // and nothing is kept of it.
 TEST(JobService, keeps_nothing_of_a_job_it_failed_to_take) {
