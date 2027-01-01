@@ -28,10 +28,21 @@ namespace resource {
 
 class GffReader : boost::noncopyable {
 public:
+    /**
+     * How deep structs may be nested, the root counting as one. Each level is
+     * read by a call within the last, so what a file may ask for has to have
+     * an end. The deepest file known, a saved area, goes ten deep.
+     */
+    static constexpr size_t kMaxNesting = 128;
+
     GffReader(IInputStream &gff) :
         _gff(gff) {
     }
 
+    /**
+     * @throws ValidationException when a struct is inside itself, or structs
+     * are nested more than kMaxNesting deep
+     */
     void load();
 
     std::shared_ptr<Gff> root() const {
@@ -59,6 +70,8 @@ private:
     uint32_t _listIndicesOffset {0};
     int _listIndicesCount {0};
     std::shared_ptr<Gff> _root;
+    /** The structs being read, each inside the one before it. */
+    std::vector<int> _nesting;
 
     std::unique_ptr<Gff> readStruct(int idx);
     Gff::Field readField(int idx);
