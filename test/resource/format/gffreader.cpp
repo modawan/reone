@@ -19,6 +19,7 @@
 
 #include "reone/resource/format/gffreader.h"
 #include "reone/system/binarywriter.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stringbuilder.h"
 
@@ -26,6 +27,47 @@
 
 using namespace reone;
 using namespace reone::resource;
+
+// A GFF whose structs have one field each, which holds the structs numbered,
+// as a struct or as a list, or a number for a struct that holds none.
+static std::string nestedGff(Gff::FieldType type, const std::vector<std::vector<uint32_t>> &held) {
+    const auto count = static_cast<uint32_t>(held.size());
+    const uint32_t labels = 56 + 24 * count;
+    std::vector<uint32_t> words {
+        56, count, 56 + 12 * count, count, labels, 1, labels + 16, 0, labels + 16, 0, labels + 16, 0};
+    for (uint32_t i = 0; i < count; ++i) {
+        words.insert(words.end(), {0, i, 1});
+    }
+    std::vector<uint32_t> lists;
+    for (const auto &structs : held) {
+        const bool list = type == Gff::FieldType::List;
+        const auto fieldType = structs.empty() ? Gff::FieldType::Byte : type;
+        const auto offset = static_cast<uint32_t>(4 * lists.size());
+        words.insert(words.end(), {static_cast<uint32_t>(fieldType), 0, structs.empty() ? 0 : list ? offset : structs[0]});
+        lists.push_back(static_cast<uint32_t>(structs.size()));
+        lists.insert(lists.end(), structs.begin(), structs.end());
+    }
+    words.insert(words.end(), {0x656e6f, 0, 0, 0}); // label
+    words.insert(words.end(), lists.begin(), lists.end());
+    return "RES V3.2" + std::string(reinterpret_cast<const char *>(words.data()), 4 * words.size());
+}
+
+static std::shared_ptr<Gff> readGff(std::string bytes) {
+    auto stream = MemoryInputStream(bytes);
+    auto reader = GffReader(stream);
+    reader.load();
+    return reader.root();
+}
+
+// Why a GFF is refused, or nothing when it is read.
+static std::string refusal(std::string bytes) {
+    try {
+        readGff(std::move(bytes));
+    } catch (const ValidationException &e) {
+        return e.what();
+    }
+    return "";
+}
 
 TEST(GffReader, should_read_gff) {
     // given
@@ -274,4 +316,60 @@ TEST(GffReader, should_treat_retail_invalid_offset_as_empty_list) {
     ASSERT_TRUE(reader.root());
     ASSERT_EQ(1, reader.root()->fields().size());
     EXPECT_TRUE(reader.root()->getList("EmptyList").empty());
+}
+
+// It is refused as soon as it is come to again: reading it over to the limit
+// on nesting would hold that many copies of all that is before it.
+TEST(GffReader, should_refuse_a_struct_inside_itself_when_it_is_come_to_again) {
+    for (auto type : {Gff::FieldType::Struct, Gff::FieldType::List}) {
+        EXPECT_EQ("GFF struct 0 is inside itself", refusal(nestedGff(type, {{0}})));
+        EXPECT_EQ("GFF struct 1 is inside itself", refusal(nestedGff(type, {{1}, {1}})));
+        EXPECT_EQ("GFF struct 0 is inside itself", refusal(nestedGff(type, {{1}, {2}, {0}})));
+    }
+}
+
+TEST(GffReader, should_read_a_file_after_the_same_reader_refused_one) {
+    auto file = nestedGff(Gff::FieldType::Struct, {{1}, {1}, {}});
+    const auto mended = nestedGff(Gff::FieldType::Struct, {{1}, {2}, {}});
+    ASSERT_EQ(file.size(), mended.size());
+    MemoryInputStream stream(file);
+    GffReader reader(stream);
+    EXPECT_THROW(reader.load(), ValidationException);
+
+    std::copy(mended.begin(), mended.end(), file.begin());
+    stream.seek(0, SeekOrigin::Begin);
+
+    EXPECT_NO_THROW(reader.load());
+}
+
+TEST(GffReader, should_read_a_struct_held_twice) {
+    auto gff = readGff(nestedGff(Gff::FieldType::List, {{1, 2, 1}, {2}, {}}));
+
+    auto list = gff->getList("one");
+    ASSERT_EQ(3, list.size());
+    EXPECT_EQ(1, list[0]->getList("one").size());
+    EXPECT_EQ(1, list[2]->getList("one").size());
+}
+
+// On a thread of its own, whose stack is smaller than the main thread's.
+TEST(GffReader, should_read_structs_nested_to_the_limit_and_no_deeper) {
+    std::vector<std::vector<uint32_t>> held;
+    for (uint32_t i = 1; i < GffReader::kMaxNesting; ++i) {
+        held.push_back({i});
+    }
+    held.push_back({});
+    const auto deepest = nestedGff(Gff::FieldType::Struct, held);
+    held.back() = {static_cast<uint32_t>(held.size())};
+    held.push_back({});
+    const auto deeper = nestedGff(Gff::FieldType::Struct, held);
+
+    std::thread reader([&]() {
+        size_t depth = 1;
+        for (auto gff = readGff(deepest); !gff->fields()[0].children.empty(); gff = gff->fields()[0].children[0]) {
+            ++depth;
+        }
+        EXPECT_EQ(GffReader::kMaxNesting, depth);
+        EXPECT_NE("", refusal(deeper));
+    });
+    reader.join();
 }

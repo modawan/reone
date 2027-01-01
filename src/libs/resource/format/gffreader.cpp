@@ -29,6 +29,9 @@ namespace reone {
 namespace resource {
 
 void GffReader::load() {
+    // A load that was refused leaves what it had come to.
+    _nesting.clear();
+
     std::string signature = _gff.readString(8);
 
     _structOffset = _gff.readUint32();
@@ -49,6 +52,14 @@ void GffReader::load() {
 }
 
 std::unique_ptr<Gff> GffReader::readStruct(int idx) {
+    if (std::find(_nesting.begin(), _nesting.end(), idx) != _nesting.end()) {
+        throw ValidationException("GFF struct " + std::to_string(idx) + " is inside itself");
+    }
+    if (_nesting.size() == kMaxNesting) {
+        throw ValidationException("GFF structs are nested more than " + std::to_string(kMaxNesting) + " deep");
+    }
+    _nesting.push_back(idx);
+
     _gff.seek(_structOffset + 12ll * idx);
 
     uint32_t type = _gff.readUint32();
@@ -66,6 +77,7 @@ std::unique_ptr<Gff> GffReader::readStruct(int idx) {
         }
     }
 
+    _nesting.pop_back();
     return std::make_unique<Gff>(type, std::move(fields));
 }
 
