@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "reone/resource/director.h"
 #include "reone/resource/format/gffwriter.h"
 #include "reone/resource/gff.h"
 
@@ -59,6 +60,20 @@ inline std::vector<ArchiveRes> withArea(std::vector<ArchiveRes> resources) {
     auto structure = structuralModule("area");
     resources.insert(resources.end(), structure.begin(), structure.end());
     return resources;
+}
+
+/** Enters a module as the game does: prepared first, then put in place of the one being left. */
+inline void enterModule(resource::IResourceDirector &director, const std::string &name) {
+    director.commitModuleLoad(director.prepareModuleLoad(name, director.committedSaveWorkingState()));
+}
+
+/** Loads a save as the game does: read first, then put in place of the one in use. */
+inline void loadSave(resource::IResourceDirector &director,
+                     const std::filesystem::path &gamePath,
+                     const std::string &slot) {
+    auto directory = gamePath / "saves" / slot;
+    director.commitGameLoad(director.prepareGameLoad(
+        resource::SaveSlotDescriptor {directory, directory / "savegame.sav"}));
 }
 
 } // namespace test

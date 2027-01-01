@@ -49,6 +49,7 @@ using testing::NiceMock;
 namespace {
 
 using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
 using reone::test::withArea;
 using reone::test::writeErf;
 using reone::test::writeRim;
@@ -217,7 +218,7 @@ TEST_F(ArchiveValidationDirectorTest, an_absent_optional_archive_is_not_fatal) {
         director->init();
     }
 
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_NO_THROW(enterModule(*director, "foo"));
     EXPECT_EQ("base", find("probe"));
     EXPECT_TRUE(has("from_static")) << "an absent optional family is not a failed load";
 }
@@ -237,7 +238,7 @@ TEST_F(ArchiveValidationDirectorTest, a_corrupt_resource_image_fails_the_load_im
         director->init();
     }
 
-    EXPECT_THROW(director->onModuleLoad("foo"), ValidationException)
+    EXPECT_THROW(enterModule(*director, "foo"), ValidationException)
         << "an unreadable container must fail the load, not a later lookup";
 }
 
@@ -257,10 +258,10 @@ TEST_F(ArchiveValidationDirectorTest, a_corrupt_encapsulated_archive_fails_the_l
         director->init();
     }
 
-    EXPECT_THROW(director->onModuleLoad("foo"), ValidationException);
+    EXPECT_THROW(enterModule(*director, "foo"), ValidationException);
 }
 
-TEST_F(ArchiveValidationDirectorTest, rolls_back_what_the_failed_load_had_already_mounted) {
+TEST_F(ArchiveValidationDirectorTest, a_load_that_fails_partway_mounts_nothing_in_the_game) {
     TmpDir game("reone_test_validation_rollback");
     TmpDir cwd("reone_test_validation_rollback_cwd");
     makeInstallation(game, cwd);
@@ -281,9 +282,9 @@ TEST_F(ArchiveValidationDirectorTest, rolls_back_what_the_failed_load_had_alread
     }
     auto globals = _count();
 
-    EXPECT_THROW(director->onModuleLoad("foo"), ValidationException);
+    EXPECT_THROW(enterModule(*director, "foo"), ValidationException);
 
-    EXPECT_FALSE(has("from_area")) << "sources mounted before the failure must be taken back";
+    EXPECT_FALSE(has("from_area")) << "sources opened before the failure must not reach the game";
     EXPECT_FALSE(has("from_adx"));
     EXPECT_FALSE(has("probe"));
     EXPECT_EQ(globals, _count()) << "nothing of the failed module may remain";
@@ -308,7 +309,7 @@ TEST_F(ArchiveValidationDirectorTest, repeating_a_failed_load_leaves_the_same_st
     auto globals = _count();
 
     for (int attempt = 0; attempt < 3; ++attempt) {
-        EXPECT_THROW(director->onModuleLoad("foo"), ValidationException) << "attempt " << attempt;
+        EXPECT_THROW(enterModule(*director, "foo"), ValidationException) << "attempt " << attempt;
         EXPECT_EQ(globals, _count()) << "attempt " << attempt;
         EXPECT_FALSE(has("from_area")) << "attempt " << attempt;
     }
@@ -334,14 +335,15 @@ TEST_F(ArchiveValidationDirectorTest, a_valid_module_loads_cleanly_after_a_failu
         director->init();
     }
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     auto sourcesForBar = _count();
     EXPECT_EQ("good base", find("probe"));
 
-    EXPECT_THROW(director->onModuleLoad("foo"), ValidationException);
-    EXPECT_FALSE(has("probe")) << "the previous module was retired before the attempt";
+    EXPECT_THROW(enterModule(*director, "foo"), ValidationException);
+    EXPECT_EQ("good base", find("probe")) << "the module being left stays whole";
+    EXPECT_EQ(sourcesForBar, _count());
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     EXPECT_EQ("good base", find("probe"));
     EXPECT_TRUE(has("bar_static"));
     EXPECT_FALSE(has("from_area")) << "nothing of the failed module survived into this one";

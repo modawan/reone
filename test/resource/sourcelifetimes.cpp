@@ -50,6 +50,8 @@ using testing::NiceMock;
 namespace {
 
 using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
+using reone::test::loadSave;
 using reone::test::withArea;
 using reone::test::writeErf;
 using reone::test::writeRim;
@@ -443,6 +445,8 @@ public:
         _rejectedName(std::move(rejectedName)) {
     }
 
+    void setRejectedName(std::string name) { _rejectedName = std::move(name); }
+
     void clear() override { _backend->clear(); }
     void clearOwner(ResourceOwner owner) override { _backend->clearOwner(owner); }
     ResourceMountToken mountToken() const override { return _backend->mountToken(); }
@@ -610,18 +614,18 @@ TEST_F(SourceLifetimeDirectorTest, a_save_working_state_is_replaced_when_another
         director->init();
     }
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ("from a", working(*director, "common"));
     EXPECT_EQ("from a", working(*director, "a_only"));
     EXPECT_EQ("loose from a", metadata(*director, "loose_a"));
 
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
     EXPECT_EQ("from b", working(*director, "common"));
     EXPECT_EQ("from b", working(*director, "b_only"));
     EXPECT_EQ("<not found>", working(*director, "a_only"));
     EXPECT_EQ("<not found>", metadata(*director, "loose_a"));
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ("from a", working(*director, "common"));
     EXPECT_EQ("from a", working(*director, "a_only"));
     EXPECT_EQ("<not found>", working(*director, "b_only"));
@@ -666,12 +670,12 @@ TEST_F(SourceLifetimeDirectorTest, only_a_committed_save_retires_decoded_cache_e
     ASSERT_TRUE(beforeCommit);
     EXPECT_EQ(beforeCommit, gffs.get("cacheprobe", ResType::Res));
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     auto afterCommit = gffs.get("cacheprobe", ResType::Res);
     ASSERT_TRUE(afterCommit);
     EXPECT_NE(beforeCommit, afterCommit);
 
-    EXPECT_THROW(director->onGameLoad("slot_broken"), ResourceNotFoundException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_broken"), ResourceNotFoundException);
     EXPECT_EQ(afterCommit, gffs.get("cacheprobe", ResType::Res));
 }
 
@@ -687,15 +691,15 @@ TEST_F(SourceLifetimeDirectorTest, loading_the_same_save_twice_accumulates_nothi
         director->init();
     }
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     auto after = _count();
     auto common = working(*director, "common");
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ(after, _count());
     EXPECT_EQ(common, working(*director, "common"));
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ(after, _count());
     EXPECT_EQ(common, working(*director, "common"));
 }
@@ -715,21 +719,21 @@ TEST_F(SourceLifetimeDirectorTest, an_invalid_incoming_save_leaves_the_active_se
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     auto globals = _count();
 
-    EXPECT_THROW(director->onGameLoad("slot_broken"), ResourceNotFoundException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_broken"), ResourceNotFoundException);
     EXPECT_EQ("<not found>", metadata(*director, "loose_broken"));
     EXPECT_EQ("from a", working(*director, "a_only"));
 
     // Repeating the failed load starts from the same state and ends in it.
     auto afterFailure = _count();
-    EXPECT_THROW(director->onGameLoad("slot_broken"), ResourceNotFoundException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_broken"), ResourceNotFoundException);
     EXPECT_EQ(afterFailure, _count());
     EXPECT_EQ("<not found>", metadata(*director, "loose_broken"));
 
     // And a good slot still loads afterwards.
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
     EXPECT_EQ("from b", working(*director, "common"));
     EXPECT_EQ(globals, _count());
 }
@@ -809,31 +813,31 @@ TEST_F(SourceLifetimeDirectorTest, a_transition_leaves_nothing_of_the_previous_m
         }
     };
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     expectOnlyA();
     auto sourcesForA = _count();
 
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     expectOnlyB();
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     expectOnlyA();
     EXPECT_EQ(sourcesForA, _count()) << "re-entering a module must not accumulate sources";
 
     // split -> MOD -> split.
-    director->onModuleLoad("c");
+    enterModule(*director, "c");
     expectOnlyC();
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     expectOnlyA();
     EXPECT_EQ(sourcesForA, _count());
 
     // MOD -> split -> MOD.
-    director->onModuleLoad("c");
+    enterModule(*director, "c");
     auto sourcesForC = _count();
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     expectOnlyB();
-    director->onModuleLoad("c");
+    enterModule(*director, "c");
     expectOnlyC();
     EXPECT_EQ(sourcesForC, _count());
 }
@@ -850,14 +854,14 @@ TEST_F(SourceLifetimeDirectorTest, loading_the_same_module_twice_accumulates_not
         director->init();
     }
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     auto after = _count();
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ(after, _count());
     EXPECT_EQ("a base", find("probe"));
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ(after, _count());
     EXPECT_EQ("a base", find("probe"));
 }
@@ -875,11 +879,11 @@ TEST_F(SourceLifetimeDirectorTest, a_module_transition_does_not_unload_the_save)
         director->init();
     }
 
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("a");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "a");
     EXPECT_EQ("from a", working(*director, "a_only"));
 
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     EXPECT_EQ("from a", working(*director, "a_only"));
     EXPECT_EQ("from a", working(*director, "common"));
 }
@@ -897,10 +901,10 @@ TEST_F(SourceLifetimeDirectorTest, replacing_the_save_does_not_disturb_the_activ
         director->init();
     }
 
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("a");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "a");
 
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
     EXPECT_TRUE(has("a_static")) << "the module's sources are not the save's to retire";
     EXPECT_TRUE(has("a_area"));
     EXPECT_EQ("a base", find("probe"));
@@ -932,17 +936,17 @@ TEST_F(SourceLifetimeDirectorTest, the_staged_module_state_goes_with_the_module)
         director->init();
     }
 
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("a");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "a");
     EXPECT_EQ("staged a", find("probe"));
     EXPECT_TRUE(has("staged_only"));
 
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     EXPECT_EQ("disk b", find("probe"));
     EXPECT_FALSE(has("staged_only")) << "the previous module's state is not the new module's";
 
     // The save working state remains active, so returning restores the same state.
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("staged a", find("probe"));
     EXPECT_TRUE(has("staged_only"));
 }
@@ -953,7 +957,8 @@ TEST_F(SourceLifetimeDirectorTest, the_staged_module_state_goes_with_the_module)
  * A module load that throws partway through leaves none of itself mounted.
  *
  * The staged archive is the failure point because a staged blob is read
- * eagerly. It is also the latest phase there is: the adjunct images are already mounted when it runs.
+ * eagerly. It is also the latest phase there is: the adjunct images are
+ * already open when it runs.
  */
 TEST_F(SourceLifetimeDirectorTest, a_module_that_fails_partway_leaves_none_of_itself_behind) {
     TmpDir game("reone_test_lifetime_module_failure");
@@ -979,31 +984,66 @@ TEST_F(SourceLifetimeDirectorTest, a_module_that_fails_partway_leaves_none_of_it
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("good");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "good");
     auto beforeAttempt = _count();
     EXPECT_TRUE(has("probe"));
 
-    EXPECT_THROW(director->onModuleLoad("broken"), ValidationException);
+    EXPECT_THROW(enterModule(*director, "broken"), ValidationException);
 
-    EXPECT_FALSE(has("broken_area")) << "sources mounted before the failure must be taken back";
+    EXPECT_FALSE(has("broken_area")) << "sources opened before the failure must not reach the game";
     EXPECT_FALSE(has("broken_adx"));
-    EXPECT_FALSE(has("probe")) << "the previous module was retired before the attempt began";
+    EXPECT_EQ("good", find("probe")) << "the module being left stays whole";
+    EXPECT_EQ(beforeAttempt, _count());
 
     // Failing again starts from, and ends in, the same state.
-    auto afterFailure = _count();
-    EXPECT_THROW(director->onModuleLoad("broken"), ValidationException);
-    EXPECT_EQ(afterFailure, _count());
+    EXPECT_THROW(enterModule(*director, "broken"), ValidationException);
+    EXPECT_EQ(beforeAttempt, _count());
     EXPECT_FALSE(has("broken_area"));
 
     // A good module still loads afterwards, with nothing of the failed one.
-    director->onModuleLoad("good");
+    enterModule(*director, "good");
     EXPECT_EQ("good", find("probe"));
     EXPECT_FALSE(has("broken_area"));
     EXPECT_EQ(beforeAttempt, _count());
 }
 
-TEST_F(SourceLifetimeDirectorTest, a_non_exception_required_failure_rolls_back_the_new_module) {
+/// Preparation has read everything by then, so nothing is known to fail here.
+/// Should it, the module being left is gone and half of the next is no module.
+TEST_F(SourceLifetimeDirectorTest, a_commit_that_fails_partway_leaves_nothing_of_either_module) {
+    TmpDir game("reone_test_lifetime_commit_failure");
+    TmpDir cwd("reone_test_lifetime_commit_failure_cwd");
+    makeInstallation(game, cwd);
+
+    auto modules = game.path / "modules";
+    writeRim(modules / "old.rim", withArea({{"old_base", ResType::Txt, "old"}}));
+    writeRim(modules / "next.rim", withArea({{"next_base", ResType::Txt, "base"}}));
+    writeRim(modules / "next_s.rim", {{"next_static", ResType::Txt, "static"}});
+    auto rejecting = std::make_unique<RejectingResources>(std::move(_resources), "");
+    auto &resources = *rejecting;
+    _resources = std::move(rejecting);
+
+    auto director = makeDirector(game.path);
+    {
+        CwdGuard guard(cwd.path);
+        director->init();
+    }
+    auto globals = _count();
+    enterModule(*director, "old");
+    auto prepared = director->prepareModuleLoad("next", nullptr);
+
+    resources.setRejectedName("next.rim");
+    EXPECT_THROW(director->commitModuleLoad(std::move(prepared)), std::runtime_error);
+    EXPECT_EQ(globals, _count());
+    EXPECT_FALSE(has("old_base"));
+    EXPECT_FALSE(has("next_static")) << "what was mounted before the failure is taken back";
+
+    resources.setRejectedName("");
+    enterModule(*director, "next");
+    EXPECT_EQ("base", find("next_base"));
+}
+
+TEST_F(SourceLifetimeDirectorTest, a_non_exception_required_failure_refuses_the_module) {
     TmpDir game("reone_test_lifetime_required_result_failure");
     TmpDir cwd("reone_test_lifetime_required_result_failure_cwd");
     makeInstallation(game, cwd);
@@ -1022,9 +1062,9 @@ TEST_F(SourceLifetimeDirectorTest, a_non_exception_required_failure_rolls_back_t
     }
     auto globalCount = _count();
 
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_THROW(enterModule(*director, "foo"), ResourceNotFoundException);
     EXPECT_EQ(globalCount, _count());
-    EXPECT_FALSE(has("foo_area")) << "an adjunct mounted before the required failure is rolled back";
+    EXPECT_FALSE(has("foo_area")) << "an adjunct opened before the required failure does not reach the game";
     EXPECT_FALSE(has("foo_base")) << "an ordinary active image is not the CURRENTGAME recovery route";
     EXPECT_FALSE(has("foo_static"));
 }
@@ -1052,15 +1092,15 @@ TEST_F(SourceLifetimeDirectorTest, a_required_failure_can_recover_through_active
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_NO_THROW(enterModule(*director, "foo"));
     EXPECT_EQ("saved state", find("recovered"));
     EXPECT_TRUE(has("foo_area")) << "the recovered module transaction is committed";
     EXPECT_FALSE(has("foo_static"));
 }
 
-TEST_F(SourceLifetimeDirectorTest, no_primary_with_discoverable_sidecars_rolls_back_everything) {
+TEST_F(SourceLifetimeDirectorTest, a_module_with_sidecars_and_no_primary_is_refused) {
     TmpDir game("reone_test_lifetime_no_primary_sidecars");
     TmpDir cwd("reone_test_lifetime_no_primary_sidecars_cwd");
     makeInstallation(game, cwd);
@@ -1077,7 +1117,7 @@ TEST_F(SourceLifetimeDirectorTest, no_primary_with_discoverable_sidecars_rolls_b
     }
     auto globalCount = _count();
 
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_THROW(enterModule(*director, "foo"), ResourceNotFoundException);
     EXPECT_EQ(globalCount, _count());
     EXPECT_FALSE(has("foo_area"));
     EXPECT_FALSE(has("foo_static"));
@@ -1100,14 +1140,14 @@ TEST_F(SourceLifetimeDirectorTest, a_best_effort_failure_does_not_fail_the_modul
         director->init();
     }
 
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_NO_THROW(enterModule(*director, "foo"));
     EXPECT_EQ("base", find("foo_base"));
     EXPECT_FALSE(has("foo_dialogue"));
 }
-/// The same rollback for an unreadable archive on disk. An archive is found
-/// unusable as it is mounted, so the load fails here; archivevalidation covers
-/// that contract itself.
-TEST_F(SourceLifetimeDirectorTest, a_corrupt_archive_on_disk_rolls_back_the_module) {
+/// The same for an unreadable archive on disk. An archive is found unusable
+/// as it is opened, so the load fails here; archivevalidation covers that
+/// contract itself.
+TEST_F(SourceLifetimeDirectorTest, a_corrupt_archive_on_disk_refuses_the_module) {
     TmpDir game("reone_test_lifetime_corrupt_disk");
     TmpDir cwd("reone_test_lifetime_corrupt_disk_cwd");
     makeInstallation(game, cwd);
@@ -1126,7 +1166,7 @@ TEST_F(SourceLifetimeDirectorTest, a_corrupt_archive_on_disk_rolls_back_the_modu
     }
     auto globals = _count();
 
-    EXPECT_THROW(director->onModuleLoad("broken"), ValidationException);
+    EXPECT_THROW(enterModule(*director, "broken"), ValidationException);
 
     EXPECT_FALSE(has("broken_area"));
     EXPECT_FALSE(has("broken_adx"));
@@ -1150,7 +1190,7 @@ TEST_F(SourceLifetimeDirectorTest, an_absent_optional_source_is_not_a_failure) {
         director->init();
     }
 
-    EXPECT_NO_THROW(director->onModuleLoad("lonely"));
+    EXPECT_NO_THROW(enterModule(*director, "lonely"));
     EXPECT_EQ("base", find("probe"));
     EXPECT_TRUE(has("static_only")) << "a missing optional family does not roll back a good one";
 }
@@ -1172,28 +1212,28 @@ TEST_F(SourceLifetimeDirectorTest, nwm_state_is_replaced_across_nwm_and_ordinary
     { CwdGuard guard(cwd.path); director->init(); }
     auto globals = _count();
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("nwm a", find("probe"));
     EXPECT_EQ(globals + 1, _count());
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     EXPECT_EQ("nwm b", find("probe"));
     EXPECT_FALSE(has("a_only"));
     EXPECT_EQ(globals + 1, _count());
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("nwm a", find("probe"));
     EXPECT_FALSE(has("b_only"));
     EXPECT_EQ(globals + 1, _count());
-    director->onModuleLoad("ordinary");
+    enterModule(*director, "ordinary");
     EXPECT_EQ("ordinary", find("probe"));
     EXPECT_FALSE(has("a_only"));
     EXPECT_EQ(globals + 1, _count());
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("nwm a", find("probe"));
     EXPECT_FALSE(has("ordinary_only"));
     EXPECT_EQ(globals + 1, _count());
 }
 
-TEST_F(SourceLifetimeDirectorTest, a_corrupt_selected_nwm_rolls_back_without_restoring_old_state) {
+TEST_F(SourceLifetimeDirectorTest, a_corrupt_selected_nwm_leaves_the_module_being_left_whole) {
     TmpDir game("reone_test_lifetime_nwm_corrupt");
     TmpDir cwd("reone_test_lifetime_nwm_corrupt_cwd");
     makeInstallation(game, cwd);
@@ -1203,12 +1243,12 @@ TEST_F(SourceLifetimeDirectorTest, a_corrupt_selected_nwm_rolls_back_without_res
     writeFile(nwm / "broken.nwm", "not an erf");
     auto director = makeDirector(game.path);
     { CwdGuard guard(cwd.path); director->init(); }
-    auto globals = _count();
-    director->onModuleLoad("good");
+    enterModule(*director, "good");
     ASSERT_TRUE(has("good_only"));
-    EXPECT_THROW(director->onModuleLoad("broken"), ValidationException);
-    EXPECT_FALSE(has("good_only"));
-    EXPECT_EQ(globals, _count());
+    auto before = _count();
+    EXPECT_THROW(enterModule(*director, "broken"), ValidationException);
+    EXPECT_TRUE(has("good_only"));
+    EXPECT_EQ(before, _count());
 }
 
 /// K1 is not activated, so its sources are unplaced. Ownership is generic and
@@ -1231,17 +1271,17 @@ TEST_F(K1SourceLifetimeTest, retires_module_sources_on_the_activated_path) {
         director->init();
     }
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("a base", find("probe"));
     EXPECT_TRUE(has("a_static"));
     auto sourcesForA = _count();
 
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     EXPECT_EQ("b base", find("probe"));
     EXPECT_FALSE(has("a_base"));
     EXPECT_FALSE(has("a_static")) << "the activated stack is retired by owner too";
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("a base", find("probe"));
     EXPECT_EQ(sourcesForA, _count());
 }
@@ -1258,10 +1298,10 @@ TEST_F(K1SourceLifetimeTest, replaces_save_working_state_on_the_activated_path) 
         director->init();
     }
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ("from a", working(*director, "a_only"));
 
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
     EXPECT_EQ("from b", working(*director, "common"));
     EXPECT_EQ("<not found>", working(*director, "a_only"));
 }

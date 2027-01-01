@@ -46,6 +46,8 @@ using testing::NiceMock;
 namespace {
 
 using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
+using reone::test::loadSave;
 using reone::test::withArea;
 using reone::test::writeErf;
 using reone::test::writeRim;
@@ -357,7 +359,7 @@ TEST_F(ResourceDirectorLookup, should_mount_module_locations_over_global_and_cle
         director->init();
     }
 
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     // K1 is activated, so the buckets decide. A loose override file outranks
     // every module source, and the MOD branch suppresses the static image and
@@ -368,7 +370,7 @@ TEST_F(ResourceDirectorLookup, should_mount_module_locations_over_global_and_cle
     EXPECT_FALSE(_resources.find(ResourceId("rims_only", ResType::Txt)))
         << "the MOD branch suppresses the static image";
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
 
     EXPECT_EQ("override", find("m")) << "previous module containers must be dropped on transition";
     EXPECT_FALSE(_resources.find(ResourceId("rim_only", ResType::Txt)));
@@ -406,16 +408,16 @@ TEST_F(ResourceDirectorLookup, should_keep_save_session_explicit_and_load_module
         director->init();
     }
 
-    director->onGameLoad("000001");
+    loadSave(*director, game.path, "000001");
 
     // Loose slot metadata and archive working state have distinct explicit routes.
     EXPECT_EQ("save folder", dataOf(director->findSaveMetadata(ResourceId("loose", ResType::Txt))));
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
 
     EXPECT_EQ("save module", find("bar_res")) << "module archive nested in savegame.sav must beat disk modules";
 
-    director->onGameLoad("000002");
+    loadSave(*director, game.path, "000002");
 
     EXPECT_EQ("second folder", dataOf(director->findSaveMetadata(ResourceId("loose", ResType::Txt))));
 
@@ -430,5 +432,5 @@ TEST_F(ResourceDirectorLookup, should_throw_when_save_slot_is_missing) {
 
     auto director = makeDirector(game.path);
 
-    EXPECT_THROW(director->onGameLoad("nosuchslot"), ResourceNotFoundException);
+    EXPECT_THROW(loadSave(*director, game.path, "nosuchslot"), ResourceNotFoundException);
 }

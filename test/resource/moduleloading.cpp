@@ -66,7 +66,9 @@ using testing::Return;
 namespace {
 
 using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
 using reone::test::gffBlob;
+using reone::test::loadSave;
 using reone::test::structuralModule;
 using reone::test::withArea;
 using reone::test::writeErf;
@@ -236,7 +238,7 @@ TEST_F(K2ModuleLoadingTest, resolves_global_and_module_sources_in_raw_lookup_ord
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("override", find("loose")) << "a loose directory outranks every archive";
     EXPECT_EQ("patch", find("class1")) << "class 1 outranks a module resource image";
@@ -264,7 +266,7 @@ TEST_F(K2ModuleLoadingTest, prefers_the_adx_image_then_the_area_image_over_the_m
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("adx image", find("shared")) << "_adx is mounted after _a inside the image bucket";
     EXPECT_EQ("area image", find("a_vs_mod")) << "an adjunct image outranks the class-2 module archive";
@@ -285,7 +287,7 @@ TEST_F(K2ModuleLoadingTest, suppresses_the_static_and_dialogue_sources_when_a_mo
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("mod", find("from_mod"));
     EXPECT_FALSE(has("from_static")) << "the MOD branch suppresses _s";
@@ -311,7 +313,7 @@ TEST_F(K2ModuleLoadingTest, mounts_the_static_and_dialogue_sources_in_the_split_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("rim", find("from_rim"));
     EXPECT_EQ("static", find("from_static"));
@@ -339,7 +341,7 @@ TEST_F(K2ModuleLoadingTest, mounts_localization_from_the_module_and_lips_locatio
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("module loc", find("from_module_loc"));
     EXPECT_EQ("lips loc", find("from_lips_loc"));
@@ -366,8 +368,8 @@ TEST_F(K2ModuleLoadingTest, prefers_the_staged_image_over_the_staged_archive) {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     // The image wins selection, so the active table takes its image form. The
     // archive existing alongside it must not turn the active table into class 2.
@@ -392,8 +394,8 @@ TEST_F(K2ModuleLoadingTest, mounts_the_staged_archive_when_no_staged_image_exist
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("staged archive", find("state"))
         << "the active table is mounted last, so it wins its bucket against the disk archive";
@@ -415,7 +417,7 @@ TEST_F(K2ModuleLoadingTest, keeps_loose_metadata_separate_from_outer_working_sta
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
+    loadSave(*director, game.path, "000001");
 
     // The two save surfaces are explicit, so a shared id is not rank-resolved.
     EXPECT_EQ("save folder", dataOf(director->findSaveMetadata(ResourceId("loose", ResType::Txt))));
@@ -444,8 +446,8 @@ TEST_F(K2ModuleLoadingTest, ignores_staged_state_for_a_module_the_save_table_exc
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("disk rim", find("state")) << "an excluded module may not be entered from saved state";
 }
@@ -470,8 +472,8 @@ TEST_F(K2ModuleLoadingTest, includes_a_module_the_save_table_does_not_mention) {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("staged archive", find("state"));
 }
@@ -576,15 +578,15 @@ TEST_F(K2ModuleLoadingTest, drops_the_previous_module_sources_on_a_transition) {
         director->init();
     }
 
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("foo", find("shared"));
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     EXPECT_EQ("bar", find("shared"));
     EXPECT_FALSE(has("foo_only")) << "sources of the previous module must not survive a transition";
 
     // A module already visited must load identically the second time.
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("foo", find("shared"));
     EXPECT_TRUE(has("foo_only"));
 }
@@ -638,8 +640,8 @@ TEST_F(K2ModuleLoadingTest, mounts_every_odyssey_source_into_one_placed_order) {
         CwdGuard guard(cwd.path);
         EXPECT_NO_THROW(director->init());
     }
-    EXPECT_NO_THROW(director->onGameLoad("000001"));
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_NO_THROW(loadSave(*director, game.path, "000001"));
+    EXPECT_NO_THROW(enterModule(*director, "foo"));
 
     EXPECT_EQ("patch", find("p"));
     EXPECT_EQ("global lips", find("g"));
@@ -782,7 +784,7 @@ TEST_F(K2ModuleLoadingTest, live_primary_selection_uses_package_order_not_global
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("live1", find("primary"));
 }
@@ -810,7 +812,7 @@ TEST_F(K2ModuleLoadingTest, preserves_the_game_specific_modules_versus_live_prim
             CwdGuard guard(cwd.path);
             director->init();
         }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
 
         EXPECT_EQ(gameId == GameID::KotOR ? "ordinary" : "live", find("primary"));
     }
@@ -827,7 +829,7 @@ TEST_F(K2ModuleLoadingTest, activates_the_default_nwm_root_directly_for_both_gam
                  withArea({{"nwm_only", ResType::Txt, "nwm"}}));
         auto director = makeDirector(game.path, {}, gameId);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("nwm_only"));
         _resources->clearOwner(ResourceOwner::ActiveModuleState);
         EXPECT_FALSE(has("nwm_only")) << "NWM must use the active-state owner";
@@ -853,7 +855,7 @@ TEST_F(K2ModuleLoadingTest, nwm_precedes_every_unsaved_disk_primary) {
         roots.livePackages[0] = live.path;
         auto director = makeDirector(game.path, roots, gameId);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("primary"));
     }
 }
@@ -868,7 +870,7 @@ TEST_F(K2ModuleLoadingTest, nwm_sidecars_without_a_nwm_primary_do_not_activate) 
     writeRim(nwm / "foo_s.rim", {{"static_sidecar", ResType::Txt, "static"}});
     auto director = makeDirector(game.path);
     { CwdGuard guard(cwd.path); director->init(); }
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_THROW(enterModule(*director, "foo"), ResourceNotFoundException);
     EXPECT_FALSE(has("sidecar"));
     EXPECT_FALSE(has("static_sidecar"));
 }
@@ -885,7 +887,7 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "modules"}});
         auto director = makeDirector(game.path);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("modules", find("primary"));
         EXPECT_FALSE(has("stray_area"));
         EXPECT_FALSE(has("stray_adx"));
@@ -904,7 +906,7 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         writeRim(nwm / "foo_adx.rim", {{"stray_adx", ResType::Txt, "nwm"}});
         auto director = makeDirector(game.path);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("primary"));
         EXPECT_FALSE(has("stray_area"));
         EXPECT_FALSE(has("stray_adx"));
@@ -925,7 +927,7 @@ TEST_F(K2ModuleLoadingTest, live_module_roots_cannot_supply_rims_adjuncts) {
     roots.livePackages[0] = live.path;
     auto director = makeDirector(game.path, roots);
     { CwdGuard guard(cwd.path); director->init(); }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("live", find("primary"));
     EXPECT_FALSE(has("stray_area"));
     EXPECT_FALSE(has("stray_adx"));
@@ -945,7 +947,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_roots_cannot_supply_rims_adjuncts)
     roots.k2OverrideRoots = {configured.path};
     auto director = makeDirector(game.path, roots);
     { CwdGuard guard(cwd.path); director->init(); }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("base", find("primary"));
     EXPECT_FALSE(has("stray_area"));
     EXPECT_FALSE(has("stray_adx"));
@@ -997,18 +999,18 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("localized static", find("static"));
     EXPECT_EQ("subscribed dialogue", find("dialogue"));
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     EXPECT_EQ("base", find("base_mod"));
     EXPECT_EQ("localized", find("localized_mod"));
     EXPECT_EQ("subscribed", find("subscribed_mod"));
     EXPECT_EQ("subscribed", find("mod_collision"));
 
-    director->onModuleLoad("baz");
+    enterModule(*director, "baz");
     EXPECT_EQ("base", find("base_lips"));
     EXPECT_EQ("localized", find("localized_lips"));
     EXPECT_EQ("subscribed", find("subscribed_lips"));
@@ -1119,7 +1121,7 @@ TEST_F(K2ModuleLoadingTest, prepared_module_is_private_until_exact_plan_commit) 
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     ASSERT_EQ("old_marker", find("old_marker"));
     ASSERT_FALSE(has("next_marker"));
 
@@ -1153,14 +1155,14 @@ TEST_F(K2ModuleLoadingTest, module_is_prepared_from_what_was_captured_whatever_t
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     auto input = director->captureModulePreparation("next", nullptr);
 
     // The game moves on to another module, and then everything the capture
     // was taken from goes: the director, and every source the game had
     // mounted.
-    director->onModuleLoad("other");
+    enterModule(*director, "other");
     ASSERT_EQ("other_marker", find("other_marker"));
     director.reset();
     _resources->clear();
@@ -1194,7 +1196,7 @@ TEST_F(K2ModuleLoadingTest, commit_refuses_a_module_prepared_before_the_sources_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     auto prepared = director->prepareModuleLoad("next", nullptr);
     EXPECT_FALSE(director->isPreparationStale(*prepared, nullptr));
@@ -1257,7 +1259,7 @@ TEST_F(K2ModuleLoadingTest, leaving_the_outgoing_modules_sources_does_not_make_a
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     auto prepared = director->prepareModuleLoad("next", nullptr);
 
     // The destination was prepared as though the module being left were
@@ -1321,17 +1323,17 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     options.workers = 1;
     JobService jobs(options);
     OpensOnLeaving releaseOnLeaving {release};
-    auto held = submitJob(jobs, {}, [&](const JobContext &) {
-        started.open();
-        release.wait();
-    });
-    started.wait();
     auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
     {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
+    auto held = submitJob(jobs, {}, [&](const JobContext &) {
+        started.open();
+        release.wait();
+    });
+    started.wait();
 
     // The module is asked for, then another, then the module again: each
     // request lets go of the one before it.
@@ -1350,7 +1352,7 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     ASSERT_TRUE(prepared);
     EXPECT_FALSE(last->poll());
     EXPECT_EQ(2u, jobs.stats().cancelled);
-    EXPECT_EQ(2u, jobs.stats().done);
+    EXPECT_EQ(3u, jobs.stats().done) << "the first module, the held job and the last request";
     director->commitModuleLoad(std::move(prepared));
     EXPECT_EQ("next_marker", find("next_marker"));
     EXPECT_FALSE(has("third_marker"));
@@ -1411,7 +1413,7 @@ TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publi
     source->add(instances, bytes(gffBlob("GIT ", *Gff::Builder().build())));
     auto *read = source.get();
     OpensOnLeaving releaseOnLeaving {read->release};
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     static_cast<Resources &>(*_resources).add(std::move(source), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
 
     auto first = director->beginModulePreparation("next", nullptr);
@@ -1450,9 +1452,7 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
     TmpDir cwd("reone_test_refused_cwd");
     makeInstallation(game, cwd);
 
-    auto modules = game.path / "modules";
-    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
-    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
 
     test::Gate started;
     test::Gate release;
@@ -1474,7 +1474,6 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
 
     _clock.now = 1000000;
     auto refused = director->beginModulePreparation("next", nullptr);
@@ -1546,9 +1545,7 @@ TEST_F(K2ModuleLoadingTest, preparation_that_loses_the_room_it_saw_is_timed_from
     TmpDir cwd("reone_test_room_taken_cwd");
     makeInstallation(game, cwd);
 
-    auto modules = game.path / "modules";
-    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
-    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
 
     JobServiceOptions options;
     options.workers = 1;
@@ -1559,7 +1556,6 @@ TEST_F(K2ModuleLoadingTest, preparation_that_loses_the_room_it_saw_is_timed_from
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
 
     _clock.now = 1000000;
     auto refused = director->beginModulePreparation("next", nullptr);
@@ -1594,12 +1590,13 @@ TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
+    const auto doneBefore = jobs.stats().done;
 
     auto prepared = director->prepareModuleLoad("next", nullptr);
 
     ASSERT_TRUE(prepared);
-    EXPECT_EQ(1u, jobs.stats().done);
+    EXPECT_EQ(doneBefore + 1, jobs.stats().done);
     EXPECT_TRUE(prepared->structurallyValidated());
     EXPECT_EQ("nextarea", prepared->moduleIfo()->getString("Mod_Entry_Area"));
     EXPECT_EQ("old_marker", find("old_marker"));
@@ -1614,7 +1611,7 @@ TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_
     EXPECT_EQ("next_marker", find("next_marker"));
 }
 
-TEST_F(K2ModuleLoadingTest, prepared_module_sources_rank_as_a_fresh_mount_ranks_them) {
+TEST_F(K2ModuleLoadingTest, module_sources_are_looked_up_in_the_order_they_were_prepared_in) {
     TmpDir game("reone_test_prepared_rank");
     TmpDir cwd("reone_test_prepared_rank_cwd");
     makeInstallation(game, cwd);
@@ -1628,28 +1625,19 @@ TEST_F(K2ModuleLoadingTest, prepared_module_sources_rank_as_a_fresh_mount_ranks_
     writeRim(modules / "foo.rim", image);
     writeRim(modules / "foo_s.rim", {{"shared", ResType::Txt, "static"}});
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF, {{"shared", ResType::Txt, "dialogue"}});
-    writeRim(modules / "other.rim", structuralModule("otherarea"));
 
     auto director = makeDirector(game.path);
     {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    auto holders = [this]() {
-        std::vector<std::filesystem::path> paths;
-        for (const auto &source : _resources->explain(ResourceId("shared", ResType::Txt))) {
-            paths.push_back(source.path);
-        }
-        return paths;
-    };
+    enterModule(*director, "foo");
 
-    director->onModuleLoad("foo");
-    const auto mountedFresh = holders();
-    director->onModuleLoad("other");
-    director->commitModuleLoad(director->prepareModuleLoad("foo", nullptr));
-
-    ASSERT_EQ(3u, mountedFresh.size());
-    EXPECT_EQ(mountedFresh, holders());
+    std::vector<std::filesystem::path> holders;
+    for (const auto &source : _resources->explain(ResourceId("shared", ResType::Txt))) {
+        holders.push_back(source.path.filename());
+    }
+    EXPECT_THAT(holders, testing::ElementsAre("foo.rim", "foo_s.rim", "foo_dlg.erf"));
 }
 
 TEST_F(K2ModuleLoadingTest, module_is_prepared_on_the_calling_thread_when_the_workers_refuse_it) {
@@ -1696,7 +1684,7 @@ TEST_F(K2ModuleLoadingTest, what_preparing_on_a_worker_threw_reaches_the_caller_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     EXPECT_THROW(
         (void)director->prepareModuleLoad("broken", nullptr),
@@ -1728,7 +1716,7 @@ TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untou
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     EXPECT_THROW(
         (void)director->prepareModuleLoad("broken", nullptr),
@@ -1776,7 +1764,7 @@ TEST_F(K2ModuleLoadingTest, room_models_of_a_module_being_prepared_are_read_ahea
         CwdGuard guard(cwd.path);
         director.init();
     }
-    director.onModuleLoad("old");
+    enterModule(director, "old");
 
     auto prepared = director.beginModulePreparation("next", nullptr)->wait();
     ASSERT_TRUE(prepared);

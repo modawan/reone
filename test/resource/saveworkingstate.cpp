@@ -72,6 +72,8 @@ public:
 namespace {
 
 using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
+using reone::test::loadSave;
 using reone::test::withArea;
 using reone::test::writeErf;
 using reone::test::writeRim;
@@ -1090,17 +1092,17 @@ TEST_P(SaveWorkingStateDirectorTest, replaces_complete_working_state_and_round_t
     auto director = makeDirector(game.path);
     init(*director, cwd);
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     auto firstA = director->saveWorkingResourceIds();
     EXPECT_EQ("a", working(*director, "common"));
     EXPECT_EQ("a", working(*director, "a_only"));
 
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
     EXPECT_EQ("b", working(*director, "common"));
     EXPECT_EQ("<not found>", working(*director, "a_only"));
     EXPECT_EQ("b", working(*director, "b_only"));
 
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ(firstA, director->saveWorkingResourceIds());
     EXPECT_EQ("a", working(*director, "common"));
     EXPECT_EQ("a", working(*director, "a_only"));
@@ -1117,9 +1119,9 @@ TEST_P(SaveWorkingStateDirectorTest, missing_archive_before_commit_leaves_a_acti
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
-    EXPECT_THROW(director->onGameLoad("slot_b"), ResourceNotFoundException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_b"), ResourceNotFoundException);
     EXPECT_EQ("a", working(*director, "a_only"));
     EXPECT_EQ("<not found>", metadata(*director, "b_only"));
 }
@@ -1135,9 +1137,9 @@ TEST_P(SaveWorkingStateDirectorTest, malformed_archive_before_commit_leaves_a_ac
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
-    EXPECT_THROW(director->onGameLoad("slot_b"), ValidationException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_b"), ValidationException);
     EXPECT_EQ("a", working(*director, "a_only"));
     EXPECT_EQ("<not found>", metadata(*director, "b_only"));
 }
@@ -1153,9 +1155,9 @@ TEST_P(SaveWorkingStateDirectorTest, truncated_payload_before_commit_leaves_a_ac
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
-    EXPECT_THROW(director->onGameLoad("slot_b"), ValidationException);
+    EXPECT_THROW(loadSave(*director, game.path, "slot_b"), ValidationException);
     EXPECT_EQ("a", working(*director, "a_only"));
     EXPECT_EQ("<not found>", working(*director, "b_only"));
 }
@@ -1175,7 +1177,7 @@ TEST_P(SaveWorkingStateDirectorTest, loose_metadata_is_authoritative_over_outer_
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
     EXPECT_EQ("loose nfo", metadata(*director, "savenfo", ResType::Res));
     EXPECT_EQ("loose globals", metadata(*director, "globalvars", ResType::Res));
@@ -1193,7 +1195,7 @@ TEST_P(SaveWorkingStateDirectorTest, inventory_and_available_npc_use_working_sta
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
     EXPECT_EQ("inventory", working(*director, "inventory", ResType::Res));
     EXPECT_EQ("npc", working(*director, "availnpc5", ResType::Utc));
@@ -1209,8 +1211,8 @@ TEST_P(SaveWorkingStateDirectorTest, current_commit_not_raw_source_recency_decid
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_a");
+    loadSave(*director, game.path, "slot_b");
 
     _resources->addMemERF(
         erfBytes(ErfWriter::FileType::ERF, {{"common", ResType::Txt, "stale raw"}}),
@@ -1230,7 +1232,7 @@ TEST_P(SaveWorkingStateDirectorTest, durable_outer_archive_is_not_a_raw_compatib
     auto director = makeDirector(game.path);
     init(*director, cwd);
     auto before = _sourceCount();
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
 
     EXPECT_EQ(before, _sourceCount());
     EXPECT_EQ("<not found>", raw("working_only"));
@@ -1250,8 +1252,8 @@ TEST_P(SaveWorkingStateDirectorTest, saved_resource_image_wins_saved_archive) {
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("image", raw("state"));
 }
@@ -1268,8 +1270,8 @@ TEST_P(SaveWorkingStateDirectorTest, saved_archive_works_without_saved_resource_
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("archive", raw("state"));
 }
@@ -1283,8 +1285,8 @@ TEST_P(SaveWorkingStateDirectorTest, no_saved_primary_falls_through_to_normal_lo
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("disk", raw("state"));
 }
@@ -1303,15 +1305,15 @@ TEST_P(SaveWorkingStateDirectorTest, module_transitions_do_not_destroy_whole_wor
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("a");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "a");
     EXPECT_EQ("saved a", raw("state"));
 
-    director->onModuleLoad("b");
+    enterModule(*director, "b");
     EXPECT_EQ("disk b", raw("state"));
     EXPECT_EQ("session", working(*director, "session_only"));
 
-    director->onModuleLoad("a");
+    enterModule(*director, "a");
     EXPECT_EQ("saved a", raw("state"));
 }
 
@@ -1327,11 +1329,11 @@ TEST_P(SaveWorkingStateDirectorTest, save_commit_preserves_unrelated_global_and_
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "slot_a");
+    enterModule(*director, "foo");
     ASSERT_EQ("active", raw("active_only"));
 
-    director->onGameLoad("slot_b");
+    loadSave(*director, game.path, "slot_b");
 
     EXPECT_EQ("global", raw("global_only"));
     EXPECT_EQ("active", raw("active_only"));
@@ -1351,7 +1353,7 @@ TEST_P(SaveWorkingStateDirectorTest, enumeration_contains_working_state_not_loos
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     auto ids = director->saveWorkingResourceIds();
 
     EXPECT_EQ(2u, ids.size());
@@ -1377,7 +1379,7 @@ TEST_P(SaveWorkingStateDirectorTest, loaded_session_keeps_no_rename_blocking_slo
          {"availnpc0", ResType::Utc, "npc"}});
     auto director = makeDirector(game.path);
     init(*director, cwd);
-    director->onGameLoad("slot_a");
+    loadSave(*director, game.path, "slot_a");
     EXPECT_EQ("globals", metadata(*director, "globalvars", ResType::Res));
 
     std::filesystem::rename(slot, backup);
