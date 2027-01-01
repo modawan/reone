@@ -46,21 +46,6 @@ enum class SaveSlotPublishCheckpoint {
 using SaveSlotFailureInjector =
     std::function<bool(SaveSlotPublishCheckpoint checkpoint)>;
 
-struct SaveSlotManifestEntry {
-    std::string filename;
-    uintmax_t size {0};
-    std::string digest;
-};
-
-struct SaveSlotManifest {
-    std::vector<SaveSlotManifestEntry> files;
-    size_t outerResourceCount {0};
-    size_t nestedModuleCount {0};
-    resource::ResourceId activeModule;
-    resource::GameID gameId {resource::GameID::KotOR};
-    bool screenshotPresent {false};
-};
-
 struct SaveSlotPackageInput {
     std::shared_ptr<const resource::SaveWorkingState> committedWorkingState;
     /**
@@ -109,7 +94,6 @@ struct SaveSlotPublishResult {
     std::string message;
     std::optional<resource::SaveSlotDescriptor> publishedSlot;
     std::shared_ptr<const resource::SaveWorkingState> committedWorkingState;
-    SaveSlotManifest manifest;
     bool durable {false};
     bool cleanupPending {false};
 

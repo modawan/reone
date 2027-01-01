@@ -489,9 +489,7 @@ TEST(SaveSlotPublisher, publishes_k1_slot_with_deterministic_outer_topology) {
 
     ASSERT_TRUE(result) << result.message;
     EXPECT_FALSE(result.cleanupPending);
-    EXPECT_EQ(result.manifest.gameId, GameID::KotOR);
-    EXPECT_TRUE(result.manifest.screenshotPresent);
-    EXPECT_EQ(result.manifest.nestedModuleCount, 3);
+    EXPECT_EQ(readBytes(target.directory / "Screen.tga"), tga());
     EXPECT_TRUE(result.committedWorkingState->contains({"module_a", ResType::Sav}));
     EXPECT_TRUE(result.committedWorkingState->contains({"module_b", ResType::Sav}));
     EXPECT_TRUE(result.committedWorkingState->contains({"module_c", ResType::Sav}));
@@ -548,7 +546,6 @@ TEST(SaveSlotPublisher, saved_module_parsed_before_is_not_parsed_again_until_it_
 
     auto result = publish(prepared.source, prepared.source);
     ASSERT_TRUE(result) << result.message;
-    EXPECT_EQ(result.manifest.nestedModuleCount, 3);
     EXPECT_EQ(steps, allParsed - 2);
 
     ASSERT_TRUE(publish(storedAnew(moduleBytes("area_a", 10, 20, "inactive-a")), prepared.source));
@@ -564,8 +561,6 @@ TEST(SaveSlotPublisher, publishes_k2_party_repository_topology_without_screensho
     auto result = SaveSlotPublisher().publish(prepared.input(target));
 
     ASSERT_TRUE(result) << result.message;
-    EXPECT_EQ(result.manifest.gameId, GameID::TSL);
-    EXPECT_FALSE(result.manifest.screenshotPresent);
     EXPECT_FALSE(std::filesystem::exists(target.directory / "Screen.tga"));
     EXPECT_TRUE(result.committedWorkingState->contains({"pc", ResType::Utc}));
     EXPECT_TRUE(result.committedWorkingState->contains({"availnpc0", ResType::Utc}));
@@ -1774,22 +1769,27 @@ TEST(SaveSlotPublisher, running_out_of_memory_during_a_save_leaves_a_marker_that
 
 TEST(SaveSlotPublisher, identical_prepared_inputs_package_identical_bytes) {
     PreparedSave prepared;
-    auto first = descriptor(prepared.rootDirectory.path / "deterministic-a");
-    auto second = descriptor(prepared.rootDirectory.path / "deterministic-b");
+    auto slot = [&prepared](const std::string &name) {
+        return descriptor(prepared.rootDirectory.path / name);
+    };
+    // Every file the save is made of, whichever they are.
+    auto published = [](SaveSlotPackageInput input) {
+        input.loosePassthrough.emplace("journal.log", ByteBuffer {'o', 'k'});
+        const auto directory = input.target.directory;
+        auto result = SaveSlotPublisher().publish(std::move(input));
+        EXPECT_TRUE(result) << result.message;
+        std::map<std::string, ByteBuffer> files;
+        for (const auto &entry : std::filesystem::directory_iterator(directory)) {
+            files.emplace(entry.path().filename().string(), readBytes(entry.path()));
+        }
+        return files;
+    };
 
-    auto firstResult = SaveSlotPublisher().publish(prepared.input(first, tga()));
-    auto secondResult = SaveSlotPublisher().publish(prepared.input(second, tga()));
+    auto save = published(prepared.input(slot("save-a"), tga()));
+    EXPECT_EQ(6u, save.size());
+    EXPECT_EQ(save, published(prepared.input(slot("save-b"), tga())));
 
-    ASSERT_TRUE(firstResult) << firstResult.message;
-    ASSERT_TRUE(secondResult) << secondResult.message;
-    EXPECT_EQ(readBytes(first.archive), readBytes(second.archive));
-    EXPECT_EQ(readBytes(first.directory / "GLOBALVARS.res"),
-              readBytes(second.directory / "GLOBALVARS.res"));
-    EXPECT_EQ(firstResult.manifest.files.size(), secondResult.manifest.files.size());
-    for (size_t i = 0; i < firstResult.manifest.files.size(); ++i) {
-        EXPECT_EQ(firstResult.manifest.files[i].filename,
-                  secondResult.manifest.files[i].filename);
-        EXPECT_EQ(firstResult.manifest.files[i].digest,
-                  secondResult.manifest.files[i].digest);
-    }
+    auto autosave = published(prepared.autosave(slot("autosave-a"), playerInfo()));
+    EXPECT_EQ(1u, autosave.count("pifo.ifo"));
+    EXPECT_EQ(autosave, published(prepared.autosave(slot("autosave-b"), playerInfo())));
 }
