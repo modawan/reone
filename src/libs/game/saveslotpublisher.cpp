@@ -88,8 +88,6 @@ struct ExpectedSlot {
     std::optional<ResourceId> activeModule;
     std::string moduleName;
     std::string areaName;
-    resource::GameID gameId {resource::GameID::KotOR};
-    bool screenshotPresent {false};
 };
 
 /** A slot's files, each as it was the one time it was read. */
@@ -98,11 +96,6 @@ struct SlotContents {
     SlotFiles files;
     /** Made of the bytes the slot's archive held. */
     std::shared_ptr<const SaveWorkingState> state;
-};
-
-struct ValidatedSlot {
-    std::shared_ptr<const SaveWorkingState> state;
-    size_t nestedModules {0};
 };
 
 std::set<std::string> activeTargets;
@@ -119,13 +112,6 @@ uint64_t fnv1a(const char *data, size_t size) {
         hash *= 1099511628211ULL;
     }
     return hash;
-}
-
-std::string digest(const ByteBuffer &bytes) {
-    std::ostringstream stream;
-    stream << std::hex << std::setfill('0') << std::setw(16)
-           << fnv1a(bytes.data(), bytes.size());
-    return stream.str();
 }
 
 /** Throws where there is no memory for what is put in, and would otherwise hold a part of it. */
@@ -296,7 +282,7 @@ std::set<ResourceId> readArchiveIds(
     return ids;
 }
 
-size_t validateNestedModule(const ByteBuffer &bytes) {
+void validateNestedModule(const ByteBuffer &bytes) {
     auto ids = readArchiveIds(bytes, std::string("MOD V1.0", 8));
     size_t ifos = 0;
     size_t ares = 0;
@@ -329,7 +315,6 @@ size_t validateNestedModule(const ByteBuffer &bytes) {
     (void)resource::generated::parseIFO(*ifoGff);
     (void)resource::generated::parseARE(*areGff);
     (void)resource::generated::parseGIT(*gitGff);
-    return 1;
 }
 
 void validateTga(const ByteBuffer &bytes) {
@@ -739,8 +724,6 @@ ExpectedSlot compose(const SaveSlotPackageInput &input) {
     }
     expected.moduleName = input.saveWide.moduleName;
     expected.areaName = input.saveWide.areaName;
-    expected.gameId = input.saveWide.gameId;
-    expected.screenshotPresent = input.screenshot.has_value();
     return expected;
 }
 
@@ -799,7 +782,7 @@ SlotContents readSlot(
     return contents;
 }
 
-ValidatedSlot validateSlot(
+std::shared_ptr<const SaveWorkingState> validateSlot(
     const std::filesystem::path &directory,
     const ExpectedSlot *expected = nullptr,
     const std::function<void()> &onStep = nullptr) {
@@ -835,16 +818,14 @@ ValidatedSlot validateSlot(
         }
     }
 
-    size_t nestedModules = 0;
     for (const auto &id : state->resourceIds()) {
         if (id.type != ResType::Sav) {
             continue;
         }
         if (expected && expected->parsedModules.count(id) > 0) {
-            ++nestedModules;
             continue;
         }
-        nestedModules += validateNestedModule(state->find(id)->data);
+        validateNestedModule(state->find(id)->data);
         step();
     }
     std::shared_ptr<Gff> playerInfo;
@@ -979,21 +960,7 @@ ValidatedSlot validateSlot(
                 "Published Mod_NextCharId0 does not descend below reserved party IDs");
         }
     }
-    return {std::move(state), nestedModules};
-}
-
-SaveSlotManifest makeManifest(
-    const ExpectedSlot &expected, size_t nestedModules) {
-    SaveSlotManifest manifest;
-    for (const auto &[name, bytes] : expected.files) {
-        manifest.files.push_back({name, bytes->size(), digest(*bytes)});
-    }
-    manifest.outerResourceCount = expected.outerIds.size();
-    manifest.nestedModuleCount = nestedModules;
-    manifest.activeModule = expected.activeModule.value_or(ResourceId());
-    manifest.gameId = expected.gameId;
-    manifest.screenshotPresent = expected.screenshotPresent;
-    return manifest;
+    return state;
 }
 
 void writeMarker(
@@ -1184,10 +1151,10 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
                 SaveSlotPublishError::RecoveryFailure,
                 "No transaction marker or durable target exists");
         }
-        auto validated = validateSlot(target.directory);
+        auto state = validateSlot(target.directory);
         SaveSlotPublishResult result;
         result.publishedSlot = target;
-        result.committedWorkingState = std::move(validated.state);
+        result.committedWorkingState = std::move(state);
         result.durable = true;
         result.message = "No interrupted transaction was present";
         return result;
@@ -1284,7 +1251,7 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
             // now, or that there is no memory to look at, is not judged: all
             // stays as it is for another try.
             try {
-                state = validateSlot(target.directory).state;
+                state = validateSlot(target.directory);
             } catch (const ReadFailure &) {
                 throw;
             } catch (const std::filesystem::filesystem_error &) {
@@ -1361,7 +1328,7 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target, Recovery
     // does not stays all the same, and the result says why.
     if (!state) {
         try {
-            state = validateSlot(target.directory).state;
+            state = validateSlot(target.directory);
         } catch (const std::exception &e) {
             if (!slotHoldsOldSave && recovery == Recovery::Found) {
                 message += "; it does not pass the check (" + std::string(e.what()) + ")";
@@ -1559,7 +1526,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
                 SaveSlotPublishError::CandidateValidationFailure,
                 "Injected failure before candidate validation");
         }
-        const size_t nestedModules = validateSlot(candidatePath, &expected, input.onStep).nestedModules;
+        validateSlot(candidatePath, &expected, input.onStep);
 
         TransactionMarker marker;
         marker.targetName = targetName;
@@ -1633,7 +1600,6 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         // from here on: what is read now is the last word on the save.
         SaveSlotPublishResult result;
         result.publishedSlot = input.target;
-        result.manifest = makeManifest(expected, nestedModules);
         result.message = "Durable save slot published and reopened";
         try {
             if (input.onStep) {
