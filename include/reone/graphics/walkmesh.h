@@ -291,6 +291,9 @@ public:
         };
     }
 
+    /** The height of a face's plane over a point, for a face that is not upright. */
+    static float planeHeight(const Face &face, const glm::vec2 &point);
+
     /** The box of its faces. */
     graphics::AABB bounds() const;
 

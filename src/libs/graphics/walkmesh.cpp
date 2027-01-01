@@ -521,10 +521,8 @@ std::optional<Walkmesh::Contact> Walkmesh::sweep(SurfaceSet materials,
     return Contact {ContactKind::Edge, clamped(meeting - back), glm::vec3(-unit.y, unit.x, 0.0f)};
 }
 
-// The height of a face's plane over a point; the face is not upright.
-static float planeHeight(const Walkmesh::Face &face, const glm::vec2 &point) {
-    const float distance = -glm::dot(face.normal, face.vertices[0]);
-    return -(face.normal.x * point.x + face.normal.y * point.y + distance) / face.normal.z;
+float Walkmesh::planeHeight(const Face &face, const glm::vec2 &point) {
+    return (glm::dot(face.normal, face.vertices[0]) - (face.normal.x * point.x + face.normal.y * point.y)) / face.normal.z;
 }
 
 // The height of a face's plane at a point over it, edges included.
@@ -537,7 +535,7 @@ static std::optional<float> heightOver(const Walkmesh::Face &face, const glm::ve
     if (!over || face.normal.z == 0.0f) {
         return std::nullopt;
     }
-    return planeHeight(face, point);
+    return Walkmesh::planeHeight(face, point);
 }
 
 // A face's unit normal worked out from its corners, whatever the walkmesh
