@@ -59,6 +59,10 @@ struct ARE;
 
 }
 
+namespace graphics {
+class Walkmesh;
+}
+
 namespace scene {
 class SceneNode;
 class WalkmeshSceneNode;
@@ -78,6 +82,7 @@ class Game;
 class LoadScreenHints;
 class Item;
 class Placeable;
+class Room;
 class Module;
 class SaveLoad;
 class Sound;
@@ -518,6 +523,24 @@ public:
     static void setDoorClosedWalkmesh(Door &door, std::shared_ptr<scene::WalkmeshSceneNode> walkmesh);
     static void loadAreaARE(Area &area, const resource::generated::ARE &are);
     static void loadAreaLayout(Area &area);
+    /**
+     * The surfaces of a floor given to layFloor: what is walked on, which many
+     * mocks of the surfaces take 0 for, and what stops a walk.
+     */
+    static constexpr uint32_t kFloorSurface = 0;
+    static constexpr uint32_t kWallSurface = 1;
+    static void serveFloorSurfaces(MockSurfaces &surfaces);
+    /** The walkmesh of a level floor at height 0 that reaches past everything a test places. */
+    static std::shared_ptr<graphics::Walkmesh> makeFloor();
+    /**
+     * Gives an area that has no room yet one to stand in, as loading its
+     * layout would, and has the surfaces and the scene answer for it. The area
+     * owns the room, which has no model. Where areas share a mocked scene, the
+     * last floor laid answers for all of them. A wall given with the floor
+     * stops a straight walk there (Area::testDirectLine), but neither a step
+     * nor sight, which the mock answers for itself.
+     */
+    static Room &layFloor(Area &area, std::shared_ptr<graphics::Walkmesh> walkmesh = makeFloor());
     static bool isSafeLocationPoint(const Area &area, const glm::vec3 &point, const Creature &creature);
     static void updateReleasedPresentation(Area &area, float dt);
     static glm::vec3 placedCreaturePosition(const Area &area, const glm::vec3 &position, const Creature &creature);

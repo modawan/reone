@@ -37,11 +37,9 @@
 #include "reone/game/object/placeable.h"
 #include "reone/game/party.h"
 #include "reone/game/pathfinder.h"
-#include "reone/game/room.h"
 #include "reone/graphics/walkmesh.h"
 #include "reone/resource/2da.h"
 #include "reone/scene/collision.h"
-#include "reone/scene/node/walkmesh.h"
 
 using namespace reone;
 using namespace reone::game;
@@ -53,22 +51,12 @@ constexpr float kTick = 1.0f / 30.0f;
 constexpr float kHalfLength = 20.0f;
 constexpr float kHalfWidth = 2.0f;
 
-bool overCorridor(const glm::vec3 &position) {
-    return glm::abs(position.x) <= kHalfLength && glm::abs(position.y) <= kHalfWidth;
-}
-
 // A straight corridor, x in [-20, 20] and y in [-2, 2], as one room of the
 // pathfinder's walkmesh.
 void loadCorridor(Pathfinder &pf) {
     graphics::Walkmesh walkmesh;
-    walkmesh.vertices = {
-        glm::vec3(-kHalfLength, -kHalfWidth, 0.0f),
-        glm::vec3(kHalfLength, -kHalfWidth, 0.0f),
-        glm::vec3(kHalfLength, kHalfWidth, 0.0f),
-        glm::vec3(-kHalfLength, kHalfWidth, 0.0f)};
-    walkmesh.faces = {{0, 1, 2}, {0, 2, 3}};
-    walkmesh.materials = {0, 0};
-    std::set<uint32_t> walkable {0};
+    graphics::addFloor(walkmesh, {-kHalfLength, -kHalfWidth}, {kHalfLength, kHalfWidth}, 0.0f, TestGameModule::kFloorSurface);
+    std::set<uint32_t> walkable {TestGameModule::kFloorSurface};
     uniwalkLoadRoom(pf.uni, walkmesh, walkable);
     uniwalkFinalize(pf.uni);
     pf.paths.resize(64);
@@ -81,33 +69,31 @@ std::shared_ptr<resource::TwoDA> creatureSpeeds() {
     return std::shared_ptr<resource::TwoDA>(builder.build());
 }
 
-// The player character in the corridor. The scene's room walkmesh covers the
-// corridor only, so a creature cannot step off it.
+// What the area has where the pathfinder has its corridor.
+struct Corridor {
+    /** An upright wall between two points. */
+    struct Wall {
+        glm::vec2 from;
+        glm::vec2 to;
+    };
+    std::optional<Wall> wall {};
+    /** How far to either side the floor goes, which may be past where the pathfinder's ground ends. */
+    float halfWidth {kHalfWidth};
+};
+
+// The player character in the corridor.
 struct CorridorFixture {
     TestEngine engine;
     NiceMock<scene::MockSceneGraph> sceneGraph;
-    Room room {"corridor", glm::vec3(0.0f), nullptr, nullptr};
-    std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    std::shared_ptr<scene::WalkmeshSceneNode> roomNode;
     StubConsole console;
     std::unique_ptr<Game> game;
     std::shared_ptr<Area> area;
     std::shared_ptr<Creature> pc;
 
-    CorridorFixture() {
+    explicit CorridorFixture(const Corridor &corridor = {}) {
         engine.init();
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sceneGraph));
-        roomNode = std::make_shared<scene::WalkmeshSceneNode>(
-            roomWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-        roomNode->setUser(room);
-        ON_CALL(sceneGraph, findRoomWalkmesh(_))
-            .WillByDefault(Invoke([this](const glm::vec3 &position) -> std::shared_ptr<scene::WalkmeshSceneNode> {
-                return overCorridor(position) ? roomNode : nullptr;
-            }));
-        ON_CALL(sceneGraph, findRoomFace(_, _, _))
-            .WillByDefault(Return(std::optional<scene::RoomFace>(scene::RoomFace {0, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)})));
-        ON_CALL(dynamic_cast<MockSurfaces &>(engine.services().game.surfaces), isWalkable(_)).WillByDefault(Return(true));
         ON_CALL(engine.resourceModule().twoDas(), get("creaturespeed"))
             .WillByDefault(Return(creatureSpeeds()));
         game = std::make_unique<Game>(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
@@ -115,6 +101,13 @@ struct CorridorFixture {
         // runs its path-failure script.
         game->initLocalServices();
         area = game->newArea();
+        graphics::Walkmesh room;
+        graphics::addFloor(room, {-kHalfLength, -corridor.halfWidth}, {kHalfLength, corridor.halfWidth}, 0.0f, TestGameModule::kFloorSurface);
+        if (corridor.wall) {
+            static constexpr float kWallHeight = 3.0f; // arbitrary, taller than anybody
+            graphics::addWall(room, corridor.wall->from, corridor.wall->to, 0.0f, kWallHeight, TestGameModule::kWallSurface);
+        }
+        TestGameModule::layFloor(*area, graphics::asRoomWalkmesh(room, /*floors=*/2));
         TestGameModule::setActiveModuleArea(*game, area);
         loadCorridor(area->pathfinder());
         pc = spawn(glm::vec3(0.0f));
@@ -253,20 +246,24 @@ TEST(CreatureAvoidance, a_cast_with_no_clear_line_and_no_path_gives_up) {
 // against the edge, where no path can be planned from again. That way counts
 // as blocked, so the leader goes round the other side.
 TEST(CreatureAvoidance, the_way_round_a_companion_keeps_to_the_walkmesh) {
-    CorridorFixture fixture;
+    // The area's floor goes on past the pathfinder's ground, so nothing but the
+    // end of that ground is in the way.
+    CorridorFixture fixture({.halfWidth = 2.0f * kHalfWidth});
     fixture.pc->setPosition(glm::vec3(-10.0f, 0.3f, 0.0f));
     const float bearing = glm::radians(57.0f);
     fixture.addCompanion(glm::vec3(-10.0f + std::cos(bearing), 0.3f + std::sin(bearing), 0.0f));
     auto action = fixture.game->newAction<MoveToPointAction>(glm::vec3(10.0f, 0.3f, 0.0f));
     fixture.pc->addAction(action);
 
+    float widest = 0.0f;
     for (int tick = 0; tick < 30 * 30 && !action->isCompleted(); ++tick) {
         fixture.pc->update(kTick);
+        widest = std::max(widest, glm::abs(fixture.pc->position().y));
     }
 
     EXPECT_TRUE(action->isCompleted());
     EXPECT_GT(fixture.pc->position().x, 8.5f) << "walked past the companion";
-    EXPECT_LE(glm::abs(fixture.pc->position().y), kHalfWidth);
+    EXPECT_LE(widest, kHalfWidth);
 }
 
 // The leader sets out up the corridor with a wall across it at its back and
@@ -276,22 +273,9 @@ TEST(CreatureAvoidance, the_way_round_a_companion_keeps_to_the_walkmesh) {
 // there. Their first legs are tested as the leader's steps will be, by the
 // thin line, so the wall does not block both ways round.
 TEST(CreatureAvoidance, a_leader_with_a_wall_at_its_back_goes_round_a_companion) {
-    constexpr uint32_t kFloorMaterial = 0;
-    constexpr uint32_t kWallMaterial = 1;
     constexpr float kWallX = -10.7f;
-    CorridorFixture fixture;
-    auto &surfaces = dynamic_cast<MockSurfaces &>(fixture.engine.services().game.surfaces);
-    ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
-    ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
-    // An upright wall across the corridor, from the ground to 3 up.
-    graphics::addWall(*fixture.roomWalkmesh, {kWallX, -kHalfWidth}, {kWallX, kHalfWidth}, 0.0f, 3.0f, kWallMaterial);
-    // A walk is settled as one stretch over the room, at ground level.
-    ON_CALL(fixture.sceneGraph, walkRooms(_, _, _, _, _, _))
-        .WillByDefault(Invoke([&fixture](const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool,
-                                         std::vector<scene::RoomStretch> &stretches, scene::Collision &) {
-            stretches.push_back(scene::RoomStretch {fixture.roomNode, 0.0f, graphics::Walkmesh::HeightBand {0.0f, 0.0f}});
-            return scene::RoomWalkEnd::Dest;
-        }));
+    // An upright wall across the corridor.
+    CorridorFixture fixture({.wall = Corridor::Wall {.from = {kWallX, -kHalfWidth}, .to = {kWallX, kHalfWidth}}});
     fixture.pc->setPosition(glm::vec3(-10.0f, 0.0f, 0.0f));
     ASSERT_GT(fixture.pc->position().x - kWallX, fixture.pc->personalSpace()) << "the leader stands clear of the wall";
     fixture.addCompanion(glm::vec3(-8.75f, 0.0f, 0.0f));
@@ -338,22 +322,10 @@ TEST(CreatureAvoidance, the_way_in_from_inside_the_hexagon_is_the_nearest_corner
 // swept test, both are tested as the leader's steps will be, by the thin line,
 // and the leader goes round the open side.
 TEST(CreatureAvoidance, a_leader_walking_close_by_a_wall_goes_round_a_companion_on_the_open_side) {
-    constexpr uint32_t kFloorMaterial = 0;
-    constexpr uint32_t kWallMaterial = 1;
     constexpr float kWallY = 1.0f;
     constexpr float kPathY = 0.8f;
-    CorridorFixture fixture;
-    auto &surfaces = dynamic_cast<MockSurfaces &>(fixture.engine.services().game.surfaces);
-    ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
-    ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
-    // An upright wall along the corridor, from the ground to 3 up.
-    graphics::addWall(*fixture.roomWalkmesh, {-kHalfLength, kWallY}, {kHalfLength, kWallY}, 0.0f, 3.0f, kWallMaterial);
-    ON_CALL(fixture.sceneGraph, walkRooms(_, _, _, _, _, _))
-        .WillByDefault(Invoke([&fixture](const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool,
-                                         std::vector<scene::RoomStretch> &stretches, scene::Collision &) {
-            stretches.push_back(scene::RoomStretch {fixture.roomNode, 0.0f, graphics::Walkmesh::HeightBand {0.0f, 0.0f}});
-            return scene::RoomWalkEnd::Dest;
-        }));
+    // An upright wall along the corridor.
+    CorridorFixture fixture({.wall = Corridor::Wall {.from = {-kHalfLength, kWallY}, .to = {kHalfLength, kWallY}}});
     fixture.pc->setPosition(glm::vec3(-10.0f, kPathY, 0.0f));
     ASSERT_LT(kWallY - kPathY, fixture.pc->personalSpace()) << "the leader walks within its personal space of the wall";
     fixture.addCompanion(glm::vec3(-8.75f, kPathY, 0.0f));

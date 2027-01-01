@@ -69,13 +69,10 @@ void reone::game::TestGameModule::updateReleasedPresentation(Area &area, float d
 
 namespace {
 
-constexpr uint32_t kFloorMaterial = 0;
-constexpr uint32_t kWallMaterial = 1;
-
 // An upright wall across the line y = 0, at x, from y = -2 to 2 and from the
 // ground to 3 up.
 void addWall(graphics::Walkmesh &walkmesh, float x) {
-    graphics::addWall(walkmesh, {x, 2.0f}, {x, -2.0f}, 0.0f, 3.0f, kWallMaterial);
+    graphics::addWall(walkmesh, {x, 2.0f}, {x, -2.0f}, 0.0f, 3.0f, TestGameModule::kWallSurface);
 }
 
 /** A game with an area that has nothing in it. */
@@ -100,35 +97,21 @@ struct AreaFixture {
 };
 
 // A room with a wall across a walk from the origin along x, and a door with
-// its own wall across it, each at a distance. The walk is settled as one
-// stretch over the room, at ground level.
+// its own wall across it, each at a distance.
 struct WallsFixture : AreaFixture {
-    Room room {"room", glm::vec3(0.0f), nullptr, nullptr};
-    std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
     std::shared_ptr<graphics::Walkmesh> doorWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    std::shared_ptr<scene::WalkmeshSceneNode> roomNode;
     std::shared_ptr<scene::WalkmeshSceneNode> doorNode;
     std::shared_ptr<Door> door;
     std::shared_ptr<Creature> walker;
 
     WallsFixture(float roomWallAt, float doorWallAt) {
-        auto &surfaces = dynamic_cast<MockSurfaces &>(engine.services().game.surfaces);
-        ON_CALL(surfaces, getWalkableSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial}));
-        ON_CALL(surfaces, getWalkcheckSurfaces()).WillByDefault(Return(std::set<uint32_t> {kFloorMaterial, kWallMaterial}));
-
-        addWall(*roomWalkmesh, roomWallAt);
+        graphics::Walkmesh room;
+        graphics::addFloor(room, {-20.0f, -20.0f}, {20.0f, 20.0f}, 0.0f, TestGameModule::kFloorSurface);
+        addWall(room, roomWallAt);
+        TestGameModule::layFloor(*area, graphics::asRoomWalkmesh(room, /*floors=*/2));
         addWall(*doorWalkmesh, doorWallAt);
-        roomNode = std::make_shared<scene::WalkmeshSceneNode>(
-            roomWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-        roomNode->setUser(room);
         doorNode = std::make_shared<scene::WalkmeshSceneNode>(
             doorWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-        ON_CALL(sceneGraph, walkRooms(_, _, _, _, _, _))
-            .WillByDefault(Invoke([this](const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool,
-                                         std::vector<scene::RoomStretch> &stretches, scene::Collision &) {
-                stretches.push_back(scene::RoomStretch {roomNode, 0.0f, graphics::Walkmesh::HeightBand {0.0f, 0.0f}});
-                return scene::RoomWalkEnd::Dest;
-            }));
 
         door = game->newDoor();
         doorNode->setUser(*door);
@@ -505,11 +488,6 @@ TEST(Area, a_search_for_what_can_be_seen_leaves_out_what_a_wall_hides) {
 
 TEST(Area, a_placed_creature_keeps_a_walkable_spot_near_a_wall) {
     WallsFixture fixture(10.0f, 5.0f);
-    ON_CALL(fixture.sceneGraph, findRoomWalkmesh(_)).WillByDefault(Return(fixture.roomNode));
-    ON_CALL(fixture.sceneGraph, findRoomFace(_, _, _))
-        .WillByDefault(Return(scene::RoomFace {kFloorMaterial, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)}));
-    auto &surfaces = dynamic_cast<MockSurfaces &>(fixture.engine.services().game.surfaces);
-    ON_CALL(surfaces, isWalkable(static_cast<int>(kFloorMaterial))).WillByDefault(Return(true));
     // Inside the creature's personal space of the door's wall, which a safe
     // spot keeps clear, but not inside the wall itself.
     const glm::vec3 spot {4.7f, 0.0f, 0.0f};

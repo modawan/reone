@@ -28,6 +28,9 @@ namespace scene {
 MockSceneGraph::MockSceneGraph() {
     // The seed is arbitrary.
     ON_CALL(*this, newRandom()).WillByDefault(testing::Return(graphics::VisualRandom {1}));
+    // It has no rooms, so a walk starts off them.
+    ON_CALL(*this, walkRooms).WillByDefault(testing::Return(RoomWalkEnd::OffRooms));
+    ON_CALL(*this, testRoomWalk).WillByDefault(testing::Return(true));
 }
 
 MockSceneGraph::~MockSceneGraph() = default;
