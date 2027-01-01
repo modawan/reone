@@ -175,8 +175,11 @@ std::string GffReader::readLabel(int idx) {
     return _gff.readStringAt(off, 16);
 }
 
-std::vector<uint32_t> GffReader::readFieldIndices(uint32_t off, int count) {
-    return _gff.readUint32ArrayAt(_fieldIndicesOffset + off, count);
+std::vector<uint32_t> GffReader::readFieldIndices(uint32_t off, uint32_t count) {
+    return _gff.readAt<std::vector<uint32_t>>(_fieldIndicesOffset + off, [this, count]() {
+        checkFileHolds("GFF struct", 4ull * count);
+        return _gff.readUint32Array(count);
+    });
 }
 
 uint64_t GffReader::readQWordFieldData(uint32_t off) {
@@ -188,6 +191,7 @@ uint64_t GffReader::readQWordFieldData(uint32_t off) {
 std::string GffReader::readStringFieldData(uint32_t off) {
     return _gff.readAt<std::string>(_fieldDataOffset + off, [this]() {
         uint32_t size = _gff.readUint32();
+        checkFileHolds("CExoString", size);
         return _gff.readString(size);
     });
 }
@@ -254,6 +258,7 @@ ByteBuffer GffReader::readByteBufferFieldData(uint32_t off) {
         if (size == 0) {
             return ByteBuffer();
         }
+        checkFileHolds("Void data", size);
         return _gff.readBytes(size);
     });
 }
@@ -261,8 +266,17 @@ ByteBuffer GffReader::readByteBufferFieldData(uint32_t off) {
 std::vector<uint32_t> GffReader::readList(uint32_t off) {
     return _gff.readAt<std::vector<uint32_t>>(_listIndicesOffset + off, [this]() {
         uint32_t count = _gff.readUint32();
+        checkFileHolds("GFF list", 4ull * count);
         return _gff.readUint32Array(count);
     });
+}
+
+// A size is only what the file says it is: it is checked before memory is
+// made for what it counts.
+void GffReader::checkFileHolds(const std::string &what, uint64_t size) const {
+    if (size > _gff.bytesLeft()) {
+        throw ValidationException(what + " extends beyond GFF data");
+    }
 }
 
 } // namespace resource
