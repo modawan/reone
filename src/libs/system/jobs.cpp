@@ -125,6 +125,13 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
     if (job->_ticket != 0 || job->finished()) {
         throw std::logic_error("Job was already submitted: " + job->_name);
     }
+    // Check every predecessor before giving the job a ticket of its own.
+    // This also catches a job that follows itself.
+    for (const auto &before : request.after) {
+        if (before && before->_ticket == 0) {
+            throw std::logic_error("Job follows one never submitted: " + request.name);
+        }
+    }
     job->_name = std::move(request.name);
     job->_priority = request.priority;
     job->_world = request.world;
@@ -163,9 +170,6 @@ void JobService::take(const std::shared_ptr<Job> &job, JobRequest &request) {
     for (const auto &before : request.after) {
         if (!before) {
             continue;
-        }
-        if (before->_ticket == 0 || before == job) {
-            throw std::logic_error("Job follows one never submitted: " + job->_name);
         }
         auto state = before->state();
         if (state == JobState::Done) {
