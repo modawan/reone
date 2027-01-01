@@ -20,6 +20,7 @@
 #include <boost/core/bit.hpp>
 
 #include "reone/system/exception/endofstream.h"
+#include "reone/system/exception/validation.h"
 
 namespace reone {
 
@@ -125,7 +126,7 @@ std::string BinaryReader::readCString(int maxlen) {
 
     auto termIter = std::find(buf.begin(), buf.end(), '\0');
     if (termIter == buf.end()) {
-        throw std::runtime_error("String not null-terminated");
+        throw ValidationException("String not null-terminated");
     }
     auto len = std::distance(buf.begin(), termIter);
     _stream.seek(pos + len + 1);

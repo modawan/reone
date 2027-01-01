@@ -21,6 +21,7 @@
 #include "reone/graphics/model.h"
 #include "reone/resource/provider/textures.h"
 #include "reone/resource/resources.h"
+#include "reone/system/exception/endofstream.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/jobs.h"
 #include "reone/system/logutil.h"
@@ -76,6 +77,8 @@ static std::shared_ptr<Model> readModel(IResources &resources,
             try {
                 reader.load();
                 model = reader.model();
+            } catch (const EndOfStreamException &e) {
+                failure = e.what();
             } catch (const ValidationException &e) {
                 failure = e.what();
             }
