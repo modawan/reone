@@ -140,6 +140,8 @@ public:
     bool isLeaderDown() const { return _leaderDown; }
     /** TSL: the bar waits for the party member to use a healing item on. */
     bool isChoosingPartyItemTarget() const { return _partyItemTarget.has_value(); }
+    /** Sets each slot to the entry that of \p other is set to. */
+    void continueFrom(const ActionBar &other);
     /**
      * Use the item the bar waits to place on the party member at
      * \p memberIndex, if that member can use it and needs it, and stop

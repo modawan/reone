@@ -238,8 +238,6 @@ void Engine::init() {
         *_console,
         _pointer);
     _game->setLoadFramePump([this]() { return showLoadFrame(); });
-    // The controllers attached at the start are known before their events come.
-    _game->setControllerConnected(SDL_HasGamepad());
     _game->init();
 }
 

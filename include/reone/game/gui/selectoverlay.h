@@ -95,6 +95,12 @@ public:
     void clearHover();
     /** The combat reticle swells again on the selected target the next time it shows. */
     void restartCombatSwell() { _combatSwell.reset(); }
+    /** Sets each column to the entry that of \p other is set to, and goes on with its combat reticle's swell. */
+    void continueFrom(const SelectionOverlay &other) {
+        _selections = other._selections;
+        _combatSwell = other._combatSwell;
+        _swellTargetId = other._swellTargetId;
+    }
     /** What clears all the leader's actions, which an entry clicked with the alternate actions key held does first. */
     void setOnClearAll(std::function<void()> clearAll) { _clearAll = std::move(clearAll); }
     /** What tells whether one of the HUD's own controls takes the pointer at a screen point, before the menu. */

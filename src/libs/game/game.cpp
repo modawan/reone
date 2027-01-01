@@ -949,7 +949,7 @@ void Game::init() {
     initConsole();
     initTables();
     loadTooltipPanel();
-    useControllerLayouts(_controllerConnected);
+    useControllerLayouts(usesControllerScreens());
     // The load screen shows between modules, while a save is written and
     // before character generation.
     _loadScreen = std::make_unique<LoadingScreen>(*this, _services);
@@ -1363,9 +1363,32 @@ void Game::tellPointerAt(glm::ivec2 position) {
     tooltip.endPointerMove();
 }
 
+// The keys that are for the system rather than the game tell nothing of what
+// the player plays with. Among them are those KeyCode does not name, as the
+// volume's.
+static bool isSystemKey(input::KeyCode key) {
+    static constexpr int kNoCharacter = 1 << 30;
+    const auto isFrom = [key](input::KeyCode first, input::KeyCode last) { return key >= first && key <= last; };
+    switch (key) {
+    case input::KeyCode::CapsLock:
+    case input::KeyCode::PrintScreen:
+    case input::KeyCode::ScrollLock:
+    case input::KeyCode::LeftAlt:
+    case input::KeyCode::RightAlt:
+    case input::KeyCode::LeftGUI:
+    case input::KeyCode::RightGUI:
+        return true;
+    default:
+        return (static_cast<int>(key) & kNoCharacter) != 0 && key != input::KeyCode::KeypadComma &&
+               !isFrom(input::KeyCode::F1, input::KeyCode::KeypadPeriod) &&
+               !isFrom(input::KeyCode::F13, input::KeyCode::F15) &&
+               !isFrom(input::KeyCode::LeftControl, input::KeyCode::RightShift);
+    }
+}
+
 // A controller takes the pointer off whatever it was on, but not off a control
 // the mouse holds. A click or a turn of the wheel finds it back there.
-void Game::followPointerUse(const input::Event &event) {
+void Game::followDeviceUse(const input::Event &event) {
     switch (event.type) {
     case input::EventType::GamepadAxisMotion:
         if (std::abs(event.gamepadAxisMotion.value) < kGamepadUseTilt) {
@@ -1378,12 +1401,21 @@ void Game::followPointerUse(const input::Event &event) {
             if (!_leftButtonHeld) {
                 tellPointerAt(kPointerAway);
             }
+        } else if (_creptPointer) {
+            _idlePointer = _creptPointer;
         }
+        _creptPointer.reset();
+        setControllerInUse(true);
         return;
     case input::EventType::MouseMotion:
-        if (_idlePointer && (std::abs(event.motion.x - _idlePointer->x) > kMouseUseDistance ||
-                             std::abs(event.motion.y - _idlePointer->y) > kMouseUseDistance)) {
+        if (!_idlePointer) {
+            setControllerInUse(false);
+        } else if (std::abs(event.motion.x - _idlePointer->x) > kMouseUseDistance ||
+                   std::abs(event.motion.y - _idlePointer->y) > kMouseUseDistance) {
             _idlePointer.reset();
+            setControllerInUse(false);
+        } else {
+            _creptPointer = glm::ivec2(event.motion.x, event.motion.y);
         }
         return;
     case input::EventType::MouseButtonDown:
@@ -1391,15 +1423,53 @@ void Game::followPointerUse(const input::Event &event) {
         if (std::exchange(_idlePointer, std::nullopt)) {
             tellPointerAt(pointerPosition());
         }
+        setControllerInUse(false);
+        return;
+    case input::EventType::KeyDown:
+        if (!isSystemKey(event.key.code)) {
+            setControllerInUse(false);
+        }
         return;
     default:
         return;
     }
 }
 
+void Game::setControllerConnected(bool connected) {
+    _controllerConnected = connected;
+    if (!connected) {
+        _idlePointer.reset();
+        setControllerInUse(false);
+    }
+}
+
+void Game::setControllerInUse(bool inUse) {
+    if (_controllerInUse == inUse) {
+        return;
+    }
+    _controllerInUse = inUse;
+    loadTooltips();
+}
+
+bool Game::usesControllerScreens() const {
+    const auto screens = _options.game.controllerScreens;
+    return screens == ControllerScreens::Always || (screens == ControllerScreens::InUse && _controllerInUse);
+}
+
 // The mouse buttons act as the player has them.
 bool Game::handle(const input::Event &event) {
-    followPointerUse(event);
+    followDeviceUse(event);
+    const bool gamepad = event.type == input::EventType::GamepadButtonDown || event.type == input::EventType::GamepadButtonUp ||
+                         event.type == input::EventType::GamepadAxisMotion;
+    // What takes up another device finds the screens made for it, so that a
+    // menu opens in its layout. A click is for what was there as it was made,
+    // and the title screen, where a controller's first press would choose what
+    // had not been lit, is only changed by it.
+    if (event.type != input::EventType::MouseButtonDown && updateControllerLayouts() && gamepad && _screen == Screen::MainMenu) {
+        _gamepads.handle(event);
+        _gamepadRepeat.reset();
+        return true;
+    }
     // Pressing a Shift holds the alternate actions key and releasing one lets
     // it go. A press counts only in the input classes whose keymap column
     // takes the Shift's event, the menus' while a menu, the credits or a popup
@@ -1410,8 +1480,7 @@ bool Game::handle(const input::Event &event) {
                inputClassTakesKey(event.key.code, _inputClass)) {
         _alternateActionsHeld = true;
     }
-    if (event.type == input::EventType::GamepadButtonDown || event.type == input::EventType::GamepadButtonUp ||
-        event.type == input::EventType::GamepadAxisMotion) {
+    if (gamepad) {
         return handleGamepad(event);
     }
     // With the mouse buttons reversed, each acts as the other.
@@ -2360,16 +2429,27 @@ void Game::useControllerLayouts(bool use) {
     _services.gui.guis.setControllerLayouts([tsl = isTSL()](const std::string &resRef) { return controllerLayoutFor(resRef, tsl); }, use);
 }
 
-void Game::updateControllerLayouts() {
-    if (_controllerConnected == _controllerLayouts || !canReloadScreens()) {
-        return;
+static constexpr uint64_t kLayoutChangeCooldownMicros = 1000000;
+
+bool Game::updateControllerLayouts() {
+    if (usesControllerScreens() == _controllerLayouts || !canReloadScreens()) {
+        return false;
     }
-    useControllerLayouts(_controllerConnected);
-    reloadScreens();
+    const uint64_t now = _services.system.clock.micros();
+    if (waitGoesOn(_layoutsChangedMicros, now, kLayoutChangeCooldownMicros)) {
+        return false;
+    }
+    _layoutsChangedMicros = now;
+    useControllerLayouts(!_controllerLayouts);
+    return reloadScreens();
 }
 
 bool Game::canReloadScreens() const {
     if (_movie || _credits || _tutorial || _keyCapture || _pendingSave || topShownPopup() || !_stationReturnScreens.empty()) {
+        return false;
+    }
+    // A click under way ends where it began.
+    if (_transition || _load || _leftButtonHeld) {
         return false;
     }
     // A page of the title screen has the music to give back as it closes.
@@ -2377,19 +2457,20 @@ bool Game::canReloadScreens() const {
         return !_mainMenu->isPageOpen();
     }
     return _screen == Screen::InGame && _inputClass == InputClass::Play && playTakesKeys() && !isPlayerInputHeld() &&
-           !_dialogUnderWay && !isConversationActive() && !_gameOver && !_freeLook && !_pazaakSession;
+           !_dialogUnderWay && !isConversationActive() && !_gameOver && !_freeLook && !_pazaakSession &&
+           !(_hud && _hud->isChoosingPartyItemTarget());
 }
 
 // Each screen is loaded again as it is next opened; play's all at once, and
 // the save screen and the loading screen, which are always there, and the title
 // screen, unless it has no layout for a controller. None of the time it takes
 // is the world's.
-void Game::reloadScreens() {
+bool Game::reloadScreens() {
     const bool play = _screen == Screen::InGame;
     _timingDiscontinuity = true;
     // A conversation that is over may still be the last one's screen.
     _conversation = nullptr;
-    _hud.reset();
+    const auto hud = std::move(_hud);
     _inGame.reset();
     _dialog.reset();
     _computer.reset();
@@ -2424,15 +2505,19 @@ void Game::reloadScreens() {
     _saveLoad = tryLoadGUI<SaveLoad>();
     if (play) {
         loadInGameMenus();
-        return;
+        if (hud && _hud) {
+            _hud->continueFrom(*hud);
+        }
+        return true;
     }
     if (_mainMenu) {
-        return;
+        return false;
     }
     _mainMenu = std::make_unique<MainMenu>(*this, _services);
     _mainMenu->init();
     _mainMenu->hoverOnOpening(pointerForOpening());
     _mainMenu->open();
+    return true;
 }
 
 static constexpr int classBit(InputClass inputClass) {
@@ -8867,6 +8952,9 @@ void Game::setControllerButtonNames(std::map<input::KeyCode, std::string> names)
 // A paused TSL race is given up with Back (SwoopRace::handle), not with the
 // button that cancels combat.
 std::optional<std::string> Game::controllerButtonName(int inputEvent, bool alternate) const {
+    if (!usesControllerScreens()) {
+        return std::nullopt;
+    }
     if (inputEvent == InputEvents::cancelCombat && _screen == Screen::SwoopRace) {
         return buttonName(input::KeyCode::GamepadBack);
     }
@@ -9304,6 +9392,7 @@ void Game::updateMouseLookPointer() {
 void Game::movePointerTo(glm::ivec2 position) {
     if (_idlePointer) {
         _idlePointer = position;
+        _creptPointer.reset();
     }
     _pointer->setPosition(position);
     _pointerWarp = position;

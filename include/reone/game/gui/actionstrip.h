@@ -79,6 +79,20 @@ public:
      * @return whether it holds an order, which the default action is not
      */
     bool take(bool replacesOrders);
+    /** What the player chose on a strip: its slot, and the entry each slot was turned to. */
+    struct Choices {
+        uint32_t leaderId {0};
+        size_t chosen {0};
+        std::vector<std::optional<EntryIdentity>> turnedTo;
+    };
+    Choices choices() const;
+    /**
+     * Goes on with the choices made on a strip before, if there was one. Where
+     * the column or the bar has been set to another entry since, its entry is
+     * taken. A slot turned to none takes that of the first of its menus set to
+     * one past their first, but for the first slot, which keeps to its own.
+     */
+    void continueFrom(const std::optional<Choices> &choices);
     bool isFirstChosen() const { return _chosen == 0; }
     void chooseFirst() { _chosen = 0; }
 
@@ -124,6 +138,8 @@ private:
     /** The entry's action; none for the default action, or one that is gone. */
     const ContextAction *actionOf(const Entry &entry) const;
     void gather();
+    /** The entry of \p slot that the column or the bar of \p entry is set to; none when another slot holds it. */
+    const Entry *setEntryOf(const Slot &slot, const Entry &entry) const;
     /** Whether the leader may swap its two sets of weapons: in TSL, with a weapon in either. */
     bool offersWeaponSwap() const;
     /** What the swap does with the weapons the leader has: switches, equips or unequips one or two. */

@@ -485,22 +485,26 @@ public:
     void setMouseLookHeld(bool held) { _mouseLookHeld = held; }
     /** Where the controllers' sticks stand. */
     const Gamepads &gamepads() const { return _gamepads; }
-    /**
-     * Whether any controller is connected. While one is, the screens take the
-     * layouts made for a controller, where the game has them; those on the
-     * screen change once play or the title screen is back.
-     */
-    void setControllerConnected(bool connected) {
-        _controllerConnected = connected;
-        if (!connected) {
-            _idlePointer.reset();
-        }
-    }
+    /** Tells whether any controller is connected. Without one none is in use. */
+    void setControllerConnected(bool connected);
     bool isControllerConnected() const { return _controllerConnected; }
     /**
+     * Whether the player uses a controller: from a button pressed, or a stick
+     * or a trigger moved, until the mouse or a key is used.
+     */
+    bool isControllerInUse() const { return _controllerInUse; }
+    /**
+     * Whether the screens take the layouts made for a controller, where the
+     * game has them, and the texts and the tooltips name its buttons, as the
+     * options have it (ControllerScreens). Those on the screen change once
+     * play or the title screen is back.
+     */
+    bool usesControllerScreens() const;
+    /**
      * Sets what the buttons of the controller in use are called, by the key
-     * each makes; empty while there is none. The texts and tooltips that name
-     * a key then name the button that does the same, where there is one.
+     * each makes; empty while there is none. With a controller's screens the
+     * texts and tooltips that name a key name the button that does the same,
+     * where there is one.
      */
     void setControllerButtonNames(std::map<input::KeyCode, std::string> names);
     /**
@@ -2784,13 +2788,19 @@ private:
     bool _controllerConnected {false};
     /** Where the mouse left the pointer as a controller took over; none while the mouse has it. */
     std::optional<glm::ivec2> _idlePointer;
-    /** Follows whether the mouse or a controller is in use; see isPointerIdle. */
-    void followPointerUse(const input::Event &event);
+    /** Where a mouse at rest has crept to since. */
+    std::optional<glm::ivec2> _creptPointer;
+    bool _controllerInUse {false};
+    void setControllerInUse(bool inUse);
+    /** Follows whether the mouse, the keyboard or a controller is in use; see isPointerIdle and isControllerInUse. */
+    void followDeviceUse(const input::Event &event);
     /** Has the screen and the box over it follow the pointer to \p position, where the mouse did not take it. */
     void tellPointerAt(glm::ivec2 position);
     std::map<input::KeyCode, std::string> _controllerButtonNames;
     /** The screens load the layouts made for a controller. */
     bool _controllerLayouts {false};
+    /** When the layouts last changed, in real microseconds; none once they may again. */
+    std::optional<uint64_t> _layoutsChangedMicros;
     /** The key each controller's key held was pressed as, which it is let go as. */
     std::map<input::KeyCode, input::KeyCode> _gamepadKeysPressed;
     /** An arrow key that a controller's key holds in a menu, and the seconds until it repeats. */
@@ -3882,12 +3892,18 @@ private:
     void loadTooltips();
     /** Has the screens loaded from now on take a controller's layouts, or their own, where its buttons work all the same. */
     void useControllerLayouts(bool use);
-    /** Changes the layouts as controllers come and go, once the screens can be loaded again. */
-    void updateControllerLayouts();
+    /**
+     * Changes the layouts to those the screens now take, once they can be
+     * loaded again and a second after the last change, so that a mouse and a
+     * controller that move at once do not change them over and over.
+     *
+     * @return whether what is on the screen was loaded again
+     */
+    bool updateControllerLayouts();
     /** Play, or the title screen, is up with nothing over it that loading the screens again would lose. */
     bool canReloadScreens() const;
-    /** Loads the screens again, in the layouts they now take. */
-    void reloadScreens();
+    /** Loads the screens again, in the layouts they now take; whether the one that is up was. */
+    bool reloadScreens();
     /** Whether play or a minigame takes a controller's buttons as they are, with no menu or box over it. */
     bool playTakesButtons() const;
     /** Whether \p key, one that a controller's key presses, repeats while it is held. */

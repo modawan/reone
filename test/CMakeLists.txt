@@ -100,6 +100,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/game/partycontrol.cpp
     ${TESTS_SOURCE_DIR}/game/galaxymapstate.cpp
     ${TESTS_SOURCE_DIR}/game/controllerbindings.cpp
+    ${TESTS_SOURCE_DIR}/game/deviceuse.cpp
     ${TESTS_SOURCE_DIR}/game/gamepadrumble.cpp
     ${TESTS_SOURCE_DIR}/game/gamepads.cpp
     ${TESTS_SOURCE_DIR}/game/inventoryroutines.cpp

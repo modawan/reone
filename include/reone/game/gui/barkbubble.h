@@ -52,6 +52,8 @@ public:
      * time. A new bark has none.
      */
     void setVoice(std::shared_ptr<audio::AudioSource> voice);
+    /** Goes on with the bark and the place of \p other, whose place it takes. */
+    void continueFrom(const BarkBubble &other);
     /** The bottom of the bubble on screen while a bark shows; none otherwise. */
     std::optional<int> shownBottom() const;
     /**

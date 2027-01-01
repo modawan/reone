@@ -299,6 +299,12 @@ void ActionBar::selectEntry(size_t index, size_t entry) {
     _slots[index].selection = _slots[index].slot.actions[entry];
 }
 
+void ActionBar::continueFrom(const ActionBar &other) {
+    for (size_t i = 0; i < std::min(_slots.size(), other._slots.size()); ++i) {
+        _slots[i].selection = other._slots[i].selection;
+    }
+}
+
 bool ActionBar::useSlot(size_t index, bool replacesOrders) {
     return index < _slots.size() && takeEntry(index, replacesOrders);
 }

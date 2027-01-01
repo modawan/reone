@@ -877,7 +877,7 @@ void PazaakSetupGUI::refresh() {
             _game.isTSL());
     }
     // The card a controller is on stays lit.
-    if (_gui->isForController()) {
+    if (_gui->isForController() || _game.isControllerInUse()) {
         if (const auto card = keyboardSlot(*_gui, _controls.availableButtons)) {
             _controls.availableButtons[*card]->setSelected(true);
         }
@@ -1237,13 +1237,14 @@ void PazaakBoardGUI::refresh() {
         light->setBorderFill(lit ? turnLightTexture(tsl) : (tsl ? "pz_playerliteoff" : ""));
     }
 
+    const bool controller = _gui->isForController() || _game.isControllerInUse();
     // KotOR gives End Turn the keyboard as each set starts, but a controller
     // has buttons for it and for Stand, and the hand the keyboard.
     if (session->match()) {
         const bool setUnderWay = projection.state == PazaakBoardState::PlayerTurn ||
                                  projection.state == PazaakBoardState::AwaitingOpponentPolicy;
         const bool setStarting = !_shownState || *_shownState == PazaakBoardState::SetComplete;
-        if (!tsl && !_gui->isForController() && setUnderWay && setStarting) {
+        if (!tsl && !controller && setUnderWay && setStarting) {
             _gui->setActiveControl(*_controls.endTurn);
         }
         _shownState = projection.state;
@@ -1378,7 +1379,7 @@ void PazaakBoardGUI::refresh() {
     // The card a controller is on stays lit, and once it is played the next
     // is.
     const auto slot = keyboardSlot(*_gui, _controls.playerHandButtons);
-    if (_gui->isForController() && (slot || !_gui->activeControl())) {
+    if (_game.isControllerInUse() || (_gui->isForController() && (slot || !_gui->activeControl()))) {
         const auto card = slot && isHeld(projection.playerHand[*slot]) ? slot : nextHeldCard(false);
         if (card) {
             _gui->selectActiveControl(*_controls.playerHandButtons[*card]);

@@ -17,6 +17,7 @@ syscursor | show the cursor as the system's own cursor, see below | 0
 wheelzoom | zoom the follow camera with the mouse wheel | 0
 grass | enable grass | 1
 rumble | how strongly controllers rumble, from 0 for not at all to 100 | 100
+controllerscreens | when the screens made for a controller show, see Controller Screens | 1
 shadows | enable shadows | 1
 particles | enable emitter particles | 1
 pbr | enable physically-based rendering | 0
@@ -67,6 +68,14 @@ In fullscreen the window takes the desktop's size, or with a refresh rate the ne
 ### System Cursor
 
 By default the game draws the cursor at the end of each frame, so it moves only as often as frames are drawn. With `syscursor` on, the game's cursor is shown as the system's own cursor instead: the system moves it with the mouse at the display's rate, however long a frame takes to draw, and it changes image when a button is pressed or released, without waiting for the frame to be drawn. The system cursor is not darkened or lightened by the gamma setting, and frame captures do not show it. A pointer that would be larger than 256 pixels a side on the screen, from a large `cursorscale` or a high-density display, is drawn by the game as with the option off.
+
+### Controller Screens
+
+- 0 - Never
+- 1 - While a controller is used
+- 2 - Always
+
+With 1 the screens change to those made for a controller as its buttons, sticks or triggers are used, and back as the mouse or the keyboard is. What is open keeps its screen until play, or the title screen, is back. They change once a second at most. Software that turns a controller's moves into the mouse's or the keyboard's as well can make them change back and forth: 0 or 2 keeps them as they are. A controller works with any of the three, but only its own screens show which button does what, and the keys TSL's has to type a name with. The mouse works with any of them too, but not on the slots of the play interface made for a controller, so 2 is for playing without it.
 
 ### Texture Quality
 
