@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include "reone/resource/format/gffreader.h"
+#include "reone/resource/format/gffwriter.h"
 #include "reone/system/binarywriter.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
@@ -372,4 +373,22 @@ TEST(GffReader, should_read_structs_nested_to_the_limit_and_no_deeper) {
         EXPECT_NE("", refusal(deeper));
     });
     reader.join();
+}
+
+TEST(GffReader, should_refuse_a_size_the_file_cannot_hold) {
+    // The word a header offset leads to is the size of what is there first.
+    auto oversized = [](Gff::Field field, size_t headerOffset) {
+        auto bytes = GffWriter(ResType::Res, *Gff::Builder().field(std::move(field)).build()).toBytes();
+        uint32_t offset;
+        std::memcpy(&offset, &bytes[headerOffset], 4);
+        std::memset(&bytes[offset], 0xff, 4);
+        return std::string(bytes.begin(), bytes.end());
+    };
+    EXPECT_EQ("CExoString extends beyond GFF data", refusal(oversized(Gff::Field::newCExoString("Text", "abc"), 32)));
+    EXPECT_EQ("Void data extends beyond GFF data", refusal(oversized(Gff::Field::newVoid("Data", ByteBuffer(3)), 32)));
+    EXPECT_EQ("GFF list extends beyond GFF data", refusal(oversized(Gff::Field::newList("List", {Gff::Builder().build()}), 48)));
+
+    auto manyFields = nestedGff(Gff::FieldType::Struct, {{}});
+    std::memset(&manyFields[56 + 8], 0xff, 4);
+    EXPECT_EQ("GFF struct extends beyond GFF data", refusal(manyFields));
 }

@@ -40,8 +40,9 @@ public:
     }
 
     /**
-     * @throws ValidationException when a struct is inside itself, or structs
-     * are nested more than kMaxNesting deep
+     * @throws ValidationException when a struct is inside itself, when structs
+     * are nested more than kMaxNesting deep, or when a list, a text or other
+     * data is longer than the file has left
      */
     void load();
 
@@ -76,7 +77,7 @@ private:
     std::unique_ptr<Gff> readStruct(int idx);
     Gff::Field readField(int idx);
     std::string readLabel(int idx);
-    std::vector<uint32_t> readFieldIndices(uint32_t off, int count);
+    std::vector<uint32_t> readFieldIndices(uint32_t off, uint32_t count);
     uint64_t readQWordFieldData(uint32_t off);
     std::string readStringFieldData(uint32_t off);
     std::string readResRefFieldData(uint32_t off);
@@ -84,6 +85,7 @@ private:
     int32_t readStrRefFieldData(uint32_t off);
     ByteBuffer readByteBufferFieldData(uint32_t off);
     std::vector<uint32_t> readList(uint32_t off);
+    void checkFileHolds(const std::string &what, uint64_t size) const;
 };
 
 } // namespace resource
