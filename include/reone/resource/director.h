@@ -238,18 +238,6 @@ public:
     virtual void init() = 0;
     virtual void onNewGame() = 0;
     /**
-     * Mount a save resolved by name below the game path.
-     *
-     * Convenience for callers that only hold a name. It re-resolves the
-     * directory, so it does not carry durable slot identity: code that already
-     * discovered a slot must pass the descriptor overload instead.
-     */
-    virtual void onGameLoad(std::string_view name) = 0;
-
-    /** Mount the exact slot discovered during indexing. */
-    virtual void onGameLoad(const SaveSlotDescriptor &slot) = 0;
-
-    /**
      * Build an unpublished candidate over the exact slot discovered during
      * indexing.
      *
@@ -349,8 +337,6 @@ public:
 
     void init() override;
     void onNewGame() override;
-    void onGameLoad(std::string_view name) override;
-    void onGameLoad(const SaveSlotDescriptor &slot) override;
     std::unique_ptr<SaveSessionState> prepareGameLoad(
         const SaveSlotDescriptor &slot) override;
     void commitGameLoad(std::unique_ptr<SaveSessionState> candidate) override;
@@ -442,9 +428,6 @@ private:
     void loadPlayerSupportResource();
     void loadK1GlobalResources();
     void loadLiveResources();
-    std::unique_ptr<SaveSessionState> buildSaveSession(std::string_view name);
-    std::unique_ptr<SaveSessionState> buildSaveSession(const SaveSlotDescriptor &slot);
-    void commitSaveSession(std::unique_ptr<SaveSessionState> candidate);
 
     /** Takes what planning the named module will read. */
     ModulePlanInput captureModulePlan(

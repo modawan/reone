@@ -100,28 +100,42 @@ void ResourceDirector::init() {
 }
 
 /**
- * Validate and atomically replace the loaded save session.
+ * Build a complete, unpublished save-session candidate over an already
+ * discovered slot.
  *
- * Candidate construction validates the working-state archive first. Committing
- * retires the prior session's sources, and with them every decoded value read
- * from them; a rejected candidate leaves the active session untouched.
+ * The descriptor is the durable identity: mounting it verbatim keeps the entity
+ * the list offered and the entity the loader opens the same one, which a second
+ * lookup by name cannot guarantee once the directory has changed underneath or
+ * holds entries differing only by case.
+ *
+ * The descriptor, loose metadata view, and indexed working state remain outside
+ * the global registry. Construction finishes before publication, so an invalid
+ * archive cannot partially replace the active session.
  */
-void ResourceDirector::onGameLoad(std::string_view name) {
-    commitSaveSession(buildSaveSession(name));
-}
-
-/** Prepare and commit in one step, for callers that need no commit boundary. */
-void ResourceDirector::onGameLoad(const SaveSlotDescriptor &slot) {
-    commitGameLoad(prepareGameLoad(slot));
-}
-
 std::unique_ptr<SaveSessionState> ResourceDirector::prepareGameLoad(
     const SaveSlotDescriptor &slot) {
-    return buildSaveSession(slot);
+    std::error_code ec;
+    if (!std::filesystem::is_directory(slot.directory, ec)) {
+        throw ResourceNotFoundException(
+            str(boost::format("Save directory not found: %s") % slot.directory.string()));
+    }
+    if (!std::filesystem::is_regular_file(slot.archive, ec)) {
+        throw ResourceNotFoundException(
+            str(boost::format("savegame.sav not found: %s") % slot.archive.string()));
+    }
+    return std::make_unique<SaveSessionState>(slot);
 }
 
+/**
+ * Put a prepared session in place of the loaded one.
+ *
+ * Committing retires the prior session's sources, and with them every decoded
+ * value read from them; a candidate rejected before this leaves the active
+ * session untouched.
+ */
 void ResourceDirector::commitGameLoad(std::unique_ptr<SaveSessionState> candidate) {
-    commitSaveSession(std::move(candidate));
+    _resources.clearOwner(ResourceOwner::SaveSlot);
+    _saveSession = std::move(candidate);
 }
 
 namespace {
@@ -523,11 +537,6 @@ void ResourceDirector::commitModuleLoad(
     if (_models) {
         _models->adopt(std::move(candidate->_roomModels));
     }
-}
-
-void ResourceDirector::commitSaveSession(std::unique_ptr<SaveSessionState> candidate) {
-    _resources.clearOwner(ResourceOwner::SaveSlot);
-    _saveSession = std::move(candidate);
 }
 
 void ResourceDirector::onNewGame() {
@@ -1130,53 +1139,6 @@ void ResourceDirector::logModuleMount(const PreparedModuleLoad &candidate) const
     for (const auto &outcome : report.outcomes) {
         debug(LogChannel::Loading, "Module source %s: %s", (outcome.mounted ? "mounted" : "skipped"), outcome.sourceId);
     }
-}
-
-/**
- * Build a complete, unpublished save-session candidate.
- *
- * The descriptor, loose metadata view, and indexed working state remain outside
- * the global registry. Construction finishes before publication, so an invalid
- * archive cannot partially replace the active session.
- */
-std::unique_ptr<SaveSessionState> ResourceDirector::buildSaveSession(std::string_view name) {
-    auto allSavesPath = findFileIgnoreCase(_gamePath, kSavesDirectoryName);
-    if (!allSavesPath) {
-        throw ResourceNotFoundException("Saves directory not found");
-    }
-
-    auto savePath = findFileIgnoreCase(*allSavesPath, name);
-    if (!savePath) {
-        throw ResourceNotFoundException(str(boost::format("Save directory not found: %s") % name));
-    }
-
-    auto savegamePath = findFileIgnoreCase(*savePath, "savegame.sav");
-    if (!savegamePath) {
-        throw ResourceNotFoundException("savegame.sav not found");
-    }
-
-    return buildSaveSession(SaveSlotDescriptor {*savePath, *savegamePath});
-}
-
-/**
- * Build a candidate over an already discovered slot.
- *
- * The descriptor is the durable identity: mounting it verbatim keeps the entity
- * the list offered and the entity the loader opens the same one, which a second
- * lookup by name cannot guarantee once the directory has changed underneath or
- * holds entries differing only by case.
- */
-std::unique_ptr<SaveSessionState> ResourceDirector::buildSaveSession(const SaveSlotDescriptor &slot) {
-    std::error_code ec;
-    if (!std::filesystem::is_directory(slot.directory, ec)) {
-        throw ResourceNotFoundException(
-            str(boost::format("Save directory not found: %s") % slot.directory.string()));
-    }
-    if (!std::filesystem::is_regular_file(slot.archive, ec)) {
-        throw ResourceNotFoundException(
-            str(boost::format("savegame.sav not found: %s") % slot.archive.string()));
-    }
-    return std::make_unique<SaveSessionState>(slot);
 }
 
 } // namespace resource

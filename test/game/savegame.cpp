@@ -2826,7 +2826,6 @@ TEST_P(LoadTransactionFixture, preparationConsumesTheDiscoveredDescriptorVerbati
             throw ResourceNotFoundException("stop after capturing identity");
             return std::unique_ptr<SaveSessionState>();
         }));
-    EXPECT_CALL(director, onGameLoad(An<std::string_view>())).Times(0);
 
     // when
     EXPECT_THROW(game->loadGame(slot), ResourceNotFoundException);
