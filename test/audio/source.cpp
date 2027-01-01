@@ -81,8 +81,10 @@ TEST(AudioSource, leaves_nothing_in_openal_when_it_cannot_be_made_ready) {
     }
     TestDevice::made = &made;
     const auto held = [&made] {
-        return std::count_if(made.sources.begin(), made.sources.end(), alIsSource) +
-               std::count_if(made.buffers.begin(), made.buffers.end(), alIsBuffer);
+        // A library can protect these, and then a build that is not position
+        // independent does not link their addresses.
+        return std::count_if(made.sources.begin(), made.sources.end(), [](ALuint source) { return alIsSource(source); }) +
+               std::count_if(made.buffers.begin(), made.buffers.end(), [](ALuint buffer) { return alIsBuffer(buffer); });
     };
     alGetError();
 
