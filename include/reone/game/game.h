@@ -500,6 +500,12 @@ public:
      * play or the title screen is back.
      */
     bool usesControllerScreens() const;
+    /** Whether the texts name a controller's buttons: with its screens, while there is one. */
+    bool namesControllerButtons() const;
+    /** The string to show for \p strRef: a controller's text in its place, if there is one, while its buttons are named. */
+    int textForDevice(int strRef) const;
+    /** The same for a line that reads \p text, unless that is not the text of \p strRef. */
+    std::string lineForDevice(const std::string &text, int strRef) const;
     /**
      * Sets what the buttons of the controller in use are called, by the key
      * each makes; empty while there is none. With a controller's screens the
@@ -2667,6 +2673,8 @@ private:
     struct TutorialRow {
         /** The message of each page, none where blank. */
         std::vector<std::optional<int>> messages;
+        /** The same for a player with a controller. */
+        std::vector<std::optional<int>> controllerMessages;
         /** The window's icon. */
         std::string icon;
     };
@@ -3075,6 +3083,8 @@ private:
     ConfirmPopup *topShownPopup() const;
 
     bool isTutorialWindowValid(int id) const;
+    /** The message of a tutorial window's page, for what the player uses; none when the cell is blank or it has no such page. */
+    std::optional<int> tutorialMessage(int id, int page) const;
     void commitTutorialWindow();
     /** Opens the tutorial window on its first page; false when it cannot be shown. */
     bool showTutorialPage();
@@ -3888,6 +3898,8 @@ private:
     std::optional<input::KeyCode> gamepadKeyAs(input::KeyCode key) const;
     /** The name of the controller's button for an input event, or for a two-key one's alternate key; none without a controller in use or a button for it. */
     std::optional<std::string> controllerButtonName(int inputEvent, bool alternate) const;
+    /** The name of the button that the texts give \p number; none without a controller whose buttons are named. */
+    std::optional<std::string> textButtonName(int number) const;
     /** Writes the tooltips again, as the keys they name have changed. */
     void loadTooltips();
     /** Has the screens loaded from now on take a controller's layouts, or their own, where its buttons work all the same. */

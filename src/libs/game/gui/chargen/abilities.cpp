@@ -213,7 +213,7 @@ std::string CharGenAbilities::getModifierText(Ability ability) const {
 }
 
 void CharGenAbilities::showMessage(int strRef) {
-    _game.showMessagePopup(_services.resource.strings.getText(strRef));
+    _game.showMessagePopup(_services.resource.strings.getText(_game.textForDevice(strRef)));
 }
 
 void CharGenAbilities::updateCharacter() {

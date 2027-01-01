@@ -282,6 +282,12 @@ std::string Journal::getShownText(const std::string &plotId) {
     return quest ? getEntryText(plotId, quest->shownEntry) : "";
 }
 
+int Journal::getShownTextStrRef(const std::string &plotId) {
+    const Quest *quest = findQuest(plotId);
+    const JRL::Entry *entry = quest ? findEntry(plotId, quest->shownEntry) : nullptr;
+    return entry ? entry->text.strRef : -1;
+}
+
 } // namespace game
 
 } // namespace reone
