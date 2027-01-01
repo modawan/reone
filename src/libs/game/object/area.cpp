@@ -1040,12 +1040,14 @@ void Area::loadLYT() {
         }
 
         auto room = std::make_unique<Room>(lytRoom.name, position, std::move(modelSceneNode), walkmeshSceneNode);
-        if (walkmeshSceneNode) {
-            walkmeshSceneNode->setUser(*room);
-        }
         _layoutWalkmeshes.back() = walkmeshSceneNode;
         std::string roomName = room->name();
+        // Of two rooms of one name the first stays, and has the walkmeshes of
+        // both.
         auto entry = _rooms.emplace(roomName, std::move(room)).first;
+        if (walkmeshSceneNode) {
+            walkmeshSceneNode->setUser(*entry->second);
+        }
         _layoutRooms.back() = entry->second.get();
         _game.loadYield();
     }
