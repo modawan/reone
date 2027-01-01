@@ -156,16 +156,17 @@ void AudioSource::init() {
 void AudioSource::attachClip() {
     int frameCount = _stream->getFrameCount();
     if (frameCount > 1) {
-        uint32_t whole = 0;
-        alGenBuffers(1, &whole);
-        if (fillWholeClip(*_stream, whole)) {
-            _buffers.assign(1, whole);
+        // Kept before it is filled: should that fail, deinit lets go of it.
+        _buffers.resize(1);
+        alGenBuffers(1, &_buffers[0]);
+        if (fillWholeClip(*_stream, _buffers[0])) {
             _streaming = false;
-            alSourcei(_source, AL_BUFFER, whole);
+            alSourcei(_source, AL_BUFFER, _buffers[0]);
             alSourcei(_source, AL_LOOPING, _loop);
             return;
         }
-        alDeleteBuffers(1, &whole);
+        alDeleteBuffers(1, &_buffers[0]);
+        _buffers.clear();
     }
     int bufferCount = std::min(std::max(frameCount, 1), kMaxBufferCount);
 
@@ -247,7 +248,8 @@ void AudioSource::deinit() {
     if (_incremental) {
         _incremental->close();
     }
-    if (!_inited) {
+    // Not by whether it is inited: an init that failed may have made these.
+    if (!_source && _buffers.empty()) {
         return;
     }
     checkMainThread();
@@ -467,8 +469,10 @@ void AudioSource::giveSound(float played) {
         }
         QueuedChunk queued;
         if (_freeBuffers.empty()) {
-            alGenBuffers(1, &queued.buffer);
-            _buffers.push_back(queued.buffer);
+            // Its place first: should making that fail, no buffer is lost.
+            _buffers.push_back(0);
+            alGenBuffers(1, &_buffers.back());
+            queued.buffer = _buffers.back();
         } else {
             queued.buffer = _freeBuffers.back().buffer;
             _freeBytes -= _freeBuffers.back().bytes;
