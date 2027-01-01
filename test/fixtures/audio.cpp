@@ -188,6 +188,7 @@ ByteBuffer TestSound::samples() const {
 
 std::function<void(TestDevice::Call)> TestDevice::beforeCall;
 std::atomic_bool TestDevice::startsNothing {false};
+TestDevice::Names *TestDevice::made {nullptr};
 
 bool TestDevice::stepsIn() {
 #ifdef _WIN32
@@ -226,6 +227,7 @@ bool TestDevice::open() {
 TestDevice::~TestDevice() {
     beforeCall = nullptr;
     startsNothing = false;
+    made = nullptr;
     if (_context) {
         alcMakeContextCurrent(nullptr);
         alcDestroyContext(static_cast<ALCcontext *>(_context));
@@ -252,7 +254,7 @@ MockAudioMixer::~MockAudioMixer() = default;
 #ifndef _WIN32
 
 // The test program's own definitions of the calls a source makes of the
-// device that a test may step in before. The engine's code in this program
+// device that a test may step in before, or have the names from. The engine's code in this program
 // calls these, and each goes on to OpenAL's.
 
 #ifndef AL_API_NOEXCEPT
@@ -277,6 +279,22 @@ void before(TestDevice::Call call) {
 } // namespace
 
 extern "C" {
+
+AL_API void AL_APIENTRY alGenSources(ALsizei count, ALuint *sources) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALsizei, ALuint *)>("alGenSources");
+    next(count, sources);
+    if (TestDevice::made) {
+        TestDevice::made->sources.insert(sources, sources + count);
+    }
+}
+
+AL_API void AL_APIENTRY alGenBuffers(ALsizei count, ALuint *buffers) AL_API_NOEXCEPT {
+    static const auto next = openAl<void (*)(ALsizei, ALuint *)>("alGenBuffers");
+    next(count, buffers);
+    if (TestDevice::made) {
+        TestDevice::made->buffers.insert(buffers, buffers + count);
+    }
+}
 
 AL_API void AL_APIENTRY alGetSourcei(ALuint source, ALenum param, ALint *value) AL_API_NOEXCEPT {
     static const auto next = openAl<void (*)(ALuint, ALenum, ALint *)>("alGetSourcei");

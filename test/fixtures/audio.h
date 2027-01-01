@@ -202,6 +202,17 @@ public:
      */
     static std::atomic_bool startsNothing;
 
+    /** The names OpenAL gave to sources and buffers it made. */
+    struct Names {
+        std::set<uint32_t> sources;
+        std::set<uint32_t> buffers;
+    };
+    /**
+     * Where the names of what OpenAL makes are put, while it is set. Only
+     * where a test can step in.
+     */
+    static Names *made;
+
     ~TestDevice();
 
     /** False when this OpenAL has no such device, and the test should then skip. */

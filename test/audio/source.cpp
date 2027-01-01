@@ -15,11 +15,14 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
 #include <chrono>
 #include <random>
 #include <thread>
 
 #include <gtest/gtest.h>
+
+#include "al.h"
 
 #include "reone/audio/clip.h"
 #include "reone/audio/feed.h"
@@ -54,6 +57,68 @@ TEST(AudioSource, puts_a_clip_in_one_buffer_only_where_its_frames_are_alike_and_
 
     clip.add(AudioClip::Frame {SampleFormat {2, 22050, SampleType::Int16}, ByteBuffer(40, '\0')});
     EXPECT_EQ(std::nullopt, sizeInOneBuffer(clip));
+}
+
+namespace {
+
+/** A clip of a frame for each of \p channels, which is how many it has. */
+std::shared_ptr<AudioClip> clipOfFrames(const std::vector<int> &channels) {
+    auto clip = std::make_shared<AudioClip>();
+    for (int count : channels) {
+        clip->add(AudioClip::Frame {SampleFormat {count, kSilentClipRate, SampleType::Uint8}, ByteBuffer(600)});
+    }
+    return clip;
+}
+
+} // namespace
+
+// OpenAL plays no three channels, so a source cannot be made ready with them.
+TEST(AudioSource, leaves_nothing_in_openal_when_it_cannot_be_made_ready) {
+    TestDevice::Names made;
+    TestDevice device;
+    if (!TestDevice::stepsIn() || !device.open()) {
+        GTEST_SKIP() << "the names OpenAL gives cannot be had here";
+    }
+    TestDevice::made = &made;
+    const auto held = [&made] {
+        return std::count_if(made.sources.begin(), made.sources.end(), alIsSource) +
+               std::count_if(made.buffers.begin(), made.buffers.end(), alIsBuffer);
+    };
+    alGetError();
+
+    // Frames that are alike go into one buffer; others are streamed, and here the second fails.
+    for (const auto &channels : {std::vector<int> {3, 3}, std::vector<int> {1, 3}}) {
+        made = {};
+        {
+            AudioSource source(clipOfFrames(channels));
+            EXPECT_THROW(source.init(), std::invalid_argument);
+        }
+        EXPECT_FALSE(made.sources.empty() || made.buffers.empty());
+        EXPECT_EQ(0, held()) << channels[0] << " channels first";
+    }
+    made = {};
+    {
+        auto pending = std::make_shared<TestPendingClip>();
+        AudioSource source(pending);
+        source.init();
+        pending->result = clipOfFrames({3, 3});
+        EXPECT_THROW(source.render(), std::invalid_argument);
+    }
+    EXPECT_FALSE(made.sources.empty() || made.buffers.empty());
+    EXPECT_EQ(0, held()) << "a clip that came later";
+
+    // One that plays has a source and a buffer for as long as it is kept.
+    made = {};
+    {
+        AudioSource source(clipOfFrames({1, 1}));
+        source.init();
+        source.play();
+        EXPECT_TRUE(source.isPlaying());
+        EXPECT_EQ(2, held());
+    }
+    EXPECT_EQ(0, held());
+    // OpenAL tells of what is let go of twice.
+    EXPECT_EQ(AL_NO_ERROR, alGetError());
 }
 
 // A sound decoded as it plays, heard on a device that plays only as far as
