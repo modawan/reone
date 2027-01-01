@@ -220,7 +220,8 @@ public:
     /**
      * Hands a job over. It comes back refused when there is no room at its
      * priority or the service is shutting down; that is an answer, not an
-     * error.
+     * error. When this throws instead, the job was not taken: it does not
+     * run, is not told of, and may be handed over again.
      */
     virtual void submit(std::shared_ptr<Job> job, JobRequest request) = 0;
 
@@ -356,6 +357,11 @@ private:
 
     void startWorkers();
     void workerLoop();
+
+    /** Takes, refuses or cancels a job handed over. Called with the lock held; where it throws, the job is for submit to give back. */
+    void take(const std::shared_ptr<Job> &job, JobRequest &request);
+    /** Has the jobs this one still waits for no longer hold it. */
+    void unfollow(const std::shared_ptr<Job> &job);
 
     /** Whether a job would be taken in the lane now. Called with the lock held. */
     bool hasRoom(int lane) const;

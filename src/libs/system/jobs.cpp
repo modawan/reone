@@ -129,7 +129,23 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
     job->_priority = request.priority;
     job->_world = request.world;
     job->_ticket = _nextTicket++;
+    try {
+        take(job, request);
+    } catch (...) {
+        // Not taken: nothing here holds the job or counts it, and it has no
+        // ticket, so it may be handed over again.
+        unfollow(job);
+        job->_after.clear();
+        job->_unfinishedBefore = 0;
+        if (_unstarted.erase(job) > 0) {
+            --_stats.pending[laneOf(job->_priority)];
+        }
+        job->_ticket = 0;
+        throw;
+    }
+}
 
+void JobService::take(const std::shared_ptr<Job> &job, JobRequest &request) {
     auto lane = laneOf(job->_priority);
     if (!hasRoom(lane)) {
         // What it was to be told with is not kept: it goes with the request
@@ -140,12 +156,11 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
         ++_stats.refused;
         return;
     }
-    job->_finished = std::move(request.finished);
-    ++_stats.pending[lane];
     _unstarted.insert(job);
+    ++_stats.pending[lane];
 
     bool predecessorLost = false;
-    for (auto &before : request.after) {
+    for (const auto &before : request.after) {
         if (!before) {
             continue;
         }
@@ -157,18 +172,34 @@ void JobService::submit(std::shared_ptr<Job> job, JobRequest request) {
             predecessorLost = true;
             break;
         }
+        // In this order, so that unfollow finds every one that holds the job.
+        // The request keeps them too, and lets go of them off the lock.
+        job->_after.push_back(before);
         before->_followers.push_back(job);
-        job->_after.push_back(std::move(before));
         ++job->_unfinishedBefore;
     }
     if (predecessorLost) {
+        // Room for what finishing it lets go of, so that it does not fail half-way.
+        _givenUp.reserve(1);
+        _letGo.reserve(job->_after.size() + 1);
+        _toTell.reserve(1);
+        job->_finished = std::move(request.finished);
         finish(job, JobState::Cancelled);
         return;
     }
+    startWorkers();
     if (job->_unfinishedBefore == 0) {
         enqueue(job);
     }
-    startWorkers();
+    // Last, once nothing more can fail: until then it stays with the request.
+    job->_finished = std::move(request.finished);
+}
+
+void JobService::unfollow(const std::shared_ptr<Job> &job) {
+    for (const auto &before : job->_after) {
+        auto &others = before->_followers;
+        others.erase(std::remove(others.begin(), others.end(), job), others.end());
+    }
 }
 
 void JobService::cancel(const std::shared_ptr<Job> &job) {
@@ -260,10 +291,19 @@ bool JobService::hasRoom(int lane) const {
 void JobService::enqueue(const std::shared_ptr<Job> &job) {
     auto &lane = _lanes[laneOf(job->_priority)];
     auto &queue = lane.byWorld[job->_world];
-    if (queue.empty()) {
-        lane.turns.push_back(job->_world);
+    try {
+        queue.emplace(job->_ticket, job);
+        if (queue.size() == 1) {
+            lane.turns.push_back(job->_world);
+        }
+    } catch (...) {
+        // The job without its world's turn would never be reached.
+        queue.erase(job->_ticket);
+        if (queue.empty()) {
+            lane.byWorld.erase(job->_world);
+        }
+        throw;
     }
-    queue.emplace(job->_ticket, job);
     letGo(job->_after);
     job->_state.store(JobState::Queued, std::memory_order_release);
     _workAvailable.notify_one();
@@ -323,11 +363,7 @@ void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
         _givenUp.push_back(std::move(job->_run));
         job->_run = nullptr;
     }
-    // The jobs it still waited for no longer hold it.
-    for (const auto &before : job->_after) {
-        auto &others = before->_followers;
-        others.erase(std::remove(others.begin(), others.end(), job), others.end());
-    }
+    unfollow(job);
     letGo(job->_after);
     auto followers = std::move(job->_followers);
     job->_followers.clear();

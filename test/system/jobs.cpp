@@ -475,6 +475,167 @@ TEST(JobService, ends_the_workers_it_started_when_it_cannot_start_them_all) {
     EXPECT_GT(before, 3u);
 }
 
+// Whatever fails as a job is handed over is thrown to whoever hands it over.
+// The job was then not taken: it counts for nothing, takes nobody's room, and
+// can be handed over again, to end as it would have at first.
+TEST(JobService, is_as_it_was_after_it_fails_to_take_a_job_and_takes_it_when_asked_again) {
+    enum class Case {
+        Alone,
+        FollowingOthers,
+        FollowingOneCancelled,
+        WithNoRoom
+    };
+    // Each step of it that can fail does so once, in a service of its own.
+    const auto failAt = [](size_t step, Case which, JobState outcome) {
+        auto options = HeldService::oneWorker();
+        options.maxPending = {8, 3, which == Case::WithNoRoom ? 0 : 1};
+        HeldService held(options);
+        auto &jobs = held.jobs;
+        RunOrder order;
+        const auto add = [&order](std::string name) {
+            return [&order, name](const JobContext &) { order.add(name); };
+        };
+        auto first = submitJob(jobs, request("first"), add("first"));
+        auto second = submitJob(jobs, request("second"), add("second"));
+        auto cancelled = submitJob(jobs, request("cancelled"), add("cancelled"));
+        jobs.cancel(cancelled);
+        const auto was = jobs.stats();
+
+        int told = 0;
+        auto whom = std::make_shared<int>();
+        std::weak_ptr<int> watched = whom;
+        auto asked = request("job", JobPriority::Speculative, 1);
+        if (which == Case::FollowingOthers) {
+            asked.after = {first, second};
+        } else if (which == Case::FollowingOneCancelled) {
+            asked.after = {first, cancelled};
+        }
+        auto again = asked;
+        asked.finished = [&told, whom = std::move(whom)]() { ++told; };
+        again.finished = [&told]() { ++told; };
+
+        auto job = std::make_shared<JobOf<void>>(add("job"));
+        bool failed = false;
+        allocationsBeforeFailure = step;
+        try {
+            jobs.submit(job, std::move(asked));
+        } catch (const std::bad_alloc &) {
+            failed = true;
+        }
+        allocationsBeforeFailure.reset();
+        if (failed) {
+            const auto now = jobs.stats();
+            EXPECT_EQ(was.pending, now.pending);
+            EXPECT_EQ(was.room, now.room);
+            EXPECT_EQ(was.cancelled, now.cancelled);
+            EXPECT_EQ(was.refused, now.refused);
+            EXPECT_EQ(JobState::Waiting, job->state());
+            EXPECT_EQ(0, told);
+            EXPECT_TRUE(watched.expired());
+            jobs.submit(job, std::move(again));
+        }
+
+        held.release();
+        jobs.wait(second);
+        jobs.wait(job);
+        // The worker has told of the job before it comes to another.
+        jobs.wait(submitJob(jobs, request("last"), [](const JobContext &) {}));
+        EXPECT_EQ(outcome, job->state());
+        EXPECT_EQ(outcome == JobState::Refused ? 0 : 1, told);
+        auto ran = std::vector<std::string> {"first", "second"};
+        if (outcome == JobState::Done) {
+            ran.push_back("job");
+        }
+        EXPECT_EQ(ran, order.names());
+        EXPECT_EQ((std::array<int, kNumJobPriorities> {}), jobs.stats().pending);
+        return failed;
+    };
+    for (auto [which, outcome] : {std::pair {Case::Alone, JobState::Done}, std::pair {Case::FollowingOthers, JobState::Done},
+                                  std::pair {Case::FollowingOneCancelled, JobState::Cancelled}, std::pair {Case::WithNoRoom, JobState::Refused}}) {
+        size_t step = 0;
+        for (bool failed = true; failed; ++step) {
+            SCOPED_TRACE("case " + std::to_string(static_cast<int>(which)) + ", step " + std::to_string(step));
+            ASSERT_LT(step, 100u);
+            failed = failAt(step, which, outcome);
+        }
+        EXPECT_GT(step, 1u);
+    }
+}
+
+// One not handed over again never runs, though the jobs it was to follow do,
+// and nothing is kept of it.
+TEST(JobService, keeps_nothing_of_a_job_it_failed_to_take) {
+    HeldService held;
+    auto &jobs = held.jobs;
+    auto first = submitJob(jobs, request("first"), [](const JobContext &) {});
+    auto second = submitJob(jobs, request("second"), [](const JobContext &) {});
+    std::atomic_int ran {0};
+    std::atomic_int told {0};
+
+    for (bool following : {false, true}) {
+        for (size_t before = 0;; ++before) {
+            ASSERT_LT(before, 100u);
+            auto job = std::make_shared<JobOf<void>>([&ran](const JobContext &) { ++ran; });
+            std::weak_ptr<Job> watched = job;
+            auto asked = request("job", JobPriority::Transition, 1 + before);
+            asked.finished = [&told]() { ++told; };
+            if (following) {
+                asked.after = {first, second};
+            }
+            bool taken = false;
+            allocationsBeforeFailure = before;
+            try {
+                jobs.submit(job, std::move(asked));
+                taken = true;
+            } catch (const std::bad_alloc &) {
+            }
+            allocationsBeforeFailure.reset();
+            if (taken) {
+                jobs.cancel(job);
+                break;
+            }
+            job.reset();
+            EXPECT_TRUE(watched.expired()) << before;
+        }
+    }
+
+    told = 0;
+    held.release();
+    jobs.wait(second);
+    jobs.shutdown();
+    EXPECT_EQ(0, ran);
+    EXPECT_EQ(0, told);
+    EXPECT_EQ(3u, jobs.stats().done);
+}
+
+// A service not started before its first job starts its workers for it.
+TEST(JobService, queues_no_job_it_cannot_start_its_workers_for) {
+    for (size_t before = 0;; ++before) {
+        ASSERT_LT(before, 100u);
+        JobService jobs(HeldService::oneWorker());
+        std::atomic_int ran {0};
+        const auto count = [&ran](const JobContext &) { ++ran; };
+        auto job = std::make_shared<JobOf<void>>(count);
+        auto asked = request("job");
+        bool taken = false;
+        allocationsBeforeFailure = before;
+        try {
+            jobs.submit(job, std::move(asked));
+            taken = true;
+        } catch (const std::bad_alloc &) {
+        }
+        allocationsBeforeFailure.reset();
+        if (!taken) {
+            EXPECT_EQ((std::array<int, kNumJobPriorities> {}), jobs.stats().pending);
+        }
+        jobs.wait(submitJob(jobs, request("after"), count));
+        EXPECT_EQ(taken ? 2 : 1, ran);
+        if (taken) {
+            break;
+        }
+    }
+}
+
 TEST(JobService, tells_whoever_asked_that_a_job_is_finished_once_its_state_and_value_are_there_to_read) {
     HeldService held;
     std::shared_ptr<JobOf<int>> job;
