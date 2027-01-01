@@ -98,13 +98,13 @@ Room &TestGameModule::layFloor(Area &area, std::shared_ptr<graphics::Walkmesh> w
     }
     auto &services = area._services;
     serveFloorSurfaces(dynamic_cast<MockSurfaces &>(services.game.surfaces));
+    area._geometry = AreaGeometry({walkmesh}, {kFloorSurface}, {kFloorSurface, kWallSurface});
     auto &scene = services.scene.graphs.get(area._sceneName);
     auto node = std::make_shared<scene::WalkmeshSceneNode>(std::move(walkmesh), scene, services.graphics, services.audio, services.resource);
     auto room = std::make_shared<Room>("floor", glm::vec3(0.0f), nullptr, node);
     node->setUser(*room);
     area._rooms[room->name()] = room;
-    area._roomOrder = {room.get()};
-    area._layoutWalkmeshes = {node};
+    area._layoutRooms = {room.get()};
 
     const auto takeRoom = [&node](scene::ISceneGraph &graph) {
         graph.setWalkableSurfaces({kFloorSurface});
@@ -123,13 +123,6 @@ Room &TestGameModule::layFloor(Area &area, std::shared_ptr<graphics::Walkmesh> w
     const auto real = [ground, room = std::weak_ptr<Room>(room)]() -> const scene::SceneGraph * {
         return room.expired() ? nullptr : ground->scene.get();
     };
-    ON_CALL(*mock, findRoomWalkmesh).WillByDefault([real](const glm::vec3 &position) {
-        return real() ? real()->findRoomWalkmesh(position) : nullptr;
-    });
-    ON_CALL(*mock, findRoomFace).WillByDefault([real](const scene::WalkmeshSceneNode &each, const glm::vec3 &position, scene::RoomFaceProbe probe) {
-        return real() ? real()->findRoomFace(each, position, probe) : std::nullopt;
-    });
-    ON_CALL(*mock, hasStackedFloors).WillByDefault([real]() { return real() && real()->hasStackedFloors(); });
     ON_CALL(*mock, walkRooms).WillByDefault([real](const glm::vec3 &from, const glm::vec3 &to, std::optional<int> maxRooms, bool withBands, std::vector<scene::RoomStretch> &stretches, scene::Collision &end) {
         return real() ? real()->walkRooms(from, to, maxRooms, withBands, stretches, end) : scene::RoomWalkEnd::OffRooms;
     });

@@ -23,6 +23,7 @@
 #include <optional>
 #include <set>
 
+#include "reone/game/areageometry.h"
 #include "reone/game/areamapstate.h"
 #include "reone/game/minigame.h"
 #include "reone/game/transitioncandidate.h"
@@ -58,7 +59,6 @@ class AudioSource;
 namespace graphics {
 
 class AABB;
-class SurfaceSet;
 
 }
 
@@ -309,7 +309,7 @@ public:
     };
     /**
      * The ground height at a point: the height of a face of the room found
-     * under the point (see ISceneGraph::findRoomWalkmesh), 0 when no room lies
+     * under the point (see AreaGeometry::groundAt), 0 when no room lies
      * there, and -9 when the room has no face for the top probe.
      *
      * @param face which face of the room gives the height
@@ -320,22 +320,21 @@ public:
      * the room under the point is found, or straight up over no room.
      */
     glm::vec3 groundNormal(const glm::vec3 &position) const;
-    /** Whether a room lies under a point (see ISceneGraph::findRoomWalkmesh). */
+    /** Whether a room lies under a point (see AreaGeometry::groundAt). */
     bool hasRoomAt(const glm::vec3 &position) const;
     /**
      * Whether the area lays floors over floors (see
-     * scene::ISceneGraph::hasStackedFloors). Where it does, creatures,
-     * triggers, encounters and door outlines, and door and placeable walls,
-     * count only at the level of what meets them.
+     * AreaGeometry::hasStackedFloors). Where it does, creatures, triggers,
+     * encounters and door outlines, and door and placeable walls, count only
+     * at the level of what meets them.
      */
     bool hasStackedFloors() const;
     /**
      * Whether a point stands at the level of something placed at a height,
      * as the outline of a trigger, encounter or door is: always, unless
      * floors lie over others; then whether the floor found under the point
-     * from that height (see scene::ISceneGraph::findRoomWalkmesh and
-     * scene::RoomFaceProbe::Locating), or the height itself over no room,
-     * lies within graphics::Walkmesh::kFloorHeadroom of the point.
+     * from that height (see AreaGeometry::groundAt), or the height itself over
+     * no room, is on the point's level (see AreaGeometry::isSameLevel).
      */
     bool isAtLevelOf(const glm::vec3 &point, float height) const;
     /**
@@ -356,10 +355,10 @@ public:
     /**
      * Whether a point stands on walkable ground for placing a creature or
      * choosing a use point. Only the room found under the point counts (see
-     * ISceneGraph::findRoomWalkmesh), and a point over no room is not walkable.
-     * The surface is that of the room's walk-check face on the point's
-     * vertical (see ISceneGraph::findRoomFace), or the first
-     * surface when there is no such face; its walk cell must not be zero.
+     * AreaGeometry::groundAt), and a point over no room is not walkable. The
+     * surface is that of the room's floor there (see
+     * AreaGeometry::FloorProbe::WalkCheck), or the first surface when it has
+     * none; its walk cell must not be zero.
      */
     bool isPositionWalkable(const glm::vec3 &position) const;
     /**
@@ -494,7 +493,7 @@ public:
     /**
      * Picks the rooms and objects drawn. With the area's visibility loaded,
      * the room shown around is the room found under the leader (see
-     * ISceneGraph::findRoomWalkmesh), under the player of a minigame while one
+     * AreaGeometry::groundAt), under the player of a minigame while one
      * runs, or, while a conversation under way uses a camera of its own, under
      * that camera; where none is found the last one stays, the first room of
      * the layout at first. That room and those its visibility lists are shown,
@@ -614,16 +613,16 @@ public:
 
     bool moveCreature(const std::shared_ptr<Creature> &creature, const glm::vec2 &dir, bool run, float dt,
                       float maxDistance = FLT_MAX, MoveFacing facing = MoveFacing::Turn);
-    /** Puts an object in the room found under it (see ISceneGraph::findRoomWalkmesh), or in none. */
+    /** Puts an object in the room found under it (see AreaGeometry::groundAt), or in none. */
     void determineObjectRoom(Object &object);
     /**
-     * The TSL Force rating of the first room whose WalkCheck walkmesh lies
-     * under a position; 0 in KotOR, over no room, or for a room without an
-     * ARE entry.
+     * The TSL Force rating of the room under a position (see
+     * AreaGeometry::groundAt); 0 in KotOR, over no room, or for a room without
+     * an ARE entry.
      */
     int getRoomForceRating(const glm::vec3 &position) const;
-    /** The first room whose WalkCheck walkmesh lies under a position, or none. */
-    const Room *roomUnder(const glm::vec3 &position) const;
+    /** The room under a position (see AreaGeometry::groundAt), or none. */
+    Room *roomUnder(const glm::vec3 &position) const;
     /** What an ARE room says of its sound. */
     struct RoomAudio {
         int envAudio {0};
@@ -645,10 +644,10 @@ public:
     /** soundObstruction, through \p sceneGraph's line of sight. */
     static float soundObstruction(const scene::ISceneGraph &sceneGraph, const glm::vec3 &source, const glm::vec3 &listener);
     /**
-     * The surface material under a point: that of the room's face of any
-     * material on the point's vertical (see ISceneGraph::findRoomFace),
-     * in the room found under the point (see ISceneGraph::findRoomWalkmesh);
-     * 0 when no room lies under the point or the room has no face there.
+     * The surface material under a point: that of the face of any surface the
+     * point stands on (see AreaGeometry::FloorProbe::Any) in the room found
+     * there (see AreaGeometry::groundAt); 0 when no room lies under the point
+     * or the room has no face there.
      */
     int getSurfaceMaterial(const glm::vec3 &position) const;
     /**
@@ -1073,11 +1072,9 @@ private:
     float _lightningDelay {0.0f};
 
     // END TSL weather
-    /**
-     * Room lookup is first walkable hit in LYT order, not nearest
-     * visible room. Keep that order separately from the name index.
-     */
-    std::vector<Room *> _roomOrder;
+    /** The rooms by their place in the layout; none for one with neither a model nor a walkmesh. */
+    std::vector<Room *> _layoutRooms;
+    AreaGeometry _geometry;
     /** The rooms' walkmeshes by their place in the layout; empty for a room loaded without one. */
     std::vector<std::shared_ptr<scene::WalkmeshSceneNode>> _layoutWalkmeshes;
     std::unordered_map<std::string, int> _roomForceRatings;

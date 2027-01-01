@@ -65,31 +65,6 @@ class ModelNodeSceneNode;
 struct Collision;
 struct GrassProperties;
 
-/**
- * Which faces of a room walkmesh a vertical probe through a point meets. Each
- * probe gives the face the point stands on (see
- * graphics::Walkmesh::standingFace): the first it meets going down, unless
- * the room lays floors over floors and that is a floor over the floor at the
- * point's level.
- */
-enum class RoomFaceProbe {
-    /**
-     * Walk-check faces, from a thousand units above the point to a thousand
-     * below it: the faces by which the room under a point is found.
-     */
-    Locating,
-    /**
-     * Walk-check faces, from a thousand units above the walkmesh's origin to
-     * a thousand below it, whatever the point's height.
-     */
-    WalkCheck,
-    /**
-     * Faces of every material, from a thousand units above the walkmesh's
-     * origin to a thousand below it, whatever the point's height.
-     */
-    Any
-};
-
 class ModelSceneNode;
 
 /** What stands in a shown room (see ISceneGraph::setRoomTest). */
@@ -98,16 +73,6 @@ struct RoomTest {
     std::function<bool(const ModelSceneNode &)> model;
     /** Whether a point, where an object's light stands, is in a shown room. */
     std::function<bool(const glm::vec3 &)> point;
-};
-
-/** The face of a room walkmesh that a vertical probe meets first going down. */
-struct RoomFace {
-    /** The face's surface material. */
-    uint32_t material {0};
-    /** The height of the face's plane on the vertical, 0 for an upright face. */
-    float height {0.0f};
-    /** The face's normal. */
-    glm::vec3 normal {0.0f};
 };
 
 /** How a level walk through the rooms ends (see ISceneGraph::walkRooms). */
@@ -228,26 +193,6 @@ public:
      */
     virtual std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const = 0;
     /**
-     * The first room walkmesh, in layout order, with a walk-check face on the
-     * vertical through a point, within a thousand units above and below it.
-     * Where the area lays floors over floors (see
-     * hasStackedFloors), the first whose walk-check face that the point
-     * stands on (see graphics::Walkmesh::standingFace) lies within
-     * graphics::Walkmesh::kFloorHeadroom of its height comes before it. A
-     * vertical that misses a room is tried on it once more, shifted 0.001
-     * along the diagonal of x and y. Empty when no room lies there.
-     */
-    virtual std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const = 0;
-    /**
-     * The face of a room walkmesh a point stands on, going down the vertical
-     * through it (see RoomFaceProbe); a vertical that meets none is tried once
-     * more, shifted 0.001 along the diagonal of x and y. Empty when it meets
-     * no face.
-     *
-     * @param probe which faces are met, and over which heights
-     */
-    virtual std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const = 0;
-    /**
      * Whether a level walk from origin to dest runs out of the rooms. It starts
      * in the room found under origin and passes from room to room across the
      * perimeter edges that lead into another. It runs out at origin when no
@@ -263,15 +208,6 @@ public:
      */
     virtual bool testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, float radius, float height,
                               std::optional<int> maxRooms, std::vector<float> &outCrossings, Collision &outCollision) const = 0;
-    /**
-     * Whether the area lays one walkable floor over another more than
-     * graphics::Walkmesh::kFloorHeadroom apart, within a room or between two
-     * (see graphics::Walkmesh::hasFloorOverFloor and
-     * graphics::Walkmesh::hasFloorOver). Worked out from the room
-     * walkmeshes and walkable surfaces when first asked, and again after
-     * either is set.
-     */
-    virtual bool hasStackedFloors() const = 0;
     /**
      * How a level walk from origin to dest passes through the rooms. It
      * starts in the room found under origin and passes from room to room
@@ -526,11 +462,8 @@ public:
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
     std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(graphics::SurfaceSet surfaces) override { _cameraSurfaces = surfaces; }
-    std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const override;
-    std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const override;
     bool testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, float radius, float height,
                       std::optional<int> maxRooms, std::vector<float> &outCrossings, Collision &outCollision) const override;
-    bool hasStackedFloors() const override { return floorStacking().area; }
     RoomWalkEnd walkRooms(const glm::vec3 &origin, const glm::vec3 &dest, std::optional<int> maxRooms, bool withBands,
                           std::vector<RoomStretch> &outStretches, Collision &outCollision) const override;
 
@@ -610,7 +543,7 @@ private:
     /** See setRoomTest. */
     std::weak_ptr<const RoomTest> _roomTest;
 
-    /** Which floors lie over others (see hasStackedFloors). */
+    /** Which floors lie over others (see graphics::Walkmesh::hasFloorOver). */
     struct FloorStacking {
         /** Whether any do, within a room or between two. */
         bool area {false};
@@ -737,6 +670,17 @@ private:
     const FloorStacking &floorStacking() const;
     /** Whether a room walkmesh lays floors over its own. */
     bool isStacked(const WalkmeshSceneNode &room) const { return floorStacking().rooms.count(&room) > 0; }
+    /**
+     * The first room walkmesh, in layout order, with a walk-check face on the
+     * vertical through a point, within a thousand units above and below it.
+     * Where the area lays floors over floors (see
+     * floorStacking), the first whose walk-check face that the point
+     * stands on (see graphics::Walkmesh::standingFace) lies within
+     * graphics::Walkmesh::kFloorHeadroom of its height comes before it. A
+     * vertical that misses a room is tried on it once more, shifted 0.001
+     * along the diagonal of x and y. Empty when no room lies there.
+     */
+    std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const;
 
     void refresh();
     /**

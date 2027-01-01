@@ -1041,7 +1041,7 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool o
     // A distance across the ground does not tell floors apart, so where one
     // floor lies over another, a light on another floor is left out. A
     // directional light lights the whole area, not one floor.
-    const bool stacked = onGround && hasStackedFloors();
+    const bool stacked = onGround && floorStacking().area;
 
     // Compute distance from each light to the camera
     std::vector<std::pair<LightSceneNode *, float>> distances;
@@ -1507,7 +1507,7 @@ std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 
     R_PROFILE_ZONE("SceneGraph::findRoomWalkmesh");
     // The first room met; where floors lie over others, the first whose floor
     // under the point is at its level comes before it.
-    const bool stacked = hasStackedFloors();
+    const bool stacked = floorStacking().area;
     std::shared_ptr<WalkmeshSceneNode> first;
     for (const auto &room : _roomWalkmeshes) {
         if (!room) {
@@ -1531,28 +1531,6 @@ std::shared_ptr<WalkmeshSceneNode> SceneGraph::findRoomWalkmesh(const glm::vec3 
         }
     }
     return first;
-}
-
-std::optional<RoomFace> SceneGraph::findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const {
-    const glm::vec3 local {room.absoluteTransformInverse() * glm::vec4(position, 1.0f)};
-    const float top = probe == RoomFaceProbe::Locating
-                          ? (room.absoluteTransformInverse() * glm::vec4(position + glm::vec3 {0.0f, 0.0f, kRoomSurfaceReach}, 1.0f)).z
-                          : kRoomSurfaceReach;
-    const auto standing = standingRoomFace(room, probe == RoomFaceProbe::Any ? SurfaceSet::all() : _walkcheckSurfaces, _walkableSurfaces, local, top,
-                                           isStacked(room));
-    if (!standing) {
-        return std::nullopt;
-    }
-    const Walkmesh::Face face {room.walkmesh().getFace(standing->face)};
-    // The face's plane is taken at the point itself; an upright plane gives
-    // height 0.
-    float localHeight = 0.0f;
-    if (face.normal.z != 0.0f) {
-        const float distance = -glm::dot(face.normal, face.vertices[0]);
-        localHeight = -(face.normal.x * local.x + face.normal.y * local.y + distance) / face.normal.z;
-    }
-    const glm::vec3 point {room.absoluteTransform() * glm::vec4(local.x, local.y, localHeight, 1.0f)};
-    return RoomFace {face.material, point.z, glm::vec3 {room.absoluteTransform() * glm::vec4(face.normal, 0.0f)}};
 }
 
 RoomWalkEnd SceneGraph::walkRooms(const glm::vec3 &origin, const glm::vec3 &dest, std::optional<int> maxRooms, bool withBands,
