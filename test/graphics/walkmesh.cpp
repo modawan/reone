@@ -388,18 +388,18 @@ TEST(Walkmesh, a_second_floor_lies_over_the_first) {
 }
 
 TEST(Walkmesh, a_floor_of_another_walkmesh_lies_over_one_of_this) {
-    // given: two walkmeshes with a floor each at their own ground, the second
-    // placed 3 up
-    Walkmesh lower;
-    addFloor(lower, 0.0f, 0.0f, 2.0f, 2.0f, 0.0f);
-    Walkmesh upper;
-    addFloor(upper, 0.0f, 0.0f, 2.0f, 2.0f, 0.0f);
-    const auto lowerNormals = lower.floorNormals(kFloors);
-    const auto upperNormals = upper.floorNormals(kFloors);
+    // given: walkmeshes with a floor each, on the ground, 3 up and 0.5 up
+    Walkmesh ground;
+    addFloor(ground, 0.0f, 0.0f, 2.0f, 2.0f, 0.0f);
+    Walkmesh loft;
+    addFloor(loft, 0.0f, 0.0f, 2.0f, 2.0f, 3.0f);
+    Walkmesh step;
+    addFloor(step, 0.0f, 0.0f, 2.0f, 2.0f, 0.5f);
+    const auto groundNormals = ground.floorNormals(kFloors);
 
     // when, then
-    EXPECT_TRUE(lower.hasFloorOver(lowerNormals, upper, upperNormals, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 3.0f))));
-    EXPECT_FALSE(lower.hasFloorOver(lowerNormals, upper, upperNormals, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 0.5f))));
+    EXPECT_TRUE(ground.hasFloorOver(groundNormals, loft, loft.floorNormals(kFloors)));
+    EXPECT_FALSE(ground.hasFloorOver(groundNormals, step, step.floorNormals(kFloors)));
 }
 
 TEST(Walkmesh, a_sweep_meets_the_nearer_of_two_walls) {

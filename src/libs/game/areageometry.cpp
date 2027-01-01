@@ -45,7 +45,7 @@ bool anyOverAnother(const std::vector<Floors> &rooms) {
             const Floors &b = rooms[j];
             const bool apart = a.bounds.max().x < b.bounds.min().x || b.bounds.max().x < a.bounds.min().x ||
                                a.bounds.max().y < b.bounds.min().y || b.bounds.max().y < a.bounds.min().y;
-            if (!apart && a.walkmesh.hasFloorOver(a.normals, b.walkmesh, b.normals, glm::mat4(1.0f))) {
+            if (!apart && a.walkmesh.hasFloorOver(a.normals, b.walkmesh, b.normals)) {
                 return true;
             }
         }
