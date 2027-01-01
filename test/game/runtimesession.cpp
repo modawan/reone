@@ -533,7 +533,7 @@ TEST(RuntimeSession, retirement_preserves_save_wide_logical_and_resource_state) 
     EXPECT_CALL(engine.resourceModule().director(),
                 onGameLoad(An<const resource::SaveSlotDescriptor &>()))
         .Times(0);
-    EXPECT_CALL(engine.resourceModule().director(), onModuleLoad(_)).Times(0);
+    EXPECT_CALL(engine.resourceModule().director(), commitModuleLoad(_)).Times(0);
     EXPECT_CALL(engine.audioModule().mixer(), stopAll()).Times(1);
     EXPECT_CALL(sceneGraph, clear()).Times(1);
     game.retireRuntimeSession();

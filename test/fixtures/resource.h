@@ -322,7 +322,6 @@ public:
     ~MockResourceDirector() override;
 
     MOCK_METHOD(void, init, (), (override));
-    MOCK_METHOD(void, onModuleLoad, (const std::string &name), (override));
     MOCK_METHOD(void, onNewGame, (), (override));
     MOCK_METHOD(void, onGameLoad, (std::string_view name), (override));
     MOCK_METHOD(void, onGameLoad, (const SaveSlotDescriptor &slot), (override));

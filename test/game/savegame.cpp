@@ -2648,7 +2648,7 @@ TEST_P(LoadTransactionFixture, aPreCommitFailureLeavesTheRunningSessionAuthorita
     // nothing may be committed or retired on the way out
     EXPECT_CALL(director, commitGameLoad(_)).Times(0);
     EXPECT_CALL(director, onNewGame()).Times(0);
-    EXPECT_CALL(director, onModuleLoad(_)).Times(0);
+    EXPECT_CALL(director, commitModuleLoad(_)).Times(0);
 
     auto generation = TestGameModule::runtimeSessionGeneration(*game);
     auto *modulePtr = game->module().get();

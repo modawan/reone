@@ -100,22 +100,6 @@ void ResourceDirector::init() {
 }
 
 /**
- * Retire the module that was here and put the next one in its place.
- *
- * Both module owners go: the support sources of the old module, and the state
- * of the old module. They are retired separately even though they happen to be
- * retired together here, because they are two lifetimes; collapsing them would
- * make it impossible to replace one without the other later.
- *
- * Global and save-slot sources are untouched. A module transition is no reason
- * to rebuild the installation or to leave the save that is loaded.
- */
-void ResourceDirector::onModuleLoad(const std::string &name) {
-    commitModuleLoad(planModuleLoad(captureModulePlan(
-        name, _saveSession ? _saveSession->workingState() : nullptr)));
-}
-
-/**
  * Validate and atomically replace the loaded save session.
  *
  * Candidate construction validates the working-state archive first. Committing
@@ -355,7 +339,7 @@ std::unique_ptr<IModulePreparation> ResourceDirector::beginModulePreparation(
     auto handOver = [models = _models](PreparedModuleLoad &candidate) {
         if (candidate._roomSources) {
             candidate._roomModels = models->readAhead(
-                std::move(candidate._roomSources), candidate._rooms, candidate._identity->view.catalogue);
+                std::move(candidate._roomSources), candidate._rooms, candidate._identity.view.catalogue);
         }
     };
     if (_jobs && _clock) {
@@ -406,8 +390,7 @@ ModulePreparationInput ResourceDirector::captureModulePreparation(
 }
 
 bool ResourceDirector::sourcesChangedSince(const PreparedModuleLoad &candidate) const {
-    if (!candidate._identity ||
-        candidate._identity->view == _resources.viewIdentity(kOutgoingModuleOwners)) {
+    if (candidate._identity.view == _resources.viewIdentity(kOutgoingModuleOwners)) {
         return false;
     }
     debug(LogChannel::Loading,
@@ -419,16 +402,13 @@ bool ResourceDirector::sourcesChangedSince(const PreparedModuleLoad &candidate) 
 bool ResourceDirector::isPreparationStale(
     const PreparedModuleLoad &candidate,
     const std::shared_ptr<const SaveWorkingState> &enteringWith) const {
-    if (!candidate._identity) {
-        return false;
-    }
     if (sourcesChangedSince(candidate)) {
         return true;
     }
     // Only the module's own saved forms reach its preparation, so a state
     // that differs elsewhere, as it does after any module is left, changes
     // nothing here.
-    const auto &preparedWith = candidate._identity->workingState;
+    const auto &preparedWith = candidate._identity.workingState;
     if (preparedWith == enteringWith) {
         return false;
     }
@@ -453,7 +433,7 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareCapturedModule(
     // returns.
     std::shared_ptr<IResources> view = std::move(input.resources);
     auto firstMount = view->mountToken();
-    auto report = mountModuleLoad(*view, *candidate);
+    auto report = ModuleMountExecutor(*view, candidate->_sources).run(candidate->_plan);
     if (report.outcome == ModuleLoadOutcome::Failed) {
         throw ResourceNotFoundException(
             "Module resources could not be prepared: " + candidate->_moduleName);
@@ -520,46 +500,29 @@ void ResourceDirector::commitModuleLoad(
     // decoded from them: provider caches stop serving a value once a lookup
     // it was read from would be answered differently. Values read from
     // global sources stay cached across the transition.
+    //
+    // Its support sources and its state are two lifetimes, retired one after
+    // the other here. Global and save-slot sources are untouched: a module
+    // transition is no reason to rebuild the installation or to leave the
+    // save that is loaded.
     _resources.clearOwner(ResourceOwner::ActiveModule);
     _resources.clearOwner(ResourceOwner::ActiveModuleState);
 
+    // Preparation opened these and read the module through them. They go into
+    // the game's list as they are, in the order they were mounted, so each
+    // lands where mounting it afresh would have put it and no archive is
+    // opened a second time.
     ResourceMountTransaction transaction(_resources);
-    if (candidate->_mounts) {
-        // Preparation opened these and read the module through them. They go
-        // into the game's list as they are, in the order they were mounted,
-        // so each lands where mounting it afresh would have put it and no
-        // archive is opened a second time.
-        for (auto &mount : *candidate->_mounts) {
-            _resources.adopt(std::move(mount));
-        }
-        candidate->_mounts.reset();
-        transaction.commit();
-        logModuleMount(*candidate, candidate->_mountReport);
-        // The room models were read through these very mounts, so the
-        // provider finds each one read from the source the game now reads.
-        if (_models) {
-            _models->adopt(std::move(candidate->_roomModels));
-        }
-        return;
+    for (auto &mount : candidate->_mounts) {
+        _resources.adopt(std::move(mount));
     }
-    auto report = mountModuleLoad(_resources, *candidate);
-    if (report.outcome != ModuleLoadOutcome::Failed) {
-        transaction.commit();
-        // Mounted afresh, the module's archives are new sources: a model read
-        // ahead from one of them is not taken, and one read from a source
-        // that was mounted all along is.
-        if (_models) {
-            _models->adopt(std::move(candidate->_roomModels));
-        }
-    } else if (candidate->_structurallyValidated) {
-        // Preparation already opened this exact plan. A failure now means the
-        // external resource changed across the commit boundary; the caller has
-        // already chosen replacement and must enter its terminal failure path.
-        throw ResourceNotFoundException(
-            "Prepared module resources changed before commit: " +
-            candidate->_moduleName);
+    transaction.commit();
+    logModuleMount(*candidate);
+    // The room models were read through these very mounts, so the provider
+    // finds each one read from the source the game now reads.
+    if (_models) {
+        _models->adopt(std::move(candidate->_roomModels));
     }
-    logModuleMount(*candidate, report);
 }
 
 void ResourceDirector::commitSaveSession(std::unique_ptr<SaveSessionState> candidate) {
@@ -1157,19 +1120,8 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::planModuleLoad(
         discovered.moduleRoot, std::move(index), std::move(plan)));
 }
 
-ModuleMountReport ResourceDirector::mountModuleLoad(
-    IResources &resources,
-    const PreparedModuleLoad &candidate) {
-    ModuleMountExecutor executor(resources, candidate._sources);
-    return executor.run(candidate._plan);
-}
-
-void ResourceDirector::logModuleMount(
-    const PreparedModuleLoad &candidate,
-    const ModuleMountReport &report) const {
-    if (!candidate._plan.primary) {
-        warn("No primary source found for module '" + candidate._moduleName + "'", LogChannel::Loading);
-    }
+void ResourceDirector::logModuleMount(const PreparedModuleLoad &candidate) const {
+    const auto &report = candidate._mountReport;
     if (report.requiredFailure) {
         warn("Module '" + candidate._moduleName + "' had a required source fail to mount", LogChannel::Loading);
     }

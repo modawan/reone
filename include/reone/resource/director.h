@@ -107,12 +107,11 @@ private:
     std::shared_ptr<Gff> _areaAre;
     std::shared_ptr<Gff> _areaGit;
     bool _structurallyValidated {false};
-    /** None for a plan that was never inspected. */
-    std::optional<ModulePreparationIdentity> _identity;
+    ModulePreparationIdentity _identity;
     // The sources preparation mounted, open, in the order it mounted them,
-    // and what mounting them reported. Set only on an inspected candidate;
-    // the commit mounts these and opens nothing again.
-    std::optional<std::vector<ResourceContainerPair>> _mounts;
+    // and what mounting them reported. The commit mounts these and opens
+    // nothing again.
+    std::vector<ResourceContainerPair> _mounts;
     ModuleMountReport _mountReport;
     // The rooms the area's layout names, and the list the candidate was
     // inspected in, kept for reading the rooms' models ahead through it once
@@ -237,7 +236,6 @@ public:
     virtual ~IResourceDirector() = default;
 
     virtual void init() = 0;
-    virtual void onModuleLoad(const std::string &name) = 0;
     virtual void onNewGame() = 0;
     /**
      * Mount a save resolved by name below the game path.
@@ -350,7 +348,6 @@ public:
     }
 
     void init() override;
-    void onModuleLoad(const std::string &name) override;
     void onNewGame() override;
     void onGameLoad(std::string_view name) override;
     void onGameLoad(const SaveSlotDescriptor &slot) override;
@@ -455,13 +452,7 @@ private:
         std::shared_ptr<const SaveWorkingState> workingState);
     static std::unique_ptr<PreparedModuleLoad> planModuleLoad(
         const ModulePlanInput &input);
-    /** Mounts the candidate's plan into a list: the game's at a commit, a detached one while preparing. */
-    static ModuleMountReport mountModuleLoad(
-        IResources &resources,
-        const PreparedModuleLoad &candidate);
-    void logModuleMount(
-        const PreparedModuleLoad &candidate,
-        const ModuleMountReport &report) const;
+    void logModuleMount(const PreparedModuleLoad &candidate) const;
 
     static void addStagedModuleSources(
         const std::string &moduleRoot,
