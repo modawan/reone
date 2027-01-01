@@ -164,6 +164,9 @@ void JobService::take(const std::shared_ptr<Job> &job, JobRequest &request) {
         if (!before) {
             continue;
         }
+        if (before->_ticket == 0 || before == job) {
+            throw std::logic_error("Job follows one never submitted: " + job->_name);
+        }
         auto state = before->state();
         if (state == JobState::Done) {
             continue;
