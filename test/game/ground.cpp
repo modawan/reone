@@ -176,10 +176,14 @@ struct Ground {
         return area->testDirectLine(*walker, from, to);
     }
 
+    Area::DirectLineTest step(const glm::vec3 &from, const glm::vec3 &to) const {
+        return area->testWalkStep(*walker, from, to);
+    }
+
     /** Whether the walker can go there both straight and as a step of a walk. */
     bool canWalk(const glm::vec3 &from, const glm::vec3 &to) const {
         return walk(from, to).result == Area::DirectLine::Clear &&
-               area->testWalkStep(*walker, from, to).result == Area::DirectLine::Clear;
+               step(from, to).result == Area::DirectLine::Clear;
     }
 
     bool canSee(const glm::vec3 &from, const glm::vec3 &to, const Object *target = nullptr) const {
@@ -496,7 +500,7 @@ TEST(AreaGround, a_step_is_stopped_by_walls_on_a_line_just_above_the_ground) {
     Ground ground;
     auto door = ground.addDoor();
     const auto step = [&ground](const glm::vec3 &from, const glm::vec3 &to) {
-        const auto test = ground.area->testWalkStep(*ground.walker, from, to);
+        const auto test = ground.step(from, to);
         EXPECT_EQ(test.result == Area::DirectLine::Blocked, ground.area->isWalkLineBlocked(*ground.walker, from, to));
         return test;
     };
@@ -518,9 +522,65 @@ TEST(AreaGround, a_step_is_stopped_by_walls_on_a_line_just_above_the_ground) {
     EXPECT_EQ(Area::DirectLine::Blocked, overTheKerb.result);
     EXPECT_LT(glm::distance(glm::vec3(13.5f, 5.0f, 0.0f), overTheKerb.stopPoint), 1e-4f);
     EXPECT_FALSE(overTheKerb.door);
+}
 
-    const auto offTheYard = ground.area->testWalkStep(*ground.walker, {12.0f, 5.0f, 0.0f}, {12.0f, 9.0f, 0.0f});
+TEST(AreaGround, a_step_ends_where_the_ground_does_unless_it_meets_a_wall_there) {
+    Ground ground;
+    const glm::vec3 south {0.0f, -1.0f, 0.0f};
+    const glm::vec3 inYard {12.0f, 5.0f, 0.0f};
+    const glm::vec3 pastYard {12.0f, 9.0f, 0.0f};
+    const glm::vec3 yardsEdge {12.0f, 6.0f, 0.0f};
+
+    const auto offTheYard = ground.step(inYard, pastYard);
     EXPECT_EQ(Area::DirectLine::LeavesRooms, offTheYard.result);
+    EXPECT_LT(glm::distance(yardsEdge, offTheYard.stopPoint), 1e-4f);
+    EXPECT_LT(glm::distance(south, offTheYard.normal), 1e-5f);
+
+    // Past the edge, but within the walker's personal space of it.
+    ground.addPlaceable(kLocker, {12.0f, 6.7f, 0.0f});
+    const auto intoTheLocker = ground.step(inYard, pastYard);
+    EXPECT_EQ(Area::DirectLine::Blocked, intoTheLocker.result);
+    EXPECT_LT(glm::distance(yardsEdge, intoTheLocker.stopPoint), 1e-4f);
+
+    const auto intoTheHallsWall = ground.step({8.0f, 2.0f, 0.0f}, {12.0f, 2.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, intoTheHallsWall.result);
+    EXPECT_LT(glm::distance(glm::vec3(10.0f, 2.0f, 0.0f), intoTheHallsWall.stopPoint), 1e-4f);
+
+    const glm::vec3 outside {15.0f, 1.0f, 0.0f};
+    const auto fromNowhere = ground.step(outside, outside - south);
+    EXPECT_EQ(Area::DirectLine::LeavesRooms, fromNowhere.result);
+    EXPECT_EQ(outside, fromNowhere.stopPoint);
+    EXPECT_LT(glm::distance(south, fromNowhere.normal), 1e-5f);
+}
+
+TEST(AreaGround, a_creature_in_the_way_stops_a_straight_walk) {
+    Ground ground;
+    ground.area->add(ground.speaker);
+    ground.speaker->setPosition({8.5f, 5.0f, 0.0f});
+
+    const auto stopped = ground.walk({6.0f, 5.0f, 0.0f}, {13.0f, 5.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::CreatureBlocked, stopped.result);
+    ASSERT_TRUE(stopped.blocker);
+    EXPECT_EQ(ground.speaker.get(), &stopped.blocker->get());
+    EXPECT_LT(stopped.stopPoint.x, 8.5f);
+    EXPECT_GT(stopped.stopPoint.x, 6.0f);
+}
+
+TEST(AreaGround, a_creature_stops_a_step_before_a_wall_only_from_an_earlier_room) {
+    Ground ground;
+    ground.addPlaceable(kKerb, {13.0f, 5.0f, 0.0f});
+    ground.area->add(ground.speaker);
+    const glm::vec3 from {6.0f, 5.0f, 0.0f};
+    const glm::vec3 to {15.0f, 5.0f, 0.0f};
+
+    ground.speaker->setPosition({8.5f, 5.0f, 0.0f});
+    const auto inTheHall = ground.step(from, to);
+    EXPECT_EQ(Area::DirectLine::CreatureBlocked, inTheHall.result);
+    ASSERT_TRUE(inTheHall.blocker);
+    EXPECT_EQ(ground.speaker.get(), &inTheHall.blocker->get());
+
+    ground.speaker->setPosition({12.0f, 5.0f, 0.0f});
+    EXPECT_EQ(Area::DirectLine::Blocked, ground.step(from, to).result);
 }
 
 TEST(AreaGround, an_outline_on_the_floor_is_in_the_way_of_a_body) {
