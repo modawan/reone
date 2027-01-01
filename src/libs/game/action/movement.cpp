@@ -188,6 +188,7 @@ void MoveToObjectAction::execute(std::shared_ptr<Action> self, Object &actor, fl
         if (expired) {
             // Out of time, the mover jumps to the object as a jump to it does.
             jumpToObject(*creatureActor, *_moveTo, true, _game);
+            creatureActor->stopWalking();
             complete();
             return;
         }
@@ -389,6 +390,7 @@ void MoveToLocationAction::execute(std::shared_ptr<Action> self, Object &actor, 
     };
     if (isForced() && _game.activeTimeMilliseconds(actor) >= _forcedState.expiryMilliseconds) {
         putDown();
+        creatureActor->stopWalking();
         complete();
         return;
     }
