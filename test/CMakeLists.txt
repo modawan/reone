@@ -225,6 +225,7 @@ set(TESTS_SOURCES
     ${TESTS_SOURCE_DIR}/resource/provider/preparedslots.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/scripts.cpp
     ${TESTS_SOURCE_DIR}/resource/provider/textures.cpp
+    ${TESTS_SOURCE_DIR}/resource/provider/walkmeshes.cpp
     ${TESTS_SOURCE_DIR}/resource/2da.cpp
     ${TESTS_SOURCE_DIR}/resource/decodedcache.cpp
     ${TESTS_SOURCE_DIR}/resource/resources.cpp

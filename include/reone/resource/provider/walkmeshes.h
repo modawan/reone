@@ -35,6 +35,11 @@ public:
 
     virtual void clear() = 0;
 
+    /**
+     * The walkmesh, or none when no source holds it.
+     *
+     * @throws ResourceReadException when it is held and cannot be read
+     */
     virtual std::shared_ptr<graphics::Walkmesh> get(const std::string &resRef, ResType type) = 0;
 };
 
