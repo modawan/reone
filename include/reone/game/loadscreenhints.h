@@ -33,8 +33,9 @@ namespace game {
 
 /**
  * The hints of the loading screen, each kind taken in turn. Gameplay hints
- * are the GamePlayHint column of loadscreenhints.2da. Story hints follow the
- * area, the first digit of the module's name: TSL takes the area's rows of
+ * are the GamePlayHint column of loadscreenhints.2da, or for a player with a
+ * controller its GamePlayHintXbox column, if it has one. Story hints follow
+ * the area, the first digit of the module's name: TSL takes the area's rows of
  * loadstoryhints.2da, ten areas each with a turn of its own; KotOR takes
  * the StoryHint column of loadscreenhints.2da in one turn. Saved games keep
  * where each turn stands.
@@ -48,7 +49,10 @@ public:
     /** TSL passes its story hints table; KotOR keeps its story hints in the first. */
     void load(const resource::TwoDA &screenHints,
               std::optional<std::reference_wrapper<const resource::TwoDA>> storyHints) {
-        _gameplayHints = readColumn(screenHints, "gameplayhint");
+        static const std::string kHints {"gameplayhint"};
+        static const std::string kControllerHints {"gameplayhintxbox"};
+        _gameplayHints = readColumn(screenHints, kHints);
+        _controllerHints = readColumn(screenHints, screenHints.getColumnIndex(kControllerHints) != -1 ? kControllerHints : kHints);
         _areaStories = storyHints.has_value();
         if (_areaStories) {
             _storyHints = readColumn(*storyHints, "storyhint");
@@ -60,8 +64,8 @@ public:
     }
 
     /** The next gameplay hint; past the column's end, or at an empty row, the turn starts again. */
-    int nextGameplayHint() {
-        return nextInTurn(_gameplayHints, _gameplayTurn);
+    int nextGameplayHint(bool forController = false) {
+        return nextInTurn(forController ? _controllerHints : _gameplayHints, _gameplayTurn);
     }
 
     /** The next story hint for the module's area; 0 when there is none. */
@@ -128,6 +132,8 @@ public:
 private:
     bool _areaStories {false};
     std::vector<std::optional<int>> _gameplayHints;
+    /** The same for a player with a controller. */
+    std::vector<std::optional<int>> _controllerHints;
     std::vector<std::optional<int>> _storyHints;
     std::vector<std::optional<int>> _storyAreas;
     /** The rows the turns stand at; a save keeps each in a byte. */

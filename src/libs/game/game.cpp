@@ -46,6 +46,7 @@
 #include "reone/game/action/useskill.h"
 #include "reone/game/camerastyle.h"
 #include "reone/game/combat.h"
+#include "reone/game/controllertexts.h"
 #include "reone/game/d20/classes.h"
 #include "reone/game/d20/races.h"
 #include "reone/game/d20/spells.h"
@@ -1058,12 +1059,16 @@ void Game::initTables() {
     // has a column for them.
     auto tutorials = getRequiredTwoDA(twoDas, "tutorial");
     const std::string messagePrefix = tsl ? "Message_PC" : "Message";
+    const std::string controllerPrefix = tsl ? "Message_Xbox" : messagePrefix;
     std::vector<std::string> messageColumns;
+    std::vector<std::string> controllerColumns;
     for (int page = 0;; ++page) {
         auto column = messagePrefix + std::to_string(page);
         if (tutorials->getColumnIndex(column) == -1) {
             break;
         }
+        auto controllerColumn = controllerPrefix + std::to_string(page);
+        controllerColumns.push_back(tutorials->getColumnIndex(controllerColumn) != -1 ? std::move(controllerColumn) : column);
         messageColumns.push_back(std::move(column));
     }
     _tutorials.clear();
@@ -1071,6 +1076,9 @@ void Game::initTables() {
         TutorialRow tutorial;
         for (const auto &column : messageColumns) {
             tutorial.messages.push_back(tutorials->getIntOpt(row, column));
+        }
+        for (const auto &column : controllerColumns) {
+            tutorial.controllerMessages.push_back(tutorials->getIntOpt(row, column));
         }
         tutorial.icon = tutorials->getString(row, "Icon");
         _tutorials.push_back(std::move(tutorial));
@@ -8962,6 +8970,59 @@ std::optional<std::string> Game::controllerButtonName(int inputEvent, bool alter
     return button ? buttonName(*button) : std::nullopt;
 }
 
+bool Game::namesControllerButtons() const {
+    return usesControllerScreens() && !_controllerButtonNames.empty();
+}
+
+// A language's text file may leave a controller's text out.
+int Game::textForDevice(int strRef) const {
+    const auto text = namesControllerButtons() ? controllerTextOf(strRef, isTSL()) : std::nullopt;
+    return text && !_services.resource.strings.getText(*text).empty() ? *text : strRef;
+}
+
+std::string Game::lineForDevice(const std::string &text, int strRef) const {
+    const int shown = textForDevice(strRef);
+    auto &strings = _services.resource.strings;
+    return shown != strRef && text == strings.getText(strRef) ? strings.getText(shown) : text;
+}
+
+/** A button the texts name by a number, and the input event they name it for, which the player may bind to another. */
+struct TextButton {
+    int number;
+    input::KeyCode button;
+    int event;
+};
+
+// The fifth and the sixth are buttons that today's controllers lack, and the
+// shoulders take their place.
+static constexpr std::array<TextButton, 7> kTextButtons {{
+    {16, input::KeyCode::GamepadSouth, InputEvents::defaultAction},
+    {17, input::KeyCode::GamepadEast, InputEvents::cancelCombat},
+    {18, input::KeyCode::GamepadWest, InputEvents::actionMenuQueue},
+    {19, input::KeyCode::GamepadNorth, InputEvents::clearOneAction},
+    {20, input::KeyCode::GamepadRightShoulder, InputEvents::changeCharacter},
+    {21, input::KeyCode::GamepadLeftShoulder, InputEvents::pause},
+    {22, input::KeyCode::GamepadBack, InputEvents::soloMode},
+}};
+
+// The first is for the default action in play and for the throttle in a race.
+// Elsewhere it chooses, as South does whatever it is bound to.
+std::optional<std::string> Game::textButtonName(int number) const {
+    if (!namesControllerButtons()) {
+        return std::nullopt;
+    }
+    const auto named = std::find_if(kTextButtons.begin(), kTextButtons.end(), [number](const TextButton &each) { return each.number == number; });
+    if (named == kTextButtons.end()) {
+        return std::nullopt;
+    }
+    const bool racing = _screen == Screen::SwoopRace;
+    if (named->event == InputEvents::defaultAction && _screen != Screen::InGame && !racing) {
+        return buttonName(named->button);
+    }
+    const int event = named->event == InputEvents::defaultAction && racing ? InputEvents::minigameFire : named->event;
+    return buttonName(controllerButtonOf(event).value_or(named->button));
+}
+
 std::optional<input::KeyCode> Game::controllerButtonOf(int inputEvent, bool alternate) const {
     // Either pause event does the same.
     const int event = inputEvent == InputEvents::pauseAlternate ? InputEvents::pause : inputEvent;
@@ -9195,7 +9256,7 @@ std::string Game::getTokenValue(const std::string &name, const std::map<int, std
             hidden = false;
             break;
         case StringTokenAction::Button:
-            value = std::string(1, static_cast<char>(defaultValue));
+            value = textButtonName(defaultValue).value_or(std::string(1, static_cast<char>(defaultValue)));
             break;
         case StringTokenAction::KeyName: {
             // The name of the key bound to the input event the default names;
@@ -9425,7 +9486,7 @@ void Game::setLoadScreenHint(int strRef) {
 }
 
 void Game::showNextLoadScreenHint(const std::string &moduleName, bool story) {
-    setLoadScreenHint(story ? _loadScreenHints.nextStoryHint(moduleName) : _loadScreenHints.nextGameplayHint());
+    setLoadScreenHint(textForDevice(story ? _loadScreenHints.nextStoryHint(moduleName) : _loadScreenHints.nextGameplayHint(namesControllerButtons())));
 }
 
 // The hint changes at the load's steps below these: KotOR's and TSL's.
@@ -9960,10 +10021,13 @@ static constexpr int kAttackTutorial = 34;
 static constexpr int kAttackMashTutorial = 35;
 static constexpr int kMenuCastRefusedStrRef = 1434;
 
-// A page of a tutorial window: the string reference of its message, none
-// when the cell is blank or the window has no such page.
-static std::optional<int> tutorialMessage(const std::vector<std::optional<int>> &messages, int page) {
-    return page >= 0 && page < static_cast<int>(messages.size()) ? messages[page] : std::nullopt;
+std::optional<int> Game::tutorialMessage(int id, int page) const {
+    const auto &tutorial = _tutorials[id];
+    const auto &messages = namesControllerButtons() ? tutorial.controllerMessages : tutorial.messages;
+    if (page < 0 || page >= static_cast<int>(messages.size()) || !messages[page]) {
+        return std::nullopt;
+    }
+    return textForDevice(*messages[page]);
 }
 
 // A tutorial window exists when its row has a first page.
@@ -9971,7 +10035,7 @@ bool Game::isTutorialWindowValid(int id) const {
     if (id < 0 || id > kLastTutorial || id >= static_cast<int>(_tutorials.size())) {
         return false;
     }
-    return tutorialMessage(_tutorials[id].messages, 0).has_value();
+    return tutorialMessage(id, 0).has_value();
 }
 
 bool Game::requestTutorialWindow(int id, uint32_t actor, uint32_t subject, uint32_t param) {
@@ -10043,11 +10107,11 @@ void Game::commitTutorialWindow() {
 
 bool Game::showTutorialPage() {
     const auto &tutorial = _tutorials[_tutorial->id];
-    auto message = tutorialMessage(tutorial.messages, _tutorialPage);
+    auto message = tutorialMessage(_tutorial->id, _tutorialPage);
     if (!message) {
         return false;
     }
-    const bool hasNext = tutorialMessage(tutorial.messages, _tutorialPage + 1).has_value();
+    const bool hasNext = tutorialMessage(_tutorial->id, _tutorialPage + 1).has_value();
 
     std::string icon;
     const auto &iconResRef = tutorial.icon;
@@ -10095,13 +10159,12 @@ bool Game::showTutorialPage() {
 }
 
 bool Game::showNextTutorialPage() {
-    const auto &tutorial = _tutorials[_tutorial->id];
-    auto message = tutorialMessage(tutorial.messages, _tutorialPage + 1);
+    auto message = tutorialMessage(_tutorial->id, _tutorialPage + 1);
     if (!message) {
         return false;
     }
     ++_tutorialPage;
-    const bool hasNext = tutorialMessage(tutorial.messages, _tutorialPage + 1).has_value();
+    const bool hasNext = tutorialMessage(_tutorial->id, _tutorialPage + 1).has_value();
     _tutorialPopup->setMessage(getInterfaceText(*message));
     _tutorialPopup->setConfirmText(_services.resource.strings.getText(hasNext ? kTutorialNextStrRef : kTutorialCloseStrRef));
     return true;
@@ -12610,7 +12673,7 @@ bool Game::showPazaakHelpPage(const std::shared_ptr<PazaakHelp> &help, size_t pa
             help->onDone();
         }
     };
-    const std::string text(strings.getText(pages[page]));
+    const std::string text(strings.getText(textForDevice(pages[page])));
     bool shown;
     if (page > 0 || (first && help->cancelStrRef >= 0)) {
         auto back = [help, page, turn]() {

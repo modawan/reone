@@ -139,6 +139,8 @@ public:
     std::string getEntryText(const std::string &plotId, int state);
     /** @return text of the entry shown of the quest, or none if not present */
     std::string getShownText(const std::string &plotId);
+    /** @return string reference of that text, or -1 if the quest is not present or its text has none */
+    int getShownTextStrRef(const std::string &plotId);
 
     /** Quests in the order they were received. */
     const std::vector<Quest> &quests() const { return _quests; }

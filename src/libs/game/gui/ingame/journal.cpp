@@ -344,7 +344,7 @@ void JournalMenu::refreshEntryText(const std::string &plotId) {
 
     // A quest on a planet names the planet above its entry.
     Journal &journal = _game.journal();
-    std::string text(journal.getShownText(plotId));
+    std::string text(_game.lineForDevice(journal.getShownText(plotId), journal.getShownTextStrRef(plotId)));
     const auto *category = journal.findCategory(plotId);
     if (category && category->planetId != -1) {
         auto planets = _services.resource.twoDas.get("planetary");

@@ -59,6 +59,8 @@ static constexpr int kPartyItemTargetPrompt = 124446;
 static constexpr int kPartyItemTargetCanUse = 124447;
 static constexpr int kPartyItemTargetCannotUse = 124448;
 static constexpr int kPartyItemTargetHint = 124449;
+/** With a controller the line under it names the button that calls the choice off. */
+static constexpr int kPartyItemTargetCancel = 38626;
 
 /** The tutorial window and message a behaviour selection brings. */
 struct BehaviorSelection {
@@ -544,14 +546,16 @@ void ActionBar::cancelPartyItemTarget() {
 }
 
 std::string ActionBar::partyItemTargetPrompt() const {
+    const bool controller = _game.namesControllerButtons();
+    const std::string hint = controller ? _game.tooltipText(kPartyItemTargetCancel, InputEvents::cancelCombat) : _game.getInterfaceText(kPartyItemTargetHint);
     if (!_pointedMember) {
-        return _game.getInterfaceText(kPartyItemTargetPrompt) + "\n" + _game.getInterfaceText(kPartyItemTargetHint);
+        return _game.getInterfaceText(controller ? kPartyItemTargetCanUse : kPartyItemTargetPrompt) + "\n" + hint;
     }
     std::shared_ptr<Creature> member = _game.party().getMember(*_pointedMember);
     const Item &item = *_partyItemTarget->item;
     const bool usable = item.isRuntimeLive() && canTreatMember(*member, item);
     return _game.getInterfaceText(usable ? kPartyItemTargetCanUse : kPartyItemTargetCannotUse) + " " +
-           member->name() + "\n" + _game.getInterfaceText(kPartyItemTargetHint);
+           member->name() + "\n" + hint;
 }
 
 void ActionBar::updateNotice() {

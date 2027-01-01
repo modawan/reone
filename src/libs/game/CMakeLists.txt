@@ -79,6 +79,7 @@ set(GAME_HEADERS
     ${GAME_INCLUDE_DIR}/combattables.h
     ${GAME_INCLUDE_DIR}/contextaction.h
     ${GAME_INCLUDE_DIR}/contextorder.h
+    ${GAME_INCLUDE_DIR}/controllertexts.h
     ${GAME_INCLUDE_DIR}/d20/attributes.h
     ${GAME_INCLUDE_DIR}/d20/class.h
     ${GAME_INCLUDE_DIR}/d20/classes.h
@@ -443,6 +444,7 @@ set(GAME_SOURCES
     ${GAME_SOURCE_DIR}/gamepads.cpp
     ${GAME_SOURCE_DIR}/globalfade.cpp
     ${GAME_SOURCE_DIR}/contextorder.cpp
+    ${GAME_SOURCE_DIR}/controllertexts.cpp
     ${GAME_SOURCE_DIR}/itemdescription.cpp
     ${GAME_SOURCE_DIR}/gui/actionbar.cpp
     ${GAME_SOURCE_DIR}/gui/actionstrip.cpp
