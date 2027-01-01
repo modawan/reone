@@ -525,6 +525,7 @@ public:
     static void setDoorClosedWalkmesh(Door &door, std::shared_ptr<scene::WalkmeshSceneNode> walkmesh);
     static void loadAreaARE(Area &area, const resource::generated::ARE &are);
     static void loadAreaLayout(Area &area);
+    static void loadAreaVisibility(Area &area);
     /**
      * The surfaces of a floor given to layFloor: what is walked on, which many
      * mocks of the surfaces take 0 for, and what stops a walk.

@@ -29,6 +29,7 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/door.h"
 #include "reone/game/object/placeable.h"
+#include "reone/game/party.h"
 #include "reone/game/room.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/gff.h"
@@ -45,6 +46,10 @@ using namespace testing;
 
 void reone::game::TestGameModule::loadAreaLayout(Area &area) {
     area.loadLYT();
+}
+
+void reone::game::TestGameModule::loadAreaVisibility(Area &area) {
+    area.loadVIS();
 }
 
 namespace {
@@ -435,6 +440,46 @@ TEST(AreaGround, a_creature_on_the_level_of_another_room_leaves_the_one_it_was_l
     ground.area->groundCreature(walker);
     EXPECT_FLOAT_EQ(0.0f, walker.position().z);
     EXPECT_EQ(kYard, walker.groundRoomHint());
+}
+
+TEST(AreaGround, the_force_rating_of_a_place_is_that_of_the_room_under_it_in_tsl) {
+    resource::generated::ARE are;
+    are.Rooms = {{.ForceRating = 3, .RoomName = "Yard"}};
+    for (GameID gameId : {GameID::KotOR, GameID::TSL}) {
+        Ground ground({}, gameId);
+        TestGameModule::loadAreaARE(*ground.area, are);
+
+        EXPECT_EQ(gameId == GameID::TSL ? 3 : 0, ground.area->getRoomForceRating({13.0f, 5.0f, 0.0f}));
+        EXPECT_EQ(0, ground.area->getRoomForceRating({5.0f, 5.0f, 0.0f}));
+        EXPECT_EQ(0, ground.area->getRoomForceRating({15.0f, 1.0f, 0.0f}));
+    }
+}
+
+TEST(AreaGround, the_room_shown_around_is_the_first_until_the_leader_stands_in_another) {
+    Ground ground;
+    auto &area = *ground.area;
+    const auto isShown = [&area](const glm::vec3 &point) { return area.roomUnder(point)->isVisible(); };
+    const glm::vec3 inHall {5.0f, 5.2f, 0.0f};
+    const glm::vec3 inYard {13.0f, 5.0f, 0.0f};
+    // Neither room sees the other.
+    ON_CALL(ground.engine.resourceModule().visibilities(), get(_)).WillByDefault(Return(std::make_shared<Visibility>()));
+    TestGameModule::loadAreaVisibility(area);
+
+    area.updateRoomVisibility();
+    EXPECT_TRUE(isShown(inHall));
+    EXPECT_FALSE(isShown(inYard));
+
+    ground.game->party().addMember(kNpcPlayer, ground.walker);
+    ground.walker->setPosition(inYard);
+    area.updateRoomVisibility();
+    EXPECT_FALSE(isShown(inHall));
+    EXPECT_TRUE(isShown(inYard));
+
+    // Off the rooms the last one stays.
+    ground.walker->setPosition({15.0f, 1.0f, 0.0f});
+    area.updateRoomVisibility();
+    EXPECT_TRUE(isShown(inYard));
+    EXPECT_FALSE(isShown(inHall));
 }
 
 TEST(AreaGround, a_straight_walk_goes_from_room_to_room_and_ends_where_the_ground_does) {
