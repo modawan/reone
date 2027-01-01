@@ -49,10 +49,11 @@ void reone::game::TestGameModule::loadAreaLayout(Area &area) {
 
 namespace {
 
-// Rows of surfacemat.2da: dirt is walked on, and nobody walks on the other.
-// Both stop sight.
+// Rows of surfacemat.2da: dirt is walked on, nobody walks on the second, and
+// no walk checks the third. All of them stop sight.
 constexpr uint32_t kDirt = 1;
 constexpr uint32_t kNonWalk = 7;
+constexpr uint32_t kObscuring = 2;
 
 // Tall enough that a line at eye height does not run along the seam between the
 // two triangles of a wall.
@@ -60,6 +61,7 @@ constexpr float kWallHeight = 4.0f;
 // The rooms' places in the layout.
 constexpr int kHall = 1;
 constexpr int kYard = 2;
+constexpr int kGallery = 3;
 
 // Rows of the test's genericdoors.2da.
 constexpr int kSolidDoor = 0;
@@ -80,6 +82,14 @@ const glm::vec3 kUp {0.0f, 0.0f, 1.0f};
 // touching a wall.
 constexpr float kWallGap = 0.03f;
 
+/** What lies over the yard of Ground from x = 11 to 15, if anything. */
+struct OverYard {
+    /** A part of the yard itself, 3 up. */
+    bool balcony {false};
+    /** A room of its own, this high up. */
+    std::optional<float> gallery {};
+};
+
 /**
  * An area loaded as the game loads one, in a scene of its own, with walkmeshes
  * read from files. Seen from above:
@@ -94,8 +104,9 @@ constexpr float kWallGap = 0.03f;
  *        0      3              10
  *
  * The hall has a wall round it but for the doorway, and the ground of the yard
- * and the ramp just ends. The ramp rises by 2. A balcony can lie 3 over the
- * yard from x = 11 to 15. The layout's first room is a sky, which has no
+ * and the ramp just ends. The ramp rises by 2. An awning lies over the yard
+ * from x = 15 to 16 and rises from 2 to 3. Behind the hall, up to y = 12, is a
+ * ledge nobody walks on. The layout's first room is a sky, which has no
  * walkmesh.
  */
 struct Ground {
@@ -109,7 +120,7 @@ struct Ground {
     std::shared_ptr<Creature> walker;
     std::shared_ptr<Creature> speaker;
 
-    explicit Ground(bool balcony = false) {
+    explicit Ground(const OverYard &over = {}, GameID gameId = GameID::KotOR) {
         markMainThread(); // walkmeshes hand their outlines to the device
         engine.init();
         auto &services = engine.services();
@@ -121,7 +132,7 @@ struct Ground {
             "test", engine.sceneModule().renderPipelineFactory(), graphicsOptions, services.graphics, services.audio, services.resource);
         graph->setWalkableSurfaces({kDirt});
         graph->setWalkcheckSurfaces({kDirt, kNonWalk});
-        graph->setLineOfSightSurfaces({kDirt, kNonWalk});
+        graph->setLineOfSightSurfaces({kDirt, kNonWalk, kObscuring});
         ON_CALL(engine.sceneModule().graphs(), get(_)).WillByDefault(ReturnRef(*graph));
 
         engine.serveTable("genericdoors", TwoDA::Builder().columns({"modelname", "blocksight"}).row({"door", "1"}).row({"door", "0"}));
@@ -130,10 +141,10 @@ struct Ground {
         for (const char *name : {"door", "crate", "kerb", "locker"}) {
             ON_CALL(engine.resourceModule().models(), get(name)).WillByDefault(Return(scene::makeHookedModel(name, {})));
         }
-        serveRooms(balcony);
+        serveRooms(over);
         serveObjects();
 
-        game = std::make_unique<Game>(GameID::KotOR, "", engine.options(), services, console);
+        game = std::make_unique<Game>(gameId, "", engine.options(), services, console);
         area = game->newArea();
         TestGameModule::loadAreaLayout(*area);
         walker = game->newCreature();
@@ -196,7 +207,7 @@ private:
         ON_CALL(engine.resourceModule().walkmeshes(), get(name, type)).WillByDefault(Return(std::move(walkmesh)));
     }
 
-    void serveRooms(bool balcony) {
+    void serveRooms(const OverYard &over) {
         const glm::vec2 doorwayLow {10.0f, 4.0f};
         const glm::vec2 doorwayHigh {10.0f, 6.0f};
 
@@ -210,18 +221,29 @@ private:
             graphics::addWall(hall, round[i - 1], round[i], 0.0f, kWallHeight, kNonWalk);
         }
         graphics::addWall(hall, {3.0f, 4.0f}, {3.0f, 0.0f}, 0.0f, kWallHeight, kNonWalk);
+        graphics::addFloor(hall, {0.0f, 10.0f}, {10.0f, 12.0f}, 0.0f, kNonWalk);
         serveWalkmesh("hall", ResType::Wok, graphics::asRoomWalkmesh(hall, hallFloors, {{.from = doorwayLow, .to = doorwayHigh, .room = kYard}}));
 
         graphics::Walkmesh yard;
         graphics::addFloor(yard, doorwayLow, {16.0f, 6.0f}, 0.0f, kDirt);
         graphics::addRamp(yard, {16.0f, 4.0f}, {20.0f, 6.0f}, 0.0f, 2.0f, kDirt);
-        if (balcony) {
-            graphics::addFloor(yard, {11.0f, 4.0f}, {15.0f, 6.0f}, 3.0f, kDirt);
+        const glm::vec2 overLow {11.0f, 4.0f};
+        const glm::vec2 overHigh {15.0f, 6.0f};
+        if (over.balcony) {
+            graphics::addFloor(yard, overLow, overHigh, 3.0f, kDirt);
         }
-        serveWalkmesh("yard", ResType::Wok, graphics::asRoomWalkmesh(yard, static_cast<uint32_t>(yard.faces.size()), {{.from = doorwayLow, .to = doorwayHigh, .room = kHall}}));
+        const auto yardFloors = static_cast<uint32_t>(yard.faces.size());
+        graphics::addRamp(yard, {15.0f, 4.0f}, {16.0f, 6.0f}, 2.0f, 3.0f, kObscuring);
+        serveWalkmesh("yard", ResType::Wok, graphics::asRoomWalkmesh(yard, yardFloors, {{.from = doorwayLow, .to = doorwayHigh, .room = kHall}}));
 
         auto layout = std::make_shared<Layout>();
         layout->rooms = {{.name = "sky"}, {.name = "hall"}, {.name = "yard"}};
+        if (over.gallery) {
+            graphics::Walkmesh gallery;
+            graphics::addFloor(gallery, overLow, overHigh, *over.gallery, kDirt);
+            serveWalkmesh("gallery", ResType::Wok, graphics::asRoomWalkmesh(gallery, /*floors=*/2));
+            layout->rooms.push_back({.name = "gallery"});
+        }
         ON_CALL(engine.resourceModule().layouts(), get(_)).WillByDefault(Return(layout));
     }
 
@@ -297,7 +319,7 @@ TEST(AreaGround, an_object_is_in_the_room_it_stands_over) {
 
 TEST(AreaGround, a_point_keeps_to_its_own_floor_where_another_lies_over_it) {
     EXPECT_FALSE(Ground().area->hasStackedFloors());
-    Ground ground(/*balcony=*/true);
+    Ground ground({.balcony = true});
     const auto &area = *ground.area;
     ASSERT_TRUE(area.hasStackedFloors());
 
@@ -313,6 +335,102 @@ TEST(AreaGround, a_point_keeps_to_its_own_floor_where_another_lies_over_it) {
     scene::Collision highest;
     ASSERT_TRUE(area.testRoomSurface(glm::vec2(under), highest));
     EXPECT_FLOAT_EQ(3.0f, highest.intersection.z);
+}
+
+TEST(AreaGround, the_level_of_something_is_that_of_the_floor_found_from_its_height) {
+    Ground ground({.balcony = true});
+    const auto &area = *ground.area;
+
+    EXPECT_TRUE(area.isAtLevelOf({13.0f, 5.0f, 3.0f}, 1.5f)) << "from between the two floors the upper is found";
+    EXPECT_FALSE(area.isAtLevelOf({13.0f, 5.0f, 0.0f}, 1.5f));
+    // Over no room.
+    EXPECT_TRUE(area.isAtLevelOf({15.0f, 1.0f, 1.0f}, 1.5f));
+    EXPECT_FALSE(area.isAtLevelOf({15.0f, 1.0f, 3.0f}, 1.5f));
+}
+
+TEST(AreaGround, an_awning_over_the_ground_is_its_surface_and_top_but_nobody_stands_on_it) {
+    Ground ground;
+    auto &area = *ground.area;
+    const glm::vec3 underAwning {15.5f, 5.2f, 0.0f};
+    const glm::vec3 inYard {13.0f, 5.0f, 0.0f};
+    const glm::vec3 onLedge {5.2f, 11.0f, 0.0f};
+    const glm::vec3 outside {15.0f, 1.0f, 0.0f};
+
+    EXPECT_EQ(kObscuring, area.getSurfaceMaterial(underAwning));
+    EXPECT_NEAR(2.5f, area.groundHeight(underAwning, Area::GroundFace::Top), 1e-4f);
+    EXPECT_FLOAT_EQ(0.0f, area.groundHeight(underAwning, Area::GroundFace::Locating));
+    EXPECT_EQ(kUp, area.groundNormal(underAwning));
+    EXPECT_TRUE(area.isPositionWalkable(underAwning));
+
+    EXPECT_TRUE(area.stepCreatureTo(ground.walker, underAwning));
+    EXPECT_FLOAT_EQ(0.0f, ground.walker->position().z);
+    ground.walker->setPosition(underAwning + glm::vec3(0.0f, 0.0f, 0.5f));
+    area.groundCreature(*ground.walker);
+    EXPECT_FLOAT_EQ(0.0f, ground.walker->position().z);
+
+    EXPECT_EQ(kDirt, area.getSurfaceMaterial(inYard));
+    EXPECT_EQ(kNonWalk, area.getSurfaceMaterial(onLedge));
+    EXPECT_FALSE(area.isPositionWalkable(onLedge));
+    EXPECT_EQ(0, area.getSurfaceMaterial(outside));
+}
+
+TEST(AreaGround, a_step_puts_a_creature_on_the_ground_of_the_room_it_enters) {
+    Ground ground;
+    auto &walker = *ground.walker;
+    const glm::vec3 inHall {5.2f, 9.0f, 0.0f};
+    ASSERT_TRUE(ground.area->stepCreatureTo(ground.walker, inHall));
+    ASSERT_TRUE(walker.room());
+    EXPECT_EQ("hall", walker.room()->name());
+
+    // Onto the ledge, and off the rooms.
+    EXPECT_FALSE(ground.area->stepCreatureTo(ground.walker, {5.2f, 11.0f, 0.0f}));
+    EXPECT_FALSE(ground.area->stepCreatureTo(ground.walker, {15.0f, 1.0f, 0.0f}));
+    EXPECT_EQ(inHall, walker.position());
+    EXPECT_EQ("hall", walker.room()->name());
+
+    // Halfway up the ramp.
+    EXPECT_TRUE(ground.area->stepCreatureTo(ground.walker, {18.0f, 5.0f, 0.0f}));
+    EXPECT_FLOAT_EQ(1.0f, walker.position().z);
+    EXPECT_EQ("yard", walker.room()->name());
+}
+
+TEST(AreaGround, a_creature_stays_on_the_ground_of_the_room_it_was_last_found_in_only_in_tsl) {
+    for (GameID gameId : {GameID::KotOR, GameID::TSL}) {
+        const bool tsl = gameId == GameID::TSL;
+        Ground ground({.gallery = 0.4f}, gameId);
+        auto &walker = *ground.walker;
+        ASSERT_FALSE(ground.area->hasStackedFloors());
+
+        // On the level of the yard and not of the gallery, which counts only
+        // where floors lie over others.
+        walker.setGroundRoomHint(kGallery);
+        walker.setPosition({13.0f, 5.0f, -0.8f});
+        ground.area->groundCreature(walker);
+        EXPECT_FLOAT_EQ(tsl ? 0.4f : 0.0f, walker.position().z);
+        EXPECT_EQ(tsl ? kGallery : kYard, walker.groundRoomHint());
+
+        walker.setPosition({5.0f, 5.2f, 0.2f});
+        ground.area->groundCreature(walker);
+        EXPECT_FLOAT_EQ(0.0f, walker.position().z);
+        EXPECT_EQ(kHall, walker.groundRoomHint());
+    }
+}
+
+TEST(AreaGround, a_creature_on_the_level_of_another_room_leaves_the_one_it_was_last_found_in) {
+    Ground ground({.gallery = 3.0f}, GameID::TSL);
+    auto &walker = *ground.walker;
+    ASSERT_TRUE(ground.area->hasStackedFloors());
+
+    walker.setGroundRoomHint(kGallery);
+    walker.setPosition({13.0f, 5.0f, 1.5f});
+    ground.area->groundCreature(walker);
+    EXPECT_FLOAT_EQ(3.0f, walker.position().z) << "on the level of neither";
+    EXPECT_EQ(kGallery, walker.groundRoomHint());
+
+    walker.setPosition({13.0f, 5.0f, 0.5f});
+    ground.area->groundCreature(walker);
+    EXPECT_FLOAT_EQ(0.0f, walker.position().z);
+    EXPECT_EQ(kYard, walker.groundRoomHint());
 }
 
 TEST(AreaGround, a_straight_walk_goes_from_room_to_room_and_ends_where_the_ground_does) {
