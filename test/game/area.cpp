@@ -288,30 +288,31 @@ TEST(Area, loads_without_the_grass_texture_it_names) {
     EXPECT_FALSE(fixture.area->grass().texture);
 }
 
-TEST(Area, failed_room_attachment_rolls_back_area_ownership) {
-    TestEngine &engine = testEngine();
-    engine.init();
-    StubConsole console;
-    Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
-    NiceMock<scene::MockSceneGraph> sceneGraph;
-    ON_CALL(engine.sceneModule().graphs(), get(_))
-        .WillByDefault(ReturnRef(sceneGraph));
-    EXPECT_CALL(sceneGraph, findRoomWalkmesh(_))
-        .WillOnce(Throw(ValidationException("injected room attachment failure")));
-
-    auto area = game.newArea();
+TEST(Area, an_object_the_scene_fails_to_take_is_in_neither_the_area_nor_a_room) {
+    AreaFixture fixture;
+    scene::TestScene nodes;
+    auto &game = *fixture.game;
+    auto &area = *fixture.area;
+    Room &room = TestGameModule::layFloor(area);
     auto item = game.newItem();
+    TestGameModule::setAreaRuntimeSceneNode(*item, nodes.makeNode<scene::ModelSceneNode>(scene::makeHookedModel("item", {}), scene::ModelUsage::Placeable));
+    EXPECT_CALL(fixture.sceneGraph, addRoot(A<std::shared_ptr<scene::ModelSceneNode>>()))
+        .WillOnce([&](const auto &) {
+            EXPECT_THAT(room.tenants(), ElementsAre(item.get())) << "the room has it by now";
+            throw ValidationException("injected attachment failure");
+        });
     item->setTag("attachment_failure");
-    const size_t registrySize = engine.gameModule().objectRegistrySize(game);
+    const size_t registrySize = TestGameModule::objectRegistrySize(game);
 
-    EXPECT_THROW(area->add(item), ValidationException);
+    EXPECT_THROW(area.add(item), ValidationException);
 
     EXPECT_TRUE(item->isRuntimeLive());
     EXPECT_EQ(item, game.getObjectById(item->id()));
-    EXPECT_EQ(registrySize, engine.gameModule().objectRegistrySize(game));
-    EXPECT_TRUE(area->getObjectsByType(ObjectType::Item).empty());
-    EXPECT_FALSE(area->getTaggedObject("attachment_failure", 0));
+    EXPECT_EQ(registrySize, TestGameModule::objectRegistrySize(game));
+    EXPECT_TRUE(area.getObjectsByType(ObjectType::Item).empty());
+    EXPECT_FALSE(area.getTaggedObject("attachment_failure", 0));
     EXPECT_EQ(nullptr, item->room());
+    EXPECT_TRUE(room.tenants().empty());
 }
 
 } // namespace
