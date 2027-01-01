@@ -3243,6 +3243,7 @@ struct AutosaveFailureFixture : LoadTransactionFixture {
             return saveWideSnapshot();
         };
         seams.publish = [this](SaveSlotPackageInput input) {
+            ++attempts;
             SaveSlotPublishResult result;
             if (writeFails) {
                 result.error = SaveSlotPublishError::TransactionFailure;
@@ -3280,9 +3281,9 @@ struct AutosaveFailureFixture : LoadTransactionFixture {
         game->update(0.016f);
     }
 
-    void enterWithAutosave(const std::string &module) {
+    void enterWithAutosave(const std::string &module, ModuleAutosave rule = ModuleAutosave::Always) {
         ModuleSaveRules rules;
-        rules.autosaveOnEnter = ModuleAutosave::Always;
+        rules.autosaveOnEnter = rule;
         EXPECT_CALL(engine.resourceModule().director(), moduleSaveRules(module))
             .Times(AnyNumber())
             .WillRepeatedly(Return(rules));
@@ -3317,6 +3318,7 @@ struct AutosaveFailureFixture : LoadTransactionFixture {
     graphics::MeshRegistry meshes {statistic};
     graphics::ShaderRegistry shaders;
     std::unique_ptr<graphics::Uniforms> uniforms;
+    int attempts {0};
     bool writeFails {true};
     bool cleanupPending {false};
 };
@@ -3340,6 +3342,27 @@ TEST_P(AutosaveFailureFixture, aFailedAutosaveOfEnteringAModuleIsToldOnArrival) 
 
     EXPECT_FALSE(game->isMessageBoxUp());
     EXPECT_FALSE(game->isPausedAtFrameEnd());
+}
+
+TEST_P(AutosaveFailureFixture, aFailedEntryAutosaveRestartsTheInterval) {
+    TestGameModule::advancePlayedTime(*game, 15.0f * 60.0f);
+    enterWithAutosave("module_c", ModuleAutosave::WhenDue);
+    ASSERT_EQ(1, attempts);
+    play();
+    EXPECT_THAT(shownMessage(), HasSubstr("could not be written"));
+    game->closeMessagePopup();
+    play();
+
+    enterWithAutosave("module_d", ModuleAutosave::WhenDue);
+    EXPECT_EQ(1, attempts);
+    play();
+    EXPECT_FALSE(game->isMessageBoxUp());
+
+    TestGameModule::advancePlayedTime(*game, 15.0f * 60.0f);
+    enterWithAutosave("module_c", ModuleAutosave::WhenDue);
+    EXPECT_EQ(2, attempts);
+    enterWithAutosave("module_d");
+    EXPECT_EQ(3, attempts);
 }
 
 // It is tried whatever the room, so a full disk shows as a write that failed.

@@ -3037,6 +3037,10 @@ std::shared_ptr<Game::ModuleLoad> Game::beginLoad(
     // the game is leaving and before the destination exists, so loading it
     // enters the module again.
     load->autoSave = _module && !initialSaveRestore && autosavesOnEntering(load->name);
+    if (load->autoSave) {
+        // Count from the decision even if the write fails or the load is cancelled.
+        _secondsSinceSave = 0.0;
+    }
     // A module entered for the first time in this game shows the next
     // gameplay hint, one visited before the next story hint of its area,
     // from the moment the load begins. A loaded game has chosen its hint
