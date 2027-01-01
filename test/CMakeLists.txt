@@ -34,6 +34,7 @@ set(TESTS_HEADERS
     ${TESTS_SOURCE_DIR}/fixtures/gui.h
     ${TESTS_SOURCE_DIR}/fixtures/itempresentation.h
     ${TESTS_SOURCE_DIR}/fixtures/modelfiles.h
+    ${TESTS_SOURCE_DIR}/fixtures/moduleload.h
     ${TESTS_SOURCE_DIR}/fixtures/movie.h
     ${TESTS_SOURCE_DIR}/fixtures/resource.h
     ${TESTS_SOURCE_DIR}/fixtures/scene.h

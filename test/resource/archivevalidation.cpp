@@ -34,12 +34,11 @@
 #include "reone/graphics/options.h"
 #include "reone/resource/director.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/rimwriter.h"
 #include "reone/resource/resources.h"
 #include "reone/system/exception/validation.h"
 #include "reone/system/stream/fileoutput.h"
-#include "reone/system/stream/memoryoutput.h"
 
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 
 using namespace reone;
@@ -49,45 +48,10 @@ using testing::NiceMock;
 
 namespace {
 
-ByteBuffer bytes(std::string_view value) {
-    return ByteBuffer(value.begin(), value.end());
-}
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
-
-void writeBuffer(const std::filesystem::path &path, const ByteBuffer &buffer) {
-    std::filesystem::create_directories(path.parent_path());
-    FileOutputStream stream(path);
-    stream.write(buffer.data(), buffer.size());
-}
-
-void writeErf(const std::filesystem::path &path,
-              ErfWriter::FileType fileType,
-              const std::vector<NamedRes> &resources) {
-    ErfWriter writer;
-    for (const auto &res : resources) {
-        writer.add(ErfWriter::Resource {res.resRef, res.type, bytes(res.data)});
-    }
-    ByteBuffer buffer;
-    MemoryOutputStream stream(buffer);
-    writer.save(fileType, stream);
-    writeBuffer(path, buffer);
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    RimWriter writer;
-    for (const auto &res : resources) {
-        writer.add(RimWriter::Resource {res.resRef, res.type, bytes(res.data)});
-    }
-    ByteBuffer buffer;
-    MemoryOutputStream stream(buffer);
-    writer.save(stream);
-    writeBuffer(path, buffer);
-}
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
 
 /// A file of the right name that is not the container its extension claims.
 void writeCorrupt(const std::filesystem::path &path) {
@@ -244,7 +208,7 @@ TEST_F(ArchiveValidationDirectorTest, an_absent_optional_archive_is_not_fatal) {
 
     // Neither adjunct image, no dialogue archive and no localization exist.
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "base"}}));
     writeRim(modules / "foo_s.rim", {{"from_static", ResType::Txt, "static"}});
 
     auto director = makeDirector(game.path);
@@ -264,7 +228,7 @@ TEST_F(ArchiveValidationDirectorTest, a_corrupt_resource_image_fails_the_load_im
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "base"}}));
     writeCorrupt(modules / "foo_s.rim");
 
     auto director = makeDirector(game.path);
@@ -285,7 +249,7 @@ TEST_F(ArchiveValidationDirectorTest, a_corrupt_encapsulated_archive_fails_the_l
     // The module archive is the required branch source for a MOD layout.
     auto modules = game.path / "modules";
     writeCorrupt(modules / "foo.mod");
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "base"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -305,7 +269,7 @@ TEST_F(ArchiveValidationDirectorTest, rolls_back_what_the_failed_load_had_alread
     // failure genuinely happens partway through.
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "base"}}));
     writeRim(rims / "foo_a.rim", {{"from_area", ResType::Txt, "area"}});
     writeRim(rims / "foo_adx.rim", {{"from_adx", ResType::Txt, "adx"}});
     writeCorrupt(modules / "foo_s.rim");
@@ -332,7 +296,7 @@ TEST_F(ArchiveValidationDirectorTest, repeating_a_failed_load_leaves_the_same_st
 
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "base"}}));
     writeRim(rims / "foo_a.rim", {{"from_area", ResType::Txt, "area"}});
     writeCorrupt(modules / "foo_s.rim");
 
@@ -357,11 +321,11 @@ TEST_F(ArchiveValidationDirectorTest, a_valid_module_loads_cleanly_after_a_failu
 
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "foo.rim", {{"probe", ResType::Txt, "broken base"}});
+    writeRim(modules / "foo.rim", withArea({{"probe", ResType::Txt, "broken base"}}));
     writeRim(rims / "foo_a.rim", {{"from_area", ResType::Txt, "area"}});
     writeCorrupt(modules / "foo_s.rim");
 
-    writeRim(modules / "bar.rim", {{"probe", ResType::Txt, "good base"}});
+    writeRim(modules / "bar.rim", withArea({{"probe", ResType::Txt, "good base"}}));
     writeRim(modules / "bar_s.rim", {{"bar_static", ResType::Txt, "static"}});
 
     auto director = makeDirector(game.path);

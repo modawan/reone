@@ -31,11 +31,11 @@
 #include "reone/resource/director.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/rimwriter.h"
 #include "reone/resource/resources.h"
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 
 using namespace reone;
@@ -45,15 +45,14 @@ using testing::NiceMock;
 
 namespace {
 
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
+
 ByteBuffer bytes(std::string_view s) {
     return ByteBuffer(s.begin(), s.end());
 }
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
 
 ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &resources) {
     ErfWriter writer;
@@ -64,22 +63,6 @@ ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &r
     MemoryOutputStream stream(buffer);
     writer.save(fileType, stream);
     return buffer;
-}
-
-void writeErf(const std::filesystem::path &path, ErfWriter::FileType fileType, const std::vector<NamedRes> &resources) {
-    ErfWriter writer;
-    for (const auto &res : resources) {
-        writer.add(ErfWriter::Resource {res.resRef, res.type, bytes(res.data)});
-    }
-    writer.save(fileType, path);
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    RimWriter writer;
-    for (const auto &res : resources) {
-        writer.add(RimWriter::Resource {res.resRef, res.type, bytes(res.data)});
-    }
-    writer.save(path);
 }
 
 void appendUint16(std::string &out, uint16_t val) {
@@ -358,15 +341,15 @@ TEST_F(ResourceDirectorLookup, should_mount_module_locations_over_global_and_cle
 
     auto modules = game.mkdir("modules");
     writeRim(modules / "foo.rim",
-             {{"m", ResType::Txt, "main rim"},
-              {"rim_only", ResType::Txt, "main rim"}});
+             withArea({{"m", ResType::Txt, "main rim"},
+                       {"rim_only", ResType::Txt, "main rim"}}));
     writeRim(modules / "foo_s.rim",
              {{"m", ResType::Txt, "data rim"},
               {"rims_only", ResType::Txt, "data rim"}});
     writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-             {{"m", ResType::Txt, "mod"}});
+             withArea({{"m", ResType::Txt, "mod"}}));
     writeRim(modules / "bar.rim",
-             {{"m", ResType::Txt, "bar rim"}});
+             withArea({{"m", ResType::Txt, "bar rim"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -398,12 +381,12 @@ TEST_F(ResourceDirectorLookup, should_keep_save_session_explicit_and_load_module
 
     auto modules = game.mkdir("modules");
     writeRim(modules / "bar.rim",
-             {{"bar_res", ResType::Txt, "disk rim"}});
+             withArea({{"bar_res", ResType::Txt, "disk rim"}}));
     writeErf(modules / "bar.mod", ErfWriter::FileType::MOD,
-             {{"bar_res", ResType::Txt, "disk mod"}});
+             withArea({{"bar_res", ResType::Txt, "disk mod"}}));
 
     auto nestedModule = erfBytes(ErfWriter::FileType::MOD,
-                                 {{"bar_res", ResType::Txt, "save module"}});
+                                 withArea({{"bar_res", ResType::Txt, "save module"}}));
 
     auto slot = game.mkdir("saves/000001");
     writeFile(slot / "loose.txt", "save folder");

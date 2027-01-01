@@ -31,7 +31,6 @@
 #include "reone/graphics/options.h"
 #include "reone/resource/director.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/rimwriter.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/format/2dareader.h"
 #include "reone/resource/modulediscovery.h"
@@ -40,7 +39,7 @@
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stream/memoryoutput.h"
 
-#include "../fixtures/archive.h"
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 
 using namespace reone;
@@ -50,13 +49,14 @@ using testing::NiceMock;
 
 namespace {
 
-ByteBuffer bytes(std::string_view v) { return ByteBuffer(v.begin(), v.end()); }
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
 
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
+ByteBuffer bytes(std::string_view v) {
+    return ByteBuffer(v.begin(), v.end());
+}
 
 ByteBuffer erfBytes(ErfWriter::FileType t, const std::vector<NamedRes> &res) {
     ErfWriter w;
@@ -75,10 +75,6 @@ void writeBuffer(const std::filesystem::path &p, const ByteBuffer &b) {
     s.write(b.data(), b.size());
 }
 
-void writeErf(const std::filesystem::path &p, ErfWriter::FileType t, const std::vector<NamedRes> &res) {
-    writeBuffer(p, erfBytes(t, res));
-}
-
 /// A MOD-family archive whose four-character type tag is rewritten to HAK.
 /// Everything after the tag is the layout both readers already share.
 void writeHak(const std::filesystem::path &p, const std::vector<NamedRes> &res) {
@@ -87,17 +83,6 @@ void writeHak(const std::filesystem::path &p, const std::vector<NamedRes> &res) 
     for (int i = 0; i < 4; ++i) {
         b[i] = tag[i];
     }
-    writeBuffer(p, b);
-}
-
-void writeRim(const std::filesystem::path &p, const std::vector<NamedRes> &res) {
-    RimWriter w;
-    for (const auto &r : res) {
-        w.add(RimWriter::Resource {r.resRef, r.type, bytes(r.data)});
-    }
-    ByteBuffer b;
-    MemoryOutputStream s(b);
-    w.save(s);
     writeBuffer(p, b);
 }
 
@@ -383,7 +368,7 @@ TEST_F(K1StartupTest, the_player_archive_outranks_the_texture_pack_and_loses_to_
     auto lips = game.mkdir("lips");
     writeErf(lips / "foo_loc.mod", ErfWriter::FileType::MOD, {{kProbe, ResType::Txt, "module loc"}});
     auto modules = game.path / "modules";
-    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, {{kProbe, ResType::Txt, "module mod"}});
+    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, withArea({{kProbe, ResType::Txt, "module mod"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -408,8 +393,8 @@ TEST_F(K1StartupTest, the_player_archive_is_not_duplicated_or_repositioned_by_tr
     writeErf(game.path / "players.erf", ErfWriter::FileType::ERF,
              {{"from_players", ResType::Txt, "players"}});
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"probe_a", ResType::Txt, "foo"}});
-    writeRim(modules / "bar.rim", {{"probe_b", ResType::Txt, "bar"}});
+    writeRim(modules / "foo.rim", withArea({{"probe_a", ResType::Txt, "foo"}}));
+    writeRim(modules / "bar.rim", withArea({{"probe_b", ResType::Txt, "bar"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -456,7 +441,7 @@ TEST_F(K1StartupTest, an_absent_player_archive_is_not_a_failure) {
     TmpDir game("reone_test_k1_players_absent");
     TmpDir cwd("reone_test_k1_players_absent_cwd");
     makeInstallation(game, cwd);
-    writeRim(game.path / "modules" / "foo.rim", {{"probe_a", ResType::Txt, "foo"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"probe_a", ResType::Txt, "foo"}}));
 
     auto director = makeDirector(game.path);
     {

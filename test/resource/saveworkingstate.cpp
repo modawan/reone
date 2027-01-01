@@ -22,6 +22,7 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 
 using namespace reone;
@@ -70,15 +71,14 @@ public:
 
 namespace {
 
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
+
 ByteBuffer bytes(std::string_view value) {
     return ByteBuffer(value.begin(), value.end());
 }
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
 
 ByteBuffer erfBytes(ErfWriter::FileType type, const std::vector<NamedRes> &resources) {
     ErfWriter writer;
@@ -110,16 +110,6 @@ void writeBuffer(const std::filesystem::path &path, const ByteBuffer &buffer) {
 
 void writeFile(const std::filesystem::path &path, std::string_view data) {
     writeBuffer(path, bytes(data));
-}
-
-void writeErf(const std::filesystem::path &path,
-              ErfWriter::FileType type,
-              const std::vector<NamedRes> &resources) {
-    writeBuffer(path, erfBytes(type, resources));
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    writeBuffer(path, rimBytes(resources));
 }
 
 std::string blob(const ByteBuffer &buffer) {
@@ -1251,12 +1241,12 @@ TEST_P(SaveWorkingStateDirectorTest, saved_resource_image_wins_saved_archive) {
     TmpDir game("reone_e1_rsv");
     TmpDir cwd("reone_e1_rsv_cwd");
     makeInstallation(game, cwd);
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk"}}));
     writeSlot(game, "slot_a",
-              {{"foo", ResType::Rsv, blob(rimBytes({{"state", ResType::Txt, "image"}}))},
+              {{"foo", ResType::Rsv, blob(rimBytes(withArea({{"state", ResType::Txt, "image"}})))},
                {"foo", ResType::Sav,
                 blob(erfBytes(ErfWriter::FileType::MOD,
-                              {{"state", ResType::Txt, "archive"}}))}});
+                              withArea({{"state", ResType::Txt, "archive"}})))}});
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
@@ -1270,11 +1260,11 @@ TEST_P(SaveWorkingStateDirectorTest, saved_archive_works_without_saved_resource_
     TmpDir game("reone_e1_sav");
     TmpDir cwd("reone_e1_sav_cwd");
     makeInstallation(game, cwd);
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk"}}));
     writeSlot(game, "slot_a",
               {{"foo", ResType::Sav,
                 blob(erfBytes(ErfWriter::FileType::MOD,
-                              {{"state", ResType::Txt, "archive"}}))}});
+                              withArea({{"state", ResType::Txt, "archive"}})))}});
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
@@ -1288,7 +1278,7 @@ TEST_P(SaveWorkingStateDirectorTest, no_saved_primary_falls_through_to_normal_lo
     TmpDir game("reone_e1_fallthrough");
     TmpDir cwd("reone_e1_fallthrough_cwd");
     makeInstallation(game, cwd);
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk"}}));
     writeSlot(game, "slot_a", {{"unrelated", ResType::Txt, "state"}});
 
     auto director = makeDirector(game.path);
@@ -1303,13 +1293,13 @@ TEST_P(SaveWorkingStateDirectorTest, module_transitions_do_not_destroy_whole_wor
     TmpDir game("reone_e1_module_transition");
     TmpDir cwd("reone_e1_module_transition_cwd");
     makeInstallation(game, cwd);
-    writeRim(game.path / "modules" / "a.rim", {{"state", ResType::Txt, "disk a"}});
-    writeRim(game.path / "modules" / "b.rim", {{"state", ResType::Txt, "disk b"}});
+    writeRim(game.path / "modules" / "a.rim", withArea({{"state", ResType::Txt, "disk a"}}));
+    writeRim(game.path / "modules" / "b.rim", withArea({{"state", ResType::Txt, "disk b"}}));
     writeSlot(game, "slot_a",
               {{"session_only", ResType::Txt, "session"},
                {"a", ResType::Sav,
                 blob(erfBytes(ErfWriter::FileType::MOD,
-                              {{"state", ResType::Txt, "saved a"}}))}});
+                              withArea({{"state", ResType::Txt, "saved a"}})))}});
 
     auto director = makeDirector(game.path);
     init(*director, cwd);
@@ -1331,7 +1321,7 @@ TEST_P(SaveWorkingStateDirectorTest, save_commit_preserves_unrelated_global_and_
     makeInstallation(game, cwd);
     auto overridePath = game.mkdir("override");
     writeFile(overridePath / "global_only.txt", "global");
-    writeRim(game.path / "modules" / "foo.rim", {{"active_only", ResType::Txt, "active"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"active_only", ResType::Txt, "active"}}));
     writeSlot(game, "slot_a", {{"a_only", ResType::Txt, "a"}});
     writeSlot(game, "slot_b", {{"b_only", ResType::Txt, "b"}});
 

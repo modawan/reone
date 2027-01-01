@@ -44,7 +44,6 @@
 #include "reone/graphics/model.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/gffwriter.h"
 #include "reone/resource/format/rimwriter.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
@@ -53,8 +52,8 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
-#include "../fixtures/archive.h"
 #include "../fixtures/modelfiles.h"
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 #include "../fixtures/system.h"
 
@@ -66,41 +65,15 @@ using testing::Return;
 
 namespace {
 
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::gffBlob;
+using reone::test::structuralModule;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
+
 ByteBuffer bytes(std::string_view value) {
     return ByteBuffer(value.begin(), value.end());
-}
-
-std::string gffBlob(std::string_view signature, const Gff &gff) {
-    auto encoded = GffWriter(
-                       GffFileFormat::v32(std::string(signature)), gff)
-                       .toBytes();
-    return std::string(encoded.begin(), encoded.end());
-}
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
-
-std::vector<NamedRes> structuralModule(
-    const std::string &area,
-    std::string marker = {}) {
-    auto ifo = Gff::Builder()
-                   .field(Gff::Field::newResRef("Mod_Entry_Area", area))
-                   .build();
-    auto are = Gff::Builder().build();
-    auto git = Gff::Builder().build();
-    std::vector<NamedRes> result {
-        {"module", ResType::Ifo, gffBlob("IFO ", *ifo)},
-        {area, ResType::Are, gffBlob("ARE ", *are)},
-        {area, ResType::Git, gffBlob("GIT ", *git)},
-        {area, ResType::Lyt,
-         "beginlayout\nroomcount 0\ntrackcount 0\nobstaclecount 0\ndonelayout\n"}};
-    if (!marker.empty()) {
-        result.push_back({marker, ResType::Txt, marker});
-    }
-    return result;
 }
 
 ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &resources) {
@@ -123,23 +96,6 @@ ByteBuffer rimBytes(const std::vector<NamedRes> &resources) {
     MemoryOutputStream stream(buffer);
     writer.save(stream);
     return buffer;
-}
-
-void writeBuffer(const std::filesystem::path &path, const ByteBuffer &buffer) {
-    FileOutputStream stream(path);
-    if (!buffer.empty()) {
-        stream.write(buffer.data(), buffer.size());
-    }
-}
-
-void writeErf(const std::filesystem::path &path,
-              ErfWriter::FileType fileType,
-              const std::vector<NamedRes> &resources) {
-    writeBuffer(path, erfBytes(fileType, resources));
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    writeBuffer(path, rimBytes(resources));
 }
 
 void writeFile(const std::filesystem::path &path, const std::string &data) {
@@ -268,9 +224,9 @@ TEST_F(K2ModuleLoadingTest, resolves_global_and_module_sources_in_raw_lookup_ord
 
     auto modules = game.path / "modules";
     writeRim(modules / "foo.rim",
-             {{"loose", ResType::Txt, "module image"},
-              {"class1", ResType::Txt, "module image"},
-              {"image", ResType::Txt, "module image"}});
+             withArea({{"loose", ResType::Txt, "module image"},
+                       {"class1", ResType::Txt, "module image"},
+                       {"image", ResType::Txt, "module image"}}));
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF,
              {{"image", ResType::Txt, "module class 2"},
               {"class2", ResType::Txt, "module class 2"}});
@@ -295,8 +251,8 @@ TEST_F(K2ModuleLoadingTest, prefers_the_adx_image_then_the_area_image_over_the_m
 
     auto modules = game.path / "modules";
     writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-             {{"shared", ResType::Txt, "mod"},
-              {"a_vs_mod", ResType::Txt, "mod"}});
+             withArea({{"shared", ResType::Txt, "mod"},
+                       {"a_vs_mod", ResType::Txt, "mod"}}));
     auto rims = game.mkdir("rims");
     writeRim(rims / "foo_a.rim",
              {{"shared", ResType::Txt, "area image"},
@@ -320,7 +276,7 @@ TEST_F(K2ModuleLoadingTest, suppresses_the_static_and_dialogue_sources_when_a_mo
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, {{"from_mod", ResType::Txt, "mod"}});
+    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, withArea({{"from_mod", ResType::Txt, "mod"}}));
     writeRim(modules / "foo_s.rim", {{"from_static", ResType::Txt, "static"}});
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF, {{"from_dlg", ResType::Txt, "dialogue"}});
 
@@ -342,7 +298,7 @@ TEST_F(K2ModuleLoadingTest, mounts_the_static_and_dialogue_sources_in_the_split_
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"from_rim", ResType::Txt, "rim"}});
+    writeRim(modules / "foo.rim", withArea({{"from_rim", ResType::Txt, "rim"}}));
     writeRim(modules / "foo_s.rim",
              {{"from_static", ResType::Txt, "static"},
               {"shared", ResType::Txt, "static"}});
@@ -369,7 +325,7 @@ TEST_F(K2ModuleLoadingTest, mounts_localization_from_the_module_and_lips_locatio
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"anything", ResType::Txt, "rim"}});
+    writeRim(modules / "foo.rim", withArea({{"anything", ResType::Txt, "rim"}}));
     writeErf(modules / "foo_loc.mod", ErfWriter::FileType::MOD,
              {{"from_module_loc", ResType::Txt, "module loc"},
               {"shared_loc", ResType::Txt, "module loc"}});
@@ -398,12 +354,12 @@ TEST_F(K2ModuleLoadingTest, prefers_the_staged_image_over_the_staged_archive) {
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(modules / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
-             {{"foo", ResType::Rsv, blob(rimBytes({{"state", ResType::Txt, "staged image"}}))},
-              {"foo", ResType::Sav, blob(erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}}))}});
+             {{"foo", ResType::Rsv, blob(rimBytes(withArea({{"state", ResType::Txt, "staged image"}})))},
+              {"foo", ResType::Sav, blob(erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}})))}});
 
     auto director = makeDirector(game.path);
     {
@@ -424,9 +380,9 @@ TEST_F(K2ModuleLoadingTest, mounts_the_staged_archive_when_no_staged_image_exist
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, {{"state", ResType::Txt, "disk mod"}});
+    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "disk mod"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -474,9 +430,9 @@ TEST_F(K2ModuleLoadingTest, ignores_staged_state_for_a_module_the_save_table_exc
     TmpDir cwd("reone_test_k2_excluded_cwd");
     makeInstallation(game, cwd);
 
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -499,9 +455,9 @@ TEST_F(K2ModuleLoadingTest, includes_a_module_the_save_table_does_not_mention) {
     TmpDir cwd("reone_test_k2_absent_row_cwd");
     makeInstallation(game, cwd);
 
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -611,8 +567,8 @@ TEST_F(K2ModuleLoadingTest, drops_the_previous_module_sources_on_a_transition) {
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"shared", ResType::Txt, "foo"}, {"foo_only", ResType::Txt, "foo"}});
-    writeRim(modules / "bar.rim", {{"shared", ResType::Txt, "bar"}});
+    writeRim(modules / "foo.rim", withArea({{"shared", ResType::Txt, "foo"}, {"foo_only", ResType::Txt, "foo"}}));
+    writeRim(modules / "bar.rim", withArea({{"shared", ResType::Txt, "bar"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -672,7 +628,7 @@ TEST_F(K2ModuleLoadingTest, mounts_every_odyssey_source_into_one_placed_order) {
     game.mkdir("streammusic");
     auto lips = game.mkdir("lips");
     writeErf(lips / "global.mod", ErfWriter::FileType::MOD, {{"g", ResType::Txt, "global lips"}});
-    writeRim(game.path / "modules" / "foo.rim", {{"m", ResType::Txt, "module"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"m", ResType::Txt, "module"}}));
 
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF, {{"s", ResType::Txt, "save"}});
@@ -814,9 +770,9 @@ TEST_F(K2ModuleLoadingTest, live_primary_selection_uses_package_order_not_global
     makeInstallation(game, cwd);
 
     writeErf(live1.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live1"}});
+             withArea({{"primary", ResType::Txt, "live1"}}));
     writeErf(live2.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live2"}});
+             withArea({{"primary", ResType::Txt, "live2"}}));
 
     OdysseyResourceRoots roots;
     roots.livePackages[0] = live1.path;
@@ -843,9 +799,9 @@ TEST_F(K2ModuleLoadingTest, preserves_the_game_specific_modules_versus_live_prim
                                             : "reone_test_k2_live_root");
         makeInstallation(game, cwd);
         writeErf(game.path / "modules" / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "ordinary"}});
+                 withArea({{"primary", ResType::Txt, "ordinary"}}));
         writeErf(live.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "live"}});
+                 withArea({{"primary", ResType::Txt, "live"}}));
 
         OdysseyResourceRoots roots;
         roots.livePackages[0] = live.path;
@@ -868,7 +824,7 @@ TEST_F(K2ModuleLoadingTest, activates_the_default_nwm_root_directly_for_both_gam
         TmpDir cwd(gameId == GameID::KotOR ? "reone_test_k1_nwm_cwd" : "reone_test_k2_nwm_cwd");
         makeInstallation(game, cwd);
         writeErf(game.mkdir("nwm") / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"nwm_only", ResType::Txt, "nwm"}});
+                 withArea({{"nwm_only", ResType::Txt, "nwm"}}));
         auto director = makeDirector(game.path, {}, gameId);
         { CwdGuard guard(cwd.path); director->init(); }
         director->onModuleLoad("foo");
@@ -888,11 +844,11 @@ TEST_F(K2ModuleLoadingTest, nwm_precedes_every_unsaved_disk_primary) {
         TmpDir live(gameId == GameID::KotOR ? "reone_test_k1_nwm_live" : "reone_test_k2_nwm_live");
         makeInstallation(game, cwd);
         writeErf(game.mkdir("nwm") / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "nwm"}});
+                 withArea({{"primary", ResType::Txt, "nwm"}}));
         writeErf(game.path / "modules" / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "ordinary"}});
+                 withArea({{"primary", ResType::Txt, "ordinary"}}));
         writeErf(live.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "live"}});
+                 withArea({{"primary", ResType::Txt, "live"}}));
         OdysseyResourceRoots roots;
         roots.livePackages[0] = live.path;
         auto director = makeDirector(game.path, roots, gameId);
@@ -924,7 +880,7 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         makeInstallation(game, cwd);
         auto modules = game.path / "modules";
         writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "modules"}});
+                 withArea({{"primary", ResType::Txt, "modules"}}));
         writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "modules"}});
         writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "modules"}});
         auto director = makeDirector(game.path);
@@ -943,7 +899,7 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         makeInstallation(game, cwd);
         auto nwm = game.mkdir("nwm");
         writeErf(nwm / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "nwm"}});
+                 withArea({{"primary", ResType::Txt, "nwm"}}));
         writeRim(nwm / "foo_a.rim", {{"stray_area", ResType::Txt, "nwm"}});
         writeRim(nwm / "foo_adx.rim", {{"stray_adx", ResType::Txt, "nwm"}});
         auto director = makeDirector(game.path);
@@ -962,7 +918,7 @@ TEST_F(K2ModuleLoadingTest, live_module_roots_cannot_supply_rims_adjuncts) {
     makeInstallation(game, cwd);
     auto modules = live.mkdir("MODULES");
     writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live"}});
+             withArea({{"primary", ResType::Txt, "live"}}));
     writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "live"}});
     writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "live"}});
     OdysseyResourceRoots roots;
@@ -981,7 +937,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_roots_cannot_supply_rims_adjuncts)
     TmpDir configured("reone_test_adjunct_configured_root");
     makeInstallation(game, cwd);
     writeRim(game.path / "modules" / "foo.rim",
-             {{"primary", ResType::Txt, "base"}});
+             withArea({{"primary", ResType::Txt, "base"}}));
     auto modules = configured.mkdir("modules");
     writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "configured"}});
     writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "configured"}});
@@ -1005,7 +961,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
     auto base = game.path / "modules";
     auto first = localized.mkdir("modules");
     auto second = subscribed.mkdir("modules");
-    writeRim(base / "foo.rim", {{"primary", ResType::Txt, "base rim"}});
+    writeRim(base / "foo.rim", withArea({{"primary", ResType::Txt, "base rim"}}));
     writeRim(first / "foo_s.rim", {{"static", ResType::Txt, "localized static"}});
     writeRim(second / "foo_s.rim", {{"static", ResType::Txt, "subscribed static"}});
     writeErf(base / "foo_dlg.erf", ErfWriter::FileType::ERF,
@@ -1015,14 +971,14 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
     writeErf(second / "foo_dlg.erf", ErfWriter::FileType::ERF,
              {{"dialogue", ResType::Txt, "subscribed dialogue"}});
     writeErf(base / "bar.mod", ErfWriter::FileType::MOD,
-             {{"base_mod", ResType::Txt, "base"},
-              {"mod_collision", ResType::Txt, "base"}});
+             withArea({{"base_mod", ResType::Txt, "base"},
+                       {"mod_collision", ResType::Txt, "base"}}));
     writeErf(first / "bar.mod", ErfWriter::FileType::MOD,
-             {{"localized_mod", ResType::Txt, "localized"},
-              {"mod_collision", ResType::Txt, "localized"}});
+             withArea({{"localized_mod", ResType::Txt, "localized"},
+                       {"mod_collision", ResType::Txt, "localized"}}));
     writeErf(second / "bar.mod", ErfWriter::FileType::MOD,
-             {{"subscribed_mod", ResType::Txt, "subscribed"},
-              {"mod_collision", ResType::Txt, "subscribed"}});
+             withArea({{"subscribed_mod", ResType::Txt, "subscribed"},
+                       {"mod_collision", ResType::Txt, "subscribed"}}));
     auto baseLips = game.mkdir("lips");
     auto firstLips = localized.mkdir("lips");
     auto secondLips = subscribed.mkdir("lips");
@@ -1032,7 +988,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
              {{"localized_lips", ResType::Txt, "localized"}});
     writeErf(secondLips / "baz_loc.mod", ErfWriter::FileType::MOD,
              {{"subscribed_lips", ResType::Txt, "subscribed"}});
-    writeRim(base / "baz.rim", {{"baz_primary", ResType::Txt, "base"}});
+    writeRim(base / "baz.rim", withArea({{"baz_primary", ResType::Txt, "base"}}));
 
     OdysseyResourceRoots roots;
     roots.k2OverrideRoots = {localized.path, subscribed.path};

@@ -32,7 +32,6 @@
 #include "reone/resource/director.h"
 #include "reone/resource/exception/notfound.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/rimwriter.h"
 #include "reone/resource/mounttransaction.h"
 #include "reone/resource/provider/gffs.h"
 #include "reone/resource/resources.h"
@@ -40,6 +39,7 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 
 using namespace reone;
@@ -49,15 +49,14 @@ using testing::NiceMock;
 
 namespace {
 
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
+
 ByteBuffer bytes(std::string_view value) {
     return ByteBuffer(value.begin(), value.end());
 }
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
 
 ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &resources) {
     ErfWriter writer;
@@ -68,33 +67,6 @@ ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &r
     MemoryOutputStream stream(buffer);
     writer.save(fileType, stream);
     return buffer;
-}
-
-ByteBuffer rimBytes(const std::vector<NamedRes> &resources) {
-    RimWriter writer;
-    for (const auto &res : resources) {
-        writer.add(RimWriter::Resource {res.resRef, res.type, bytes(res.data)});
-    }
-    ByteBuffer buffer;
-    MemoryOutputStream stream(buffer);
-    writer.save(stream);
-    return buffer;
-}
-
-void writeBuffer(const std::filesystem::path &path, const ByteBuffer &buffer) {
-    std::filesystem::create_directories(path.parent_path());
-    FileOutputStream stream(path);
-    stream.write(buffer.data(), buffer.size());
-}
-
-void writeErf(const std::filesystem::path &path,
-              ErfWriter::FileType fileType,
-              const std::vector<NamedRes> &resources) {
-    writeBuffer(path, erfBytes(fileType, resources));
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    writeBuffer(path, rimBytes(resources));
 }
 
 void writeFile(const std::filesystem::path &path, const std::string &data) {
@@ -773,14 +745,14 @@ void writeTransitionModules(TmpDir &game) {
     auto lips = game.mkdir("lips");
     auto rims = game.mkdir("rims");
 
-    writeRim(modules / "a.rim", {{"probe", ResType::Txt, "a base"}, {"a_base", ResType::Txt, "x"}});
+    writeRim(modules / "a.rim", withArea({{"probe", ResType::Txt, "a base"}, {"a_base", ResType::Txt, "x"}}));
     writeRim(modules / "a_s.rim", {{"a_static", ResType::Txt, "x"}});
     writeRim(rims / "a_a.rim", {{"a_area", ResType::Txt, "x"}});
     writeRim(rims / "a_adx.rim", {{"a_adx", ResType::Txt, "x"}});
     writeErf(modules / "a_dlg.erf", ErfWriter::FileType::ERF, {{"a_dlg", ResType::Txt, "x"}});
     writeErf(lips / "a_loc.mod", ErfWriter::FileType::MOD, {{"a_loc", ResType::Txt, "x"}});
 
-    writeRim(modules / "b.rim", {{"probe", ResType::Txt, "b base"}, {"b_base", ResType::Txt, "x"}});
+    writeRim(modules / "b.rim", withArea({{"probe", ResType::Txt, "b base"}, {"b_base", ResType::Txt, "x"}}));
     writeRim(modules / "b_s.rim", {{"b_static", ResType::Txt, "x"}});
     writeErf(modules / "b_dlg.erf", ErfWriter::FileType::ERF, {{"b_dlg", ResType::Txt, "x"}});
 
@@ -788,7 +760,7 @@ void writeTransitionModules(TmpDir &game) {
     // suppresses them, so they must not become reachable through a transition
     // out of a module that did mount its own.
     writeErf(modules / "c.mod", ErfWriter::FileType::MOD,
-             {{"probe", ResType::Txt, "c mod"}, {"c_mod", ResType::Txt, "x"}});
+             withArea({{"probe", ResType::Txt, "c mod"}, {"c_mod", ResType::Txt, "x"}}));
     writeRim(modules / "c_s.rim", {{"c_static", ResType::Txt, "x"}});
     writeErf(modules / "c_dlg.erf", ErfWriter::FileType::ERF, {{"c_dlg", ResType::Txt, "x"}});
     writeRim(rims / "c_a.rim", {{"c_area", ResType::Txt, "x"}});
@@ -943,13 +915,13 @@ TEST_F(SourceLifetimeDirectorTest, the_staged_module_state_goes_with_the_module)
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "a.rim", {{"probe", ResType::Txt, "disk a"}});
-    writeRim(modules / "b.rim", {{"probe", ResType::Txt, "disk b"}});
+    writeRim(modules / "a.rim", withArea({{"probe", ResType::Txt, "disk a"}}));
+    writeRim(modules / "b.rim", withArea({{"probe", ResType::Txt, "disk b"}}));
 
     // The save holds state for module a only.
     auto staged = erfBytes(ErfWriter::FileType::MOD,
-                           {{"probe", ResType::Txt, "staged a"},
-                            {"staged_only", ResType::Txt, "staged a"}});
+                           withArea({{"probe", ResType::Txt, "staged a"},
+                                     {"staged_only", ResType::Txt, "staged a"}}));
     auto slot = game.mkdir("saves/slot_a");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"a", ResType::Sav, blob(staged)}});
@@ -990,9 +962,9 @@ TEST_F(SourceLifetimeDirectorTest, a_module_that_fails_partway_leaves_none_of_it
 
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "good.rim", {{"probe", ResType::Txt, "good"}});
+    writeRim(modules / "good.rim", withArea({{"probe", ResType::Txt, "good"}}));
 
-    writeRim(modules / "broken.rim", {{"probe", ResType::Txt, "broken base"}});
+    writeRim(modules / "broken.rim", withArea({{"probe", ResType::Txt, "broken base"}}));
     writeRim(rims / "broken_a.rim", {{"broken_area", ResType::Txt, "x"}});
     writeRim(rims / "broken_adx.rim", {{"broken_adx", ResType::Txt, "x"}});
 
@@ -1038,7 +1010,7 @@ TEST_F(SourceLifetimeDirectorTest, a_non_exception_required_failure_rolls_back_t
 
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "foo.rim", {{"foo_base", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"foo_base", ResType::Txt, "base"}}));
     writeRim(rims / "foo_a.rim", {{"foo_area", ResType::Txt, "area"}});
     writeRim(modules / "foo_s.rim", {{"foo_static", ResType::Txt, "static"}});
     rejectDiskMount("foo_s.rim");
@@ -1063,13 +1035,13 @@ TEST_F(SourceLifetimeDirectorTest, a_required_failure_can_recover_through_active
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"disk_base", ResType::Txt, "disk"}});
+    writeRim(modules / "foo.rim", withArea({{"disk_base", ResType::Txt, "disk"}}));
     auto rims = game.mkdir("rims");
     writeRim(rims / "foo_a.rim", {{"foo_area", ResType::Txt, "area"}});
     writeRim(modules / "foo_s.rim", {{"foo_static", ResType::Txt, "static"}});
 
     auto staged = erfBytes(ErfWriter::FileType::MOD,
-                           {{"recovered", ResType::Txt, "saved state"}});
+                           withArea({{"recovered", ResType::Txt, "saved state"}}));
     auto slot = game.mkdir("saves/slot_a");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(staged)}});
@@ -1117,7 +1089,7 @@ TEST_F(SourceLifetimeDirectorTest, a_best_effort_failure_does_not_fail_the_modul
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"foo_base", ResType::Txt, "base"}});
+    writeRim(modules / "foo.rim", withArea({{"foo_base", ResType::Txt, "base"}}));
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF,
              {{"foo_dialogue", ResType::Txt, "dialogue"}});
     rejectDiskMount("foo_dlg.erf");
@@ -1142,7 +1114,7 @@ TEST_F(SourceLifetimeDirectorTest, a_corrupt_archive_on_disk_rolls_back_the_modu
 
     auto modules = game.path / "modules";
     auto rims = game.mkdir("rims");
-    writeRim(modules / "broken.rim", {{"probe", ResType::Txt, "broken base"}});
+    writeRim(modules / "broken.rim", withArea({{"probe", ResType::Txt, "broken base"}}));
     writeRim(rims / "broken_a.rim", {{"broken_area", ResType::Txt, "x"}});
     writeRim(rims / "broken_adx.rim", {{"broken_adx", ResType::Txt, "x"}});
     writeFile(modules / "broken_s.rim", "not a rim at all");
@@ -1169,7 +1141,7 @@ TEST_F(SourceLifetimeDirectorTest, an_absent_optional_source_is_not_a_failure) {
     // No adjunct images, no dialogue archive, no localization: every optional
     // family of this module is missing.
     auto modules = game.path / "modules";
-    writeRim(modules / "lonely.rim", {{"probe", ResType::Txt, "base"}});
+    writeRim(modules / "lonely.rim", withArea({{"probe", ResType::Txt, "base"}}));
     writeRim(modules / "lonely_s.rim", {{"static_only", ResType::Txt, "static"}});
 
     auto director = makeDirector(game.path);
@@ -1190,11 +1162,11 @@ TEST_F(SourceLifetimeDirectorTest, nwm_state_is_replaced_across_nwm_and_ordinary
     auto nwm = game.mkdir("nwm");
     auto modules = game.path / "modules";
     writeErf(nwm / "a.nwm", ErfWriter::FileType::MOD,
-             {{"probe", ResType::Txt, "nwm a"}, {"a_only", ResType::Txt, "a"}});
+             withArea({{"probe", ResType::Txt, "nwm a"}, {"a_only", ResType::Txt, "a"}}));
     writeErf(nwm / "b.nwm", ErfWriter::FileType::MOD,
-             {{"probe", ResType::Txt, "nwm b"}, {"b_only", ResType::Txt, "b"}});
+             withArea({{"probe", ResType::Txt, "nwm b"}, {"b_only", ResType::Txt, "b"}}));
     writeErf(modules / "ordinary.mod", ErfWriter::FileType::MOD,
-             {{"probe", ResType::Txt, "ordinary"}, {"ordinary_only", ResType::Txt, "m"}});
+             withArea({{"probe", ResType::Txt, "ordinary"}, {"ordinary_only", ResType::Txt, "m"}}));
 
     auto director = makeDirector(game.path);
     { CwdGuard guard(cwd.path); director->init(); }
@@ -1227,7 +1199,7 @@ TEST_F(SourceLifetimeDirectorTest, a_corrupt_selected_nwm_rolls_back_without_res
     makeInstallation(game, cwd);
     auto nwm = game.mkdir("nwm");
     writeErf(nwm / "good.nwm", ErfWriter::FileType::MOD,
-             {{"good_only", ResType::Txt, "good"}});
+             withArea({{"good_only", ResType::Txt, "good"}}));
     writeFile(nwm / "broken.nwm", "not an erf");
     auto director = makeDirector(game.path);
     { CwdGuard guard(cwd.path); director->init(); }
@@ -1249,9 +1221,9 @@ TEST_F(K1SourceLifetimeTest, retires_module_sources_on_the_activated_path) {
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "a.rim", {{"probe", ResType::Txt, "a base"}, {"a_base", ResType::Txt, "x"}});
+    writeRim(modules / "a.rim", withArea({{"probe", ResType::Txt, "a base"}, {"a_base", ResType::Txt, "x"}}));
     writeRim(modules / "a_s.rim", {{"a_static", ResType::Txt, "x"}});
-    writeRim(modules / "b.rim", {{"probe", ResType::Txt, "b base"}, {"b_base", ResType::Txt, "x"}});
+    writeRim(modules / "b.rim", withArea({{"probe", ResType::Txt, "b base"}, {"b_base", ResType::Txt, "x"}}));
 
     auto director = makeDirector(game.path, GameID::KotOR);
     {
