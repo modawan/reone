@@ -26,6 +26,14 @@ namespace reone {
 
 namespace game {
 
+/** When the screens take the layouts made for a controller, and the texts name its buttons. */
+enum class ControllerScreens {
+    Never = 0,
+    /** While the player uses a controller, until the mouse or the keyboard is used. */
+    InUse = 1,
+    Always = 2
+};
+
 struct GameOptions {
     std::filesystem::path path;
     /** Further TSL content folders, each laid out like the game folder; a later one wins. */
@@ -37,6 +45,7 @@ struct GameOptions {
     FeedbackOptions feedback;
     /** How strongly controllers rumble, from 0, for not at all, to 100. */
     int rumble {100};
+    ControllerScreens controllerScreens {ControllerScreens::InUse};
     int clientDifficulty {1}; /**< Easy=0, Normal=1, Difficult=2, Default=3 */
     /** The graphics page's brightness, from 0 to kMaxBrightness; the renderer's gamma follows it. */
     int brightness {kDefaultBrightness};

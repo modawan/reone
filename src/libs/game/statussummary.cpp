@@ -317,6 +317,12 @@ void StatusSummaryIndicator::reset() {
     _starting = false;
 }
 
+void StatusSummaryIndicator::continueFrom(const StatusSummaryIndicator &other) {
+    _timer.reset(other._timer.remaining());
+    _visible = other._visible;
+    _starting = other._starting;
+}
+
 } // namespace game
 
 } // namespace reone

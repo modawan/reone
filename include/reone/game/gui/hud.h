@@ -131,6 +131,14 @@ public:
     bool isStatusSummaryShown() const;
     /** End the action bar's choice of a party member to use an item on. */
     void cancelPartyItemTarget() { _actionBar.cancelPartyItemTarget(); }
+    bool isChoosingPartyItemTarget() const { return _actionBar.isChoosingPartyItemTarget(); }
+    /**
+     * Goes on with what \p other, whose place it takes, had under way: the
+     * bark, the combat line, the flashing marks and the entries its menus were
+     * set to. The menus are filled at once, as the press that brought this one
+     * may be for them.
+     */
+    void continueFrom(const HUD &other);
     /**
      * A target column's key: takes the entry column \p column shows, or with
      * the alternate actions key held steps it to its next entry.
@@ -299,6 +307,8 @@ private:
     ActionBar _actionBar;
     /** With a controller's layout: the slots it has in place of the target menu and the bars, and what else it alone has. */
     std::unique_ptr<ActionStrip> _strip;
+    /** What was chosen on the strip of an interface before this one, for that of one after it. */
+    std::optional<ActionStrip::Choices> _stripChoices;
     struct ControllerControls {
         /** Behind the target's name and health bar, and its colour in the layout. */
         std::shared_ptr<gui::Control> LBL_INDICATE;

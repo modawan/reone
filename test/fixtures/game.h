@@ -359,6 +359,7 @@ public:
     static std::chrono::steady_clock::duration longestLoadGap(const Game &game);
     static void initConsole(Game &game);
     static void initInputEvents(Game &game);
+    static void followDeviceUse(Game &game, const input::Event &event);
     static void setActiveModule(Game &game, bool active);
     static void setActiveModuleArea(Game &game, std::shared_ptr<Area> area);
     static void configurePointerSelection(

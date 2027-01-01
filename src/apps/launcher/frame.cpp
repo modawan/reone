@@ -106,6 +106,20 @@ LauncherFrame::LauncherFrame() :
     rumbleSizer->Add(labelRumble, wxSizerFlags(0).Expand());
     rumbleSizer->Add(_sliderRumble, wxSizerFlags(0).Expand());
 
+    auto labelControllerScreens = new wxStaticText(this, wxID_ANY, "Controller Screens", wxDefaultPosition, wxDefaultSize);
+
+    wxArrayString controllerScreensChoices;
+    controllerScreensChoices.Add("Never");
+    controllerScreensChoices.Add("While a Controller Is Used");
+    controllerScreensChoices.Add("Always");
+
+    _choiceControllerScreens = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, controllerScreensChoices);
+    _choiceControllerScreens->SetSelection(std::clamp(_config.controllerScreens, 0, 2));
+
+    auto controllerScreensSizer = new wxBoxSizer(wxVERTICAL);
+    controllerScreensSizer->Add(labelControllerScreens, wxSizerFlags(0).Expand());
+    controllerScreensSizer->Add(_choiceControllerScreens, wxSizerFlags(0).Expand());
+
     // END Setup controls
 
     // Graphics
@@ -500,6 +514,7 @@ LauncherFrame::LauncherFrame() :
     topSizer2->Add(_checkBoxDev, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(_checkBoxWheelZoom, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(rumbleSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
+    topSizer2->Add(controllerScreensSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(topSizer, wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(new wxButton(this, WindowID::launch, "Launch"), wxSizerFlags(0).Expand().Border(wxALL, 3));
     topSizer2->Add(new wxButton(this, WindowID::saveConfig, "Save Configuration"), wxSizerFlags(0).Expand().Border(wxALL, 3));
@@ -542,6 +557,7 @@ void LauncherFrame::LoadConfiguration() {
         ("movievol", value<int>()->default_value(_config.movievol))       //
         ("logsev", value<std::string>()->default_value(_config.logsev))   //
         ("logbacktraces", value<std::string>()->default_value(logSeverityName(_config.logbacktraces)));
+    options.add_options()("controllerscreens", value<int>()->default_value(_config.controllerScreens));
 
     variables_map vars;
     if (!std::filesystem::exists(kConfigFilename)) {
@@ -571,6 +587,7 @@ void LauncherFrame::LoadConfiguration() {
     _config.fullRes = vars["fullresworld"].as<bool>();
     _config.stretch = vars["stretch"].as<bool>();
     _config.rumble = vars["rumble"].as<int>();
+    _config.controllerScreens = vars["controllerscreens"].as<int>();
     _config.texQuality = vars["texquality"].as<int>();
     _config.shadowres = vars["shadowres"].as<int>();
     _config.anisofilter = vars["anisofilter"].as<int>();
@@ -617,6 +634,7 @@ void LauncherFrame::SaveConfiguration() {
         "fullresworld=",
         "stretch=",
         "rumble=",
+        "controllerscreens=",
         "texquality=",
         "anisofilter=",
         "shadowres=",
@@ -662,6 +680,7 @@ void LauncherFrame::SaveConfiguration() {
     _config.fullRes = _checkBoxFullRes->IsChecked();
     _config.stretch = _checkBoxStretch->IsChecked();
     _config.rumble = _sliderRumble->GetValue();
+    _config.controllerScreens = _choiceControllerScreens->GetSelection();
     _config.texQuality = _choiceTextureQuality->GetSelection();
     _config.shadowres = _choiceShadowResolution->GetSelection();
     _config.anisofilter = _choiceAnisoFilter->GetSelection();
@@ -717,6 +736,7 @@ void LauncherFrame::SaveConfiguration() {
     config << "fullresworld=" << (_config.fullRes ? 1 : 0) << std::endl;
     config << "stretch=" << (_config.stretch ? 1 : 0) << std::endl;
     config << "rumble=" << _config.rumble << std::endl;
+    config << "controllerscreens=" << _config.controllerScreens << std::endl;
     config << "texquality=" << _config.texQuality << std::endl;
     config << "shadowres=" << _config.shadowres << std::endl;
     config << "anisofilter=" << _config.anisofilter << std::endl;

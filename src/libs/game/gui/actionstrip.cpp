@@ -310,6 +310,69 @@ void ActionStrip::update() {
     present();
 }
 
+// A form, an implant mode or a behaviour turned to but not taken up gives way
+// to the one in use, and the strip's own entries to the slot's first.
+ActionStrip::Choices ActionStrip::choices() const {
+    Choices result;
+    result.leaderId = _leaderId;
+    result.chosen = _chosen;
+    for (const auto &slot : _slots) {
+        const auto &to = slot.turnedTo;
+        const bool stays = to && !to->form && !to->implantMode && !to->behavior && !isOwnEntry(*to);
+        result.turnedTo.push_back(stays ? to : std::nullopt);
+    }
+    return result;
+}
+
+const ActionStrip::Entry *ActionStrip::setEntryOf(const Slot &slot, const Entry &entry) const {
+    if (entry.menu < 0) {
+        return nullptr;
+    }
+    const auto &menu = entry.menu < kPowersBar ? _select.column(entry.menu) : _bar.slotActions(entry.menu - kPowersBar);
+    const auto set = std::find_if(slot.entries.begin(), slot.entries.end(), [&](const Entry &each) {
+        return each.menu == entry.menu && each.index == menu.indexSelected;
+    });
+    return set != slot.entries.end() ? &*set : nullptr;
+}
+
+void ActionStrip::continueFrom(const std::optional<Choices> &choices) {
+    for (size_t i = 0; i < _slots.size(); ++i) {
+        auto &slot = _slots[i];
+        if (choices && i < choices->turnedTo.size()) {
+            slot.turnedTo = choices->turnedTo[i];
+        }
+        if (slot.entries.empty() || slot.entries.front().menu >= kBehaviorsBar) {
+            continue;
+        }
+        const Entry *set = nullptr;
+        if (slot.turnedTo) {
+            // One it was turned to that is not offered now may be again.
+            const auto turned = std::find_if(slot.entries.begin(), slot.entries.end(), [&](const Entry &entry) {
+                const auto *action = actionOf(entry);
+                return action && EntryIdentity(*action) == *slot.turnedTo;
+            });
+            set = turned != slot.entries.end() ? setEntryOf(slot, *turned) : nullptr;
+        } else if (i > 0) {
+            // Each menu's entries stand together.
+            for (size_t j = 0; j < slot.entries.size() && !set; ++j) {
+                const Entry &entry = slot.entries[j];
+                if (j > 0 && slot.entries[j - 1].menu == entry.menu) {
+                    continue;
+                }
+                const Entry *shown = setEntryOf(slot, entry);
+                set = shown != &entry ? shown : nullptr;
+            }
+        }
+        if (set) {
+            slot.turnedTo.emplace(*actionOf(*set));
+        }
+    }
+    if (choices && choices->leaderId == _leaderId && choices->chosen < _slots.size()) {
+        _chosen = choices->chosen;
+    }
+    update();
+}
+
 void ActionStrip::describeChosen() {
     std::optional<size_t> bar;
     std::optional<std::string> description;
@@ -442,8 +505,13 @@ void ActionStrip::turn(bool previous) {
     const size_t count = slot.entries.size();
     slot.shown = (slot.shown + (previous ? count - 1 : 1)) % count;
     slot.turnedTo.reset();
-    if (const auto *action = actionOf(slot.entries[slot.shown])) {
+    const Entry &entry = slot.entries[slot.shown];
+    if (const auto *action = actionOf(entry)) {
         slot.turnedTo.emplace(*action);
+    }
+    // A column is set to the entry as well, as a bar is once it is described.
+    if (entry.menu >= 0 && entry.menu < kPowersBar) {
+        _select.selectEntry(entry.menu, entry.index);
     }
     auto &sounds = _services.game.guiSounds;
     sounds.play(sounds.getActionMenuScroll());

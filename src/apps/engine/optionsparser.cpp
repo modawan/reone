@@ -52,6 +52,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     // Initialize options description
 
     std::string backtraceSeverity = logSeverityName(options->logging.backtraceSeverity);
+    const int controllerScreens = static_cast<int>(options->game.controllerScreens);
     options_description descCommon;
     descCommon.add_options()                                                                                                    //
         ("game", value<std::string>(), "path to game directory")                                                                //
@@ -74,6 +75,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
         ("grass", value<bool>()->default_value(options->graphics.grass), "enable grass")                                        //
         ("brightness", value<int>()->default_value(options->game.brightness), "brightness, from 0 to 100")                      //
         ("rumble", value<int>()->default_value(options->game.rumble), "how strongly controllers rumble, from 0 to 100")         //
+        ("controllerscreens", value<int>()->default_value(controllerScreens), "when the controller screens show, 0 to 2")       //
         ("forcespeed", value<bool>()->default_value(options->game.forceSpeed), "draw the speed blur (TSL)")                     //
         ("shadows", value<bool>()->default_value(options->graphics.shadows), "enable shadows")                                  //
         ("softshadows", value<bool>()->default_value(options->graphics.softShadows), "enable soft shadows")                     //
@@ -157,6 +159,7 @@ std::unique_ptr<Options> OptionsParser::parse() {
     options->graphics.systemCursor = vars["syscursor"].as<bool>();
     options->graphics.grass = vars["grass"].as<bool>();
     options->game.rumble = glm::clamp(vars["rumble"].as<int>(), 0, 100);
+    options->game.controllerScreens = static_cast<ControllerScreens>(glm::clamp(vars["controllerscreens"].as<int>(), 0, 2));
     options->graphics.shadows = vars["shadows"].as<bool>();
     options->graphics.softShadows = vars["softshadows"].as<bool>();
     options->graphics.particles = vars["particles"].as<bool>();

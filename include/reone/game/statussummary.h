@@ -168,6 +168,8 @@ public:
      */
     bool update(float dt);
     void reset();
+    /** Flashes on as \p other does. */
+    void continueFrom(const StatusSummaryIndicator &other);
 
     bool visible() const { return _visible; }
 

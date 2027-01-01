@@ -207,6 +207,19 @@ void BarkBubble::setVoice(std::shared_ptr<audio::AudioSource> voice) {
     _voice = voice && voice->isPlaying() ? std::move(voice) : nullptr;
 }
 
+void BarkBubble::continueFrom(const BarkBubble &other) {
+    _placeX = other._placeX;
+    _placeY = other._placeY;
+    _barkText = other._barkText;
+    _barking = other._barking;
+    _speaker = other._speaker;
+    _ignoresDistance = other._ignoresDistance;
+    _voice = other._voice;
+    _timer.reset(other._timer.remaining());
+    _longFrame = other._longFrame;
+    refit();
+}
+
 std::optional<int> BarkBubble::shownBottom() const {
     if (!_barking) {
         return std::nullopt;

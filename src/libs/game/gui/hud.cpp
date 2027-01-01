@@ -1884,6 +1884,31 @@ void HUD::loadTooltipMessage() {
     _gui->addControlToBack(_tooltipMessage, IGUI::ControlCoordinates::Screen);
 }
 
+void HUD::continueFrom(const HUD &other) {
+    _barkBubble->continueFrom(*other._barkBubble);
+    for (size_t i = 0; i < _statusFlashes.size(); ++i) {
+        _statusFlashes[i].continueFrom(other._statusFlashes[i]);
+    }
+    _statusSummaryWait = other._statusSummaryWait;
+    _statusSummaryLongFrame = other._statusSummaryLongFrame;
+    if (other._combatMessageStrref != 0) {
+        setCombatMessage(other._combatMessageStrref);
+        if (_combatMessageStrref == other._combatMessageStrref) {
+            _combatMessageRemaining = other._combatMessageRemaining;
+        }
+    }
+    showTooltipMessage(other._tooltipMessageShown);
+    _actionBar.continueFrom(other._actionBar);
+    _select.continueFrom(other._select);
+    _select.update(0.0f);
+    _actionBar.update(0.0f);
+    _stripChoices = other._strip ? std::make_optional(other._strip->choices()) : other._stripChoices;
+    if (_strip) {
+        _strip->update();
+        _strip->continueFrom(_stripChoices);
+    }
+}
+
 void HUD::showTooltipMessage(bool shown) {
     _tooltipMessageShown = shown;
     _tooltipMessage->setVisible(shown);
@@ -2119,6 +2144,9 @@ bool HUD::pressActionMenuButton(input::KeyCode button) {
 void HUD::dropActionMenuChoice() {
     if (_strip) {
         _strip->chooseFirst();
+    }
+    if (_stripChoices) {
+        _stripChoices->chosen = 0;
     }
     _select.setChosenColumn(std::nullopt);
     _actionBar.setChosenSlot(std::nullopt);

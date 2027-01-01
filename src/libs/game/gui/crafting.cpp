@@ -1504,7 +1504,7 @@ void ItemUpgradePanel::open(std::shared_ptr<Item> item,
     }
     placeInstalledUpgrades();
     showSlots();
-    if (!_game.isTSL() || _gui->isForController()) {
+    if (!_game.isTSL() || _gui->isForController() || _game.isControllerInUse()) {
         _gui->selectActiveControl(*_slots.front().button);
     }
     refresh3D();
