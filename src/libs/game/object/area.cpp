@@ -319,7 +319,7 @@ void Area::activate() {
         // Enable room walkmeshes for initial party landing; loadParty recalculates visibility after placement.
         pair.second->setVisible(true);
     }
-    _services.scene.graphs.get(_sceneName).setRoomWalkmeshes(_layoutWalkmeshes);
+    _services.scene.graphs.get(_sceneName).setStackedFloors(hasStackedFloors());
     for (auto &object : _objects) {
         attachObjectToSceneGraph(object);
     }
@@ -1006,7 +1006,6 @@ void Area::loadLYT() {
     auto walkableSurfaces = _services.game.surfaces.getWalkableSurfaces();
     std::vector<std::shared_ptr<const Walkmesh>> walkmeshes;
     for (auto &lytRoom : layout->rooms) {
-        _layoutWalkmeshes.emplace_back();
         _layoutRooms.push_back(nullptr);
         glm::vec3 position(lytRoom.position.x, lytRoom.position.y, lytRoom.position.z);
         // A room is walked on by its walkmesh, whether or not its model is
@@ -1040,7 +1039,6 @@ void Area::loadLYT() {
         }
 
         auto room = std::make_unique<Room>(lytRoom.name, position, std::move(modelSceneNode), walkmeshSceneNode);
-        _layoutWalkmeshes.back() = walkmeshSceneNode;
         std::string roomName = room->name();
         // Of two rooms of one name the first stays, and has the walkmeshes of
         // both.
@@ -1060,7 +1058,10 @@ void Area::loadLYT() {
     // models in the scene are drawn by the rooms they stand in while the area
     // lasts.
     _geometry = AreaGeometry(std::move(walkmeshes), SurfaceSet(walkableSurfaces), SurfaceSet(_services.game.surfaces.getWalkcheckSurfaces()));
-    sceneGraph.setRoomWalkmeshes(_layoutWalkmeshes);
+    if (hasStackedFloors()) {
+        debug(LogChannel::Game, "Area '%s' lays floors over floors", _name);
+    }
+    sceneGraph.setStackedFloors(hasStackedFloors());
     sceneGraph.setRoomTest(_roomTest);
     if (_game.options().graphics.grass) {
         buildGrass();

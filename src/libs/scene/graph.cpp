@@ -43,7 +43,6 @@
 #include "reone/scene/node/trigger.h"
 #include "reone/scene/node/walkmesh.h"
 #include "reone/scene/render/pipeline.h"
-#include "reone/system/logutil.h"
 #include "reone/system/profilezone.h"
 
 using namespace reone::graphics;
@@ -80,8 +79,7 @@ void SceneGraph::clear() {
     }
     _soundRoots.clear();
     _grassRoots.clear();
-    _roomWalkmeshes.clear();
-    _floorStacking.reset();
+    _stackedFloors = false;
     _roomTest.reset();
     _activeLights.clear();
     // An emptied scene has no fog or wind, and the frame is black where
@@ -1041,7 +1039,7 @@ std::vector<LightSceneNode *> SceneGraph::computeClosestLights(int count, bool o
     // A distance across the ground does not tell floors apart, so where one
     // floor lies over another, a light on another floor is left out. A
     // directional light lights the whole area, not one floor.
-    const bool stacked = onGround && floorStacking().area;
+    const bool stacked = onGround && _stackedFloors;
 
     // Compute distance from each light to the camera
     std::vector<std::pair<LightSceneNode *, float>> distances;
@@ -1402,86 +1400,6 @@ bool SceneGraph::testSceneHit(const glm::vec3 &origin, const glm::vec3 &dest, co
         nearest = *share * maxDistance;
     }
     return nearest != std::numeric_limits<float>::max();
-}
-
-void SceneGraph::setWalkableSurfaces(SurfaceSet surfaces) {
-    _walkableSurfaces = surfaces;
-    _floorStacking.reset();
-}
-
-void SceneGraph::setWalkcheckSurfaces(SurfaceSet surfaces) {
-    _walkcheckSurfaces = surfaces;
-}
-
-void SceneGraph::setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) {
-    // An area made active again sets the same rooms, whose floors are known.
-    if (rooms == _roomWalkmeshes) {
-        return;
-    }
-    _roomWalkmeshes = std::move(rooms);
-    _floorStacking.reset();
-}
-
-const SceneGraph::FloorStacking &SceneGraph::floorStacking() const {
-    if (_floorStacking) {
-        return *_floorStacking;
-    }
-    FloorStacking stacking;
-    // The rooms with walkable faces, each with the level box round them and
-    // its floor normals, worked out once for every pair it is in.
-    struct Floors {
-        const WalkmeshSceneNode *room {nullptr};
-        glm::vec2 low {std::numeric_limits<float>::max()};
-        glm::vec2 high {-std::numeric_limits<float>::max()};
-        Walkmesh::FloorNormals normals;
-    };
-    std::vector<Floors> floors;
-    for (const auto &room : _roomWalkmeshes) {
-        if (!room) {
-            continue;
-        }
-        const Walkmesh &walkmesh = room->walkmesh();
-        Floors box {room.get()};
-        for (size_t index = 0; index < walkmesh.faces.size(); ++index) {
-            if (!_walkableSurfaces.contains(walkmesh.materials[index])) {
-                continue;
-            }
-            for (uint32_t vertex : walkmesh.faces[index].indices) {
-                const glm::vec2 point {room->absoluteTransform() * glm::vec4(walkmesh.vertices[vertex], 1.0f)};
-                box.low = glm::min(box.low, point);
-                box.high = glm::max(box.high, point);
-            }
-        }
-        if (box.low.x > box.high.x) {
-            continue;
-        }
-        box.normals = walkmesh.floorNormals(_walkableSurfaces);
-        if (walkmesh.hasFloorOverFloor(box.normals)) {
-            stacking.rooms.insert(room.get());
-        }
-        floors.push_back(std::move(box));
-    }
-    stacking.area = !stacking.rooms.empty();
-    for (size_t i = 0; i < floors.size() && !stacking.area; ++i) {
-        for (size_t j = i + 1; j < floors.size() && !stacking.area; ++j) {
-            const Floors &a = floors[i];
-            const Floors &b = floors[j];
-            if (a.high.x < b.low.x || b.high.x < a.low.x || a.high.y < b.low.y || b.high.y < a.low.y) {
-                continue;
-            }
-            stacking.area = a.room->walkmesh().hasFloorOver(a.normals, b.room->walkmesh(), b.normals,
-                                                            a.room->absoluteTransformInverse() * b.room->absoluteTransform());
-        }
-    }
-    if (stacking.area) {
-        if (stacking.rooms.empty()) {
-            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: rooms lay floors over one another", _name);
-        } else {
-            debug(LogChannel::Scene, "Scene '%s' lays floors over floors: %d rooms lay floors over their own", _name, stacking.rooms.size());
-        }
-    }
-    _floorStacking = std::move(stacking);
-    return *_floorStacking;
 }
 
 ModelSceneNode *SceneGraph::pickModelAt(int x, int y, IUser *except) const {

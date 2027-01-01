@@ -311,6 +311,19 @@ TEST(Area, loads_without_the_grass_texture_it_names) {
     EXPECT_FALSE(fixture.area->grass().texture);
 }
 
+TEST(Area, tells_its_scene_whether_it_lays_floors_over_floors) {
+    for (float over : {0.5f, 3.0f}) {
+        LayoutFixture fixture;
+        graphics::Walkmesh ground;
+        graphics::addFloor(ground, {0.0f, 0.0f}, {4.0f, 4.0f}, 0.0f, TestGameModule::kFloorSurface);
+        graphics::Walkmesh loft;
+        graphics::addFloor(loft, {0.0f, 0.0f}, {4.0f, 4.0f}, over, TestGameModule::kFloorSurface);
+
+        EXPECT_CALL(fixture.sceneGraph, setStackedFloors(over > 1.0f));
+        fixture.loadRooms({{"ground", ground}, {"loft", loft}});
+    }
+}
+
 TEST(Area, of_two_rooms_with_one_name_the_first_has_the_walkmeshes_of_both) {
     LayoutFixture fixture;
     graphics::Walkmesh room;

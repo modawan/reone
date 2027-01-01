@@ -97,7 +97,7 @@ public:
 
     MOCK_METHOD(void, setWalkableSurfaces, (graphics::SurfaceSet), (override));
     MOCK_METHOD(void, setWalkcheckSurfaces, (graphics::SurfaceSet), (override));
-    MOCK_METHOD(void, setRoomWalkmeshes, (std::vector<std::shared_ptr<WalkmeshSceneNode>>), (override));
+    MOCK_METHOD(void, setStackedFloors, (bool), (override));
     MOCK_METHOD(void, setRoomTest, (std::weak_ptr<const RoomTest>), (override));
     MOCK_METHOD(void, setLineOfSightSurfaces, (graphics::SurfaceSet), (override));
     MOCK_METHOD(void, setCameraSurfaces, (graphics::SurfaceSet), (override));

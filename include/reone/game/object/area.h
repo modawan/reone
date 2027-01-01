@@ -1074,8 +1074,6 @@ private:
     /** The rooms by their place in the layout; none for one with neither a model nor a walkmesh. */
     std::vector<Room *> _layoutRooms;
     AreaGeometry _geometry;
-    /** The rooms' walkmeshes by their place in the layout; empty for a room loaded without one. */
-    std::vector<std::shared_ptr<scene::WalkmeshSceneNode>> _layoutWalkmeshes;
     std::unordered_map<std::string, int> _roomForceRatings;
     /** Each ARE room's RoomAudio by lower-case room name. */
     std::unordered_map<std::string, RoomAudio> _roomAudio;

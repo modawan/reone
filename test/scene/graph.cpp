@@ -24,6 +24,7 @@
 #include "reone/system/threadutil.h"
 
 #include "../fixtures/scene.h"
+#include "../fixtures/walkmesh.h"
 
 using namespace reone;
 using namespace reone::graphics;
@@ -826,6 +827,32 @@ TEST(SceneGraph, a_light_goes_out_as_its_model_leaves_the_scene) {
         EXPECT_EQ(0, fixture.numLights()) << name << ", before the next update";
         fixture.scene->update(0.1f);
         EXPECT_EQ(0, fixture.numLights()) << name;
+    }
+}
+
+TEST(SceneGraph, a_floor_between_a_light_and_the_camera_hides_the_light_only_where_floors_are_stacked) {
+    Walkmesh floor;
+    addFloor(floor, {-5.0f, -5.0f}, {5.0f, 5.0f}, 2.0f, 0);
+    enum class Floors { Plain,
+                        Stacked,
+                        StackedUntilCleared };
+    for (Floors floors : {Floors::Plain, Floors::Stacked, Floors::StackedUntilCleared}) {
+        LampFixture fixture;
+        fixture.scene->setStackedFloors(floors != Floors::Plain);
+        if (floors == Floors::StackedUntilCleared) {
+            fixture.scene->clear();
+            fixture.seeFrom();
+        }
+        fixture.scene->addRoot(fixture.makeNode<WalkmeshSceneNode>(asRoomWalkmesh(floor, /*floors=*/2)));
+        fixture.scene->setLineOfSightSurfaces({0});
+        // Over the floor that is over the camera, within reach of a light with
+        // no radius.
+        fixture.lamp->setLocalTransform(glm::translate(glm::vec3(1.0f, 0.5f, 4.0f)));
+        fixture.scene->addRoot(fixture.lamp);
+
+        fixture.scene->update(0.0f);
+
+        EXPECT_EQ(floors == Floors::Stacked ? 0 : 1, fixture.numLights()) << static_cast<int>(floors);
     }
 }
 

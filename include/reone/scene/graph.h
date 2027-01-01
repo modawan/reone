@@ -189,10 +189,10 @@ public:
     /** The surfaces whose faces of a room model's AABB mesh stop a camera (see testCameraLine). */
     virtual void setCameraSurfaces(graphics::SurfaceSet surfaces) = 0;
     /**
-     * The walkmeshes of the area's rooms, by their place in the layout; empty
-     * for a room loaded without one. Walks through the rooms follow them.
+     * Whether the area lays floors over floors: a light then shines only while
+     * no floor lies between it and the camera. Not until set, nor after clear.
      */
-    virtual void setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) = 0;
+    virtual void setStackedFloors(bool stacked) = 0;
     /**
      * The test a top-level model other than a room's must pass to be drawn
      * and picked: whether it stands in a shown room. A light of such a model
@@ -402,13 +402,13 @@ public:
     ModelSceneNode *pickModelAt(int x, int y, IUser *except = nullptr) const override;
     std::optional<std::reference_wrapper<ModelSceneNode>> pickModelRay(const glm::vec3 &origin, const glm::vec3 &dir) const override;
 
-    void setWalkableSurfaces(graphics::SurfaceSet surfaces) override;
-    void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) override;
+    void setWalkableSurfaces(graphics::SurfaceSet surfaces) override { _walkableSurfaces = surfaces; }
+    void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) override { _walkcheckSurfaces = surfaces; }
     void setLineOfSightSurfaces(graphics::SurfaceSet surfaces) override {
         _lineOfSightSurfaces = surfaces;
         ++_walkmeshRevision;
     }
-    void setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) override;
+    void setStackedFloors(bool stacked) override { _stackedFloors = stacked; }
     void setRoomTest(std::weak_ptr<const RoomTest> test) override { _roomTest = std::move(test); }
 
     // END Collision detection and object picking
@@ -470,20 +470,10 @@ private:
     std::list<std::shared_ptr<TriggerSceneNode>> _triggerRoots;
     std::list<std::shared_ptr<GrassSceneNode>> _grassRoots;
     std::list<std::shared_ptr<SoundSceneNode>> _soundRoots;
-    /** The rooms' walkmeshes by their place in the layout; empty for a room without one. */
-    std::vector<std::shared_ptr<WalkmeshSceneNode>> _roomWalkmeshes;
     /** See setRoomTest. */
     std::weak_ptr<const RoomTest> _roomTest;
-
-    /** Which floors lie over others (see graphics::Walkmesh::hasFloorOver). */
-    struct FloorStacking {
-        /** Whether any do, within a room or between two. */
-        bool area {false};
-        /** The room walkmeshes that lay floors over their own. */
-        std::set<const WalkmeshSceneNode *> rooms;
-    };
-    /** Worked out when first asked for; reset when the rooms or walkable surfaces are set. */
-    mutable std::optional<FloorStacking> _floorStacking;
+    /** See setStackedFloors. */
+    bool _stackedFloors {false};
 
     // END Roots
 
@@ -599,7 +589,6 @@ private:
      * unobstructed.
      */
     std::optional<float> nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const;
-    const FloorStacking &floorStacking() const;
 
     void refresh();
     /**
