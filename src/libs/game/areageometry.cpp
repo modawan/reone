@@ -17,6 +17,7 @@
 
 #include "reone/game/areageometry.h"
 
+#include "reone/game/surfaces.h"
 #include "reone/system/profilezone.h"
 
 using namespace reone::graphics;
@@ -120,6 +121,23 @@ std::optional<AreaGeometry::Floor> AreaGeometry::floorOf(int room, const glm::ve
     const auto standing = standingFace(_rooms[room], probe == FloorProbe::Any ? SurfaceSet::all() : _checked, point,
                                        probe == FloorProbe::Locating ? point.z + kReach : kReach);
     return standing ? std::make_optional(floorAt(_rooms[room].walkmesh->getFace(standing->face), point)) : std::nullopt;
+}
+
+std::optional<AreaGeometry::Floor> AreaGeometry::highestAt(const glm::vec2 &point) const {
+    static constexpr SurfaceSet kSurfaces {SurfaceSet::all().without({kTriggerSurface})};
+    static constexpr glm::vec3 kDown {0.0f, 0.0f, -1.0f};
+    std::optional<Floor> highest;
+    for (const Room &room : _rooms) {
+        if (!room.walkmesh) {
+            continue;
+        }
+        const auto hit = room.walkmesh->raycast(kSurfaces, {point, kReach}, kDown, 2.0f * kReach, /*ignoreBackface=*/true);
+        const float height = kReach - hit.distance;
+        if (hit.fail == RAYCAST_OK && (!highest || height > highest->height)) {
+            highest = Floor {.material = room.walkmesh->materials[hit.face], .height = height, .normal = room.walkmesh->normals[hit.face]};
+        }
+    }
+    return highest;
 }
 
 } // namespace game

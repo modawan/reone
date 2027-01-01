@@ -34,6 +34,7 @@ namespace {
 constexpr uint32_t kDirt = 1;
 constexpr uint32_t kNonWalk = 7;
 constexpr uint32_t kObscuring = 2;
+constexpr uint32_t kTrigger = 30;
 
 // How far every floor of these tests goes along y, from 0.
 constexpr float kDepth = 10.0f;
@@ -119,4 +120,21 @@ TEST(AreaGeometry, a_probe_decides_which_faces_count_and_where_they_are_looked_f
     for (int noRoom : {-1, 0, 2}) {
         EXPECT_EQ(std::nullopt, heightOf(noRoom, 0.0f, FloorProbe::Any)) << noRoom;
     }
+}
+
+TEST(AreaGeometry, the_highest_face_is_that_of_any_room_and_no_trigger) {
+    const auto geometry = makeGeometry({makeRoom({strip(0.0f, 10.0f)}),
+                                        makeRoom({strip(0.0f, 10.0f, 0.0f, kNonWalk), strip(0.0f, 10.0f, 6.0f, kTrigger), strip(0.0f, 5.0f, 3.0f, kObscuring)})});
+
+    const auto roof = geometry.highestAt({2.0f, 4.5f});
+    ASSERT_TRUE(roof);
+    EXPECT_EQ(3.0f, roof->height);
+    EXPECT_EQ(kObscuring, roof->material);
+
+    const auto open = geometry.highestAt({7.0f, 4.5f});
+    ASSERT_TRUE(open);
+    EXPECT_EQ(0.0f, open->height);
+    EXPECT_EQ(kDirt, open->material) << "of two as high, the first room's";
+
+    EXPECT_FALSE(geometry.highestAt({20.0f, 4.5f}));
 }

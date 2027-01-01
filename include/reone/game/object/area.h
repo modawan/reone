@@ -651,11 +651,10 @@ public:
      */
     int getSurfaceMaterial(const glm::vec3 &position) const;
     /**
-     * The topmost room face of any material but Trigger met going down from
-     * z 1000 to z -1000 at a point, in whichever room it lies; false when
-     * there is none. Placeables, doors and creatures are not met.
+     * The topmost face of any room at a point (see AreaGeometry::highestAt).
+     * Placeables, doors and creatures are not met.
      */
-    bool testRoomSurface(const glm::vec2 &point, scene::Collision &outCollision) const;
+    std::optional<AreaGeometry::Floor> highestFloor(const glm::vec2 &point) const;
 
     bool isUnescapable() const { return _unescapable != 0; }
     /** The value a script last set, or the area file's, as it was given. */

@@ -35,7 +35,6 @@
 #include "reone/resource/gff.h"
 #include "reone/resource/layout.h"
 #include "reone/resource/parser/gff/are.h"
-#include "reone/scene/collision.h"
 #include "reone/scene/graph.h"
 #include "reone/system/threadutil.h"
 
@@ -341,9 +340,9 @@ TEST(AreaGround, a_point_keeps_to_its_own_floor_where_another_lies_over_it) {
     EXPECT_TRUE(area.isAtLevelOf(under, 0.0f));
     EXPECT_FALSE(area.isAtLevelOf(over, 0.0f));
 
-    scene::Collision highest;
-    ASSERT_TRUE(area.testRoomSurface(glm::vec2(under), highest));
-    EXPECT_FLOAT_EQ(3.0f, highest.intersection.z);
+    const auto highest = area.highestFloor(glm::vec2(under));
+    ASSERT_TRUE(highest);
+    EXPECT_FLOAT_EQ(3.0f, highest->height);
 }
 
 TEST(AreaGround, the_level_of_something_is_that_of_the_floor_found_from_its_height) {

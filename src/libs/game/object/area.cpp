@@ -1561,41 +1561,8 @@ void Area::determineObjectRoom(Object &object) {
     object.setRoom(roomUnder(object.position()));
 }
 
-// Room surfaces are looked for from this high above a point down to as far
-// below it.
-static constexpr float kRoomSurfaceReach = 1000.0f;
-// The Trigger surface material.
-static constexpr uint32_t kTriggerSurfaceMaterial = 30;
-
-// Casts down through a room's walkmesh from a point to twice kRoomSurfaceReach
-// below it, meeting only faces of the given materials seen from above.
-static graphics::Raycast raycastRoomDown(const Room &room, SurfaceSet materials, const glm::vec3 &top) {
-    auto mesh = room.walkmesh();
-    auto localOrigin = glm::vec3(mesh->absoluteTransformInverse() * glm::vec4(top, 1.0f));
-    return mesh->walkmesh().raycast(
-        materials, localOrigin, glm::vec3(0.0f, 0.0f, -1.0f), 2.0f * kRoomSurfaceReach, /*ignoreBackface=*/true);
-}
-
-bool Area::testRoomSurface(const glm::vec2 &point, Collision &outCollision) const {
-    // Every surface material but Trigger counts here, walkable or not.
-    static constexpr SurfaceSet surfaces {SurfaceSet::all().without({kTriggerSurfaceMaterial})};
-    std::optional<float> nearest;
-    for (const Room *room : _layoutRooms) {
-        auto mesh = room ? room->walkmesh() : nullptr;
-        if (!mesh) {
-            continue;
-        }
-        auto raycast = raycastRoomDown(*room, surfaces, glm::vec3 {point, kRoomSurfaceReach});
-        if (raycast.fail != graphics::RAYCAST_OK || (nearest && raycast.distance >= *nearest)) {
-            continue;
-        }
-        nearest = raycast.distance;
-        outCollision.user = mesh->user();
-        outCollision.intersection = glm::vec3 {point, kRoomSurfaceReach - raycast.distance};
-        outCollision.normal = mesh->absoluteTransform() * glm::vec4(mesh->walkmesh().normals[raycast.face], 0.0f);
-        outCollision.material = static_cast<int>(mesh->walkmesh().materials[raycast.face]);
-    }
-    return nearest.has_value();
+std::optional<AreaGeometry::Floor> Area::highestFloor(const glm::vec2 &point) const {
+    return _geometry.highestAt(point);
 }
 
 int Area::getRoomForceRating(const glm::vec3 &position) const {

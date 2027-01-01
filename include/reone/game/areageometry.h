@@ -92,6 +92,11 @@ public:
      * meets none either, and for a place in the layout without a walkmesh.
      */
     std::optional<Floor> floorOf(int room, const glm::vec3 &point, FloorProbe probe) const;
+    /**
+     * The topmost face of any room at a point, of every surface but Trigger,
+     * from a height of a thousand units to a thousand below 0.
+     */
+    std::optional<Floor> highestAt(const glm::vec2 &point) const;
     /** Whether two heights belong to one level: no more than graphics::Walkmesh::kFloorHeadroom apart. */
     static bool isSameLevel(float a, float b) { return std::abs(a - b) <= graphics::Walkmesh::kFloorHeadroom; }
 
