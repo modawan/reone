@@ -237,22 +237,28 @@ void JobService::raise(const std::shared_ptr<Job> &job, JobPriority priority) {
     if (_unstarted.count(job) == 0 || laneOf(priority) >= laneOf(job->_priority)) {
         return;
     }
-    bool queued = job->state() == JobState::Queued;
-    if (queued) {
-        unqueue(job);
-    }
-    --_stats.pending[laneOf(job->_priority)];
-    job->_priority = priority;
-    ++_stats.pending[laneOf(priority)];
-    if (queued) {
-        // It goes to the back of its new lane.
-        job->_ticket = _nextTicket++;
-        enqueue(job);
-        return;
-    }
+    // Those it follows first: should one of them fail to be raised, neither
+    // is the job, and raising it again comes to them again.
     for (const auto &before : job->_after) {
         raise(before, priority);
     }
+    const auto old = job->_priority;
+    const auto ticket = job->_ticket;
+    job->_priority = priority;
+    if (job->state() == JobState::Queued) {
+        // To the back of its new lane, and only then out of the old one.
+        job->_ticket = _nextTicket++;
+        try {
+            enqueue(job);
+        } catch (...) {
+            job->_priority = old;
+            job->_ticket = ticket;
+            throw;
+        }
+        unqueue(old, job->_world, ticket);
+    }
+    --_stats.pending[laneOf(old)];
+    ++_stats.pending[laneOf(priority)];
 }
 
 void JobService::wait(const std::shared_ptr<Job> &job) {
@@ -334,15 +340,15 @@ std::shared_ptr<Job> JobService::dequeue() {
     return nullptr;
 }
 
-void JobService::unqueue(const std::shared_ptr<Job> &job) {
-    auto &lane = _lanes[laneOf(job->_priority)];
-    auto found = lane.byWorld.find(job->_world);
-    if (found == lane.byWorld.end() || found->second.erase(job->_ticket) == 0 || !found->second.empty()) {
+void JobService::unqueue(JobPriority priority, std::uint64_t world, std::uint64_t ticket) {
+    auto &lane = _lanes[laneOf(priority)];
+    auto found = lane.byWorld.find(world);
+    if (found == lane.byWorld.end() || found->second.erase(ticket) == 0 || !found->second.empty()) {
         return;
     }
     // Its world has nothing queued any more, and no turn.
     lane.byWorld.erase(found);
-    lane.turns.erase(std::find(lane.turns.begin(), lane.turns.end(), job->_world));
+    lane.turns.erase(std::find(lane.turns.begin(), lane.turns.end(), world));
 }
 
 void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
@@ -356,7 +362,7 @@ void JobService::letGo(std::vector<std::shared_ptr<Job>> &jobs) {
 // keep before this.
 void JobService::finish(std::shared_ptr<Job> job, JobState outcome) {
     if (job->state() == JobState::Queued) {
-        unqueue(job);
+        unqueue(job->_priority, job->_world, job->_ticket);
     }
     if (_unstarted.erase(job) > 0) {
         --_stats.pending[laneOf(job->_priority)];
