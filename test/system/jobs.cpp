@@ -390,6 +390,64 @@ TEST(JobService, runs_a_promoted_job_ahead_of_its_old_priority_and_with_it_what_
     EXPECT_EQ((std::vector<std::string> {"before", "wanted", "ahead"}), order.names());
 }
 
+// It then runs when it would have, or sooner once it is asked for again.
+TEST(JobService, keeps_a_job_in_its_place_when_it_fails_to_promote_it) {
+    for (bool again : {false, true}) {
+        bool failed = true;
+        size_t step = 0;
+        for (; failed; ++step) {
+            SCOPED_TRACE(std::string(again ? "asked again" : "left") + ", step " + std::to_string(step));
+            ASSERT_LT(step, 100u);
+            HeldService held;
+            auto &jobs = held.jobs;
+            RunOrder order;
+            auto submit = [&](std::string name, std::uint64_t world, std::vector<std::shared_ptr<Job>> after = {}) {
+                auto asked = request(name, JobPriority::Speculative, world);
+                asked.after = std::move(after);
+                return submitJob(jobs, std::move(asked), [&order, name](const JobContext &) { order.add(name); });
+            };
+            submit("first", 1);
+            auto one = submit("one", 2);
+            auto two = submit("two", 1);
+            auto wanted = submit("wanted", 2, {one, two});
+            auto last = submit("last", 2);
+            const auto was = jobs.stats().pending;
+
+            failed = false;
+            allocationsBeforeFailure = step;
+            try {
+                jobs.promote(wanted, JobPriority::Demand);
+            } catch (const std::bad_alloc &) {
+                failed = true;
+            }
+            allocationsBeforeFailure.reset();
+            const auto now = jobs.stats().pending;
+            EXPECT_EQ(was[0] + was[2], now[0] + now[2]);
+            if (failed && again) {
+                jobs.promote(wanted, JobPriority::Demand);
+            }
+            if (!failed || again) {
+                EXPECT_EQ((std::array<int, kNumJobPriorities> {3, 0, 2}), jobs.stats().pending);
+            }
+
+            held.release();
+            jobs.wait(wanted);
+            jobs.wait(last);
+            jobs.shutdown();
+            if (!failed || again) {
+                EXPECT_EQ((std::vector<std::string> {"one", "two", "wanted", "first", "last"}), order.names());
+            } else if (now[0] == 0) {
+                EXPECT_EQ((std::vector<std::string> {"first", "one", "two", "wanted", "last"}), order.names());
+            } else {
+                // One of those it follows was raised before the other failed to be.
+                EXPECT_EQ((std::vector<std::string> {"one", "first", "last", "two", "wanted"}), order.names());
+            }
+            EXPECT_EQ((std::array<int, kNumJobPriorities> {}), jobs.stats().pending);
+        }
+        EXPECT_GT(step, 1u);
+    }
+}
+
 TEST(JobService, refuses_to_let_a_job_wait_for_another_job) {
     JobService jobs;
 

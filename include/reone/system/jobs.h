@@ -237,7 +237,8 @@ public:
     /**
      * Makes a job more urgent, and with it the unfinished jobs it follows.
      * The job that was asked for speculatively is the one that runs: nothing
-     * is submitted twice. Never makes a job less urgent.
+     * is submitted twice. Never makes a job less urgent. When this throws,
+     * the job keeps the place it had, and may be promoted again.
      */
     virtual void promote(const std::shared_ptr<Job> &job, JobPriority priority) = 0;
 
@@ -368,7 +369,7 @@ private:
     /** Whether a job would be taken in the lane now. Called with the lock held. */
     bool hasRoom(int lane) const;
     void enqueue(const std::shared_ptr<Job> &job);
-    void unqueue(const std::shared_ptr<Job> &job);
+    void unqueue(JobPriority priority, std::uint64_t world, std::uint64_t ticket);
     std::shared_ptr<Job> dequeue();
     void finish(std::shared_ptr<Job> job, JobState outcome);
     /** Has whoever asked told that the job is finished, once the lock is let go. Called with the lock held, after the job's state is stored. */
