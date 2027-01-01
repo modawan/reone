@@ -401,7 +401,7 @@ public:
     std::optional<std::reference_wrapper<const Creature>> findBlockingCreature(const Creature &mover, const glm::vec3 &from, const glm::vec3 &to) const;
     /**
      * Whether the creature can walk straight from one point to another. The
-     * walk is followed over the rooms it passes (see ISceneGraph::walkRooms),
+     * walk is followed over the rooms it passes (see AreaGeometry::walk),
      * and settled in each room before the next, with the creature's personal
      * space swept along it. In a room it is stopped first by the nearer of
      * the room's walls, between the heights the walk spans there less a
@@ -1338,6 +1338,9 @@ private:
      * @return whether a wall stands along the walk
      */
     bool findWalkLineWall(const Creature &mover, const glm::vec3 &from, const glm::vec3 &to, scene::Collision &outCollision) const;
+
+    /** A walk over the rooms (see AreaGeometry::walk), which TSL follows through a hundred of them at most. */
+    AreaGeometry::Walk walkRooms(const glm::vec3 &from, const glm::vec3 &to, bool withHeights) const;
 
     /** A door or placeable wall a swept walker meets (see findStaticWallContact). */
     struct StaticWallContact {

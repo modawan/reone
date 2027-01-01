@@ -26,6 +26,7 @@ using namespace reone::game;
 using namespace reone::graphics;
 
 using FloorProbe = AreaGeometry::FloorProbe;
+using WalkEnd = AreaGeometry::WalkEnd;
 
 namespace {
 
@@ -51,15 +52,19 @@ Strip strip(float from, float to, float z = 0.0f, uint32_t surface = kDirt) {
     return Strip {.from = from, .to = to, .z = z, .surface = surface};
 }
 
+RoomExit exitAt(float x, int room) {
+    return RoomExit {.from = {x, 0.0f}, .to = {x, kDepth}, .room = room};
+}
+
 // A room of strips, those of dirt before all others.
-std::shared_ptr<Walkmesh> makeRoom(const std::vector<Strip> &floors) {
+std::shared_ptr<Walkmesh> makeRoom(const std::vector<Strip> &floors, const std::vector<RoomExit> &exits = {}) {
     Walkmesh room;
     uint32_t dirt = 0;
     for (const Strip &floor : floors) {
         addFloor(room, {floor.from, 0.0f}, {floor.to, kDepth}, floor.z, floor.surface);
         dirt += floor.surface == kDirt ? 2 : 0;
     }
-    return asRoomWalkmesh(room, dirt);
+    return asRoomWalkmesh(room, dirt, exits);
 }
 
 AreaGeometry makeGeometry(std::vector<std::shared_ptr<const Walkmesh>> rooms) {
@@ -137,4 +142,91 @@ TEST(AreaGeometry, the_highest_face_is_that_of_any_room_and_no_trigger) {
     EXPECT_EQ(kDirt, open->material) << "of two as high, the first room's";
 
     EXPECT_FALSE(geometry.highestAt({20.0f, 4.5f}));
+}
+
+TEST(AreaGeometry, a_walk_ends_before_one_room_more_than_it_may_pass_over) {
+    const auto geometry = makeGeometry({makeRoom({strip(0.0f, 4.0f)}, {exitAt(4.0f, 1)}),
+                                        makeRoom({strip(4.0f, 8.0f)}, {exitAt(8.0f, 2)}),
+                                        makeRoom({strip(8.0f, 12.0f)})});
+    const glm::vec3 from {2.0f, 1.0f, 0.0f};
+    const glm::vec3 to {10.0f, 1.0f, 0.0f};
+
+    const auto limited = geometry.walk(from, to, /*maxRooms=*/2, /*withHeights=*/true);
+    EXPECT_EQ(WalkEnd::RoomLimit, limited.end);
+    EXPECT_EQ(glm::vec3(8.0f, 1.0f, 0.0f), limited.point);
+    EXPECT_EQ(glm::vec3(-1.0f, 0.0f, 0.0f), limited.normal);
+
+    const auto whole = geometry.walk(from, to, /*maxRooms=*/3, /*withHeights=*/false);
+    EXPECT_EQ(WalkEnd::Dest, whole.end);
+    ASSERT_EQ(3u, whole.stretches.size());
+    for (int i = 0; i < 3; ++i) {
+        EXPECT_EQ(i, whole.stretches[i].room);
+        EXPECT_FALSE(whole.stretches[i].heights) << "none were asked for";
+    }
+    EXPECT_FLOAT_EQ(0.25f, whole.stretches[1].from);
+    EXPECT_FLOAT_EQ(0.75f, whole.stretches[2].from);
+}
+
+TEST(AreaGeometry, a_walk_ends_at_an_exit_into_a_place_without_a_walkmesh) {
+    for (int noRoom : {1, 2}) {
+        const auto geometry = makeGeometry({makeRoom({strip(0.0f, 4.0f)}, {exitAt(4.0f, noRoom)}), nullptr});
+
+        const auto walk = geometry.walk({2.0f, 1.0f, 0.0f}, {10.0f, 1.0f, 0.0f}, std::nullopt, /*withHeights=*/false);
+
+        EXPECT_EQ(WalkEnd::Edge, walk.end) << noRoom;
+        EXPECT_EQ(glm::vec3(4.0f, 1.0f, 0.0f), walk.point) << noRoom;
+    }
+}
+
+TEST(AreaGeometry, a_walk_from_no_room_ends_where_it_starts) {
+    const auto geometry = makeGeometry({makeRoom({strip(0.0f, 4.0f)})});
+    const glm::vec3 from {6.0f, 1.0f, 0.0f};
+
+    const auto walk = geometry.walk(from, {2.0f, 1.0f, 0.0f}, std::nullopt, /*withHeights=*/true);
+
+    EXPECT_EQ(WalkEnd::OffRooms, walk.end);
+    EXPECT_EQ(from, walk.point);
+    EXPECT_EQ(glm::vec3(1.0f, 0.0f, 0.0f), walk.normal);
+    EXPECT_TRUE(walk.stretches.empty());
+}
+
+TEST(AreaGeometry, where_a_room_lays_a_floor_over_its_own_a_walk_follows_the_faces) {
+    // A ramp goes up to a loft, with ground under the loft that goes on past it.
+    Walkmesh made;
+    addRamp(made, {0.0f, 0.0f}, {4.0f, 4.0f}, 0.0f, 4.0f, kDirt);
+    addFloor(made, {4.0f, 0.0f}, {8.0f, 4.0f}, 4.0f, kDirt);
+    addFloor(made, {4.0f, 0.0f}, {12.0f, 4.0f}, 0.0f, kDirt);
+    const auto geometry = makeGeometry({asRoomWalkmesh(made, static_cast<uint32_t>(made.faces.size()))});
+    ASSERT_TRUE(geometry.hasStackedFloors());
+
+    for (bool withHeights : {false, true}) {
+        const auto walk = geometry.walk({1.0f, 1.0f, 1.0f}, {11.0f, 1.0f, 1.0f}, std::nullopt, withHeights);
+
+        EXPECT_EQ(WalkEnd::Edge, walk.end);
+        EXPECT_LT(glm::distance(glm::vec3(8.0f, 1.0f, 4.0f), walk.point), 1e-4f) << "the end of the loft";
+        ASSERT_EQ(1u, walk.stretches.size());
+        ASSERT_EQ(withHeights, walk.stretches[0].heights.has_value());
+        if (withHeights) {
+            EXPECT_FLOAT_EQ(1.0f, walk.stretches[0].heights->low);
+            EXPECT_FLOAT_EQ(4.0f, walk.stretches[0].heights->high);
+        }
+    }
+}
+
+TEST(AreaGeometry, a_wall_is_a_face_a_walk_checks_and_nobody_walks_on) {
+    Walkmesh made;
+    addFloor(made, {0.0f, 0.0f}, {10.0f, 10.0f}, 0.0f, kDirt);
+    addWall(made, {4.0f, 10.0f}, {4.0f, 0.0f}, 0.0f, 3.0f, kObscuring);
+    addWall(made, {8.0f, 10.0f}, {8.0f, 0.0f}, 0.0f, 3.0f, kNonWalk);
+    const auto geometry = makeGeometry({asRoomWalkmesh(made, /*floors=*/2)});
+    const auto isWallNear = [&geometry](const glm::vec3 &point) { return geometry.hasWallWithin(0, point, 0.5f, -1.0f, 1.0f); };
+
+    EXPECT_FALSE(isWallNear({2.0f, 5.0f, 0.0f}));
+    EXPECT_FALSE(isWallNear({4.2f, 5.0f, 0.0f}));
+    EXPECT_TRUE(isWallNear({7.8f, 5.0f, 0.0f}));
+
+    const auto wall = geometry.findWall(0, {2.0f, 5.0f, 0.0f}, {9.0f, 5.0f, 0.0f}, 0.5f, -1.0f, 1.0f);
+    ASSERT_TRUE(wall);
+    EXPECT_NEAR(5.5f, wall->distance, 0.05f) << "half a metre short of the second";
+    EXPECT_FALSE(geometry.findWall(0, {2.0f, 5.0f, 0.0f}, {7.0f, 5.0f, 0.0f}, 0.5f, -1.0f, 1.0f));
 }

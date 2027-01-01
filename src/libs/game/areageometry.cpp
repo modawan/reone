@@ -140,6 +140,96 @@ std::optional<AreaGeometry::Floor> AreaGeometry::highestAt(const glm::vec2 &poin
     return highest;
 }
 
+AreaGeometry::Walk AreaGeometry::walk(const glm::vec3 &from, const glm::vec3 &to, std::optional<int> maxRooms, bool withHeights) const {
+    // A perimeter crossing this close to where the walk entered a room, or to
+    // where it ends, is that point itself.
+    static constexpr float kPerimeterTolerance = 1e-4f;
+
+    const glm::vec3 line {to - from};
+    const glm::vec2 level {line};
+    const float length = glm::length(level);
+    Walk walk;
+    const auto stop = [&walk](WalkEnd end, const glm::vec3 &point, const glm::vec3 &normal) {
+        walk.end = end;
+        walk.point = point;
+        walk.normal = normal;
+    };
+    const glm::vec3 back {length > 0.0f ? glm::vec3(-level / length, 0.0f) : glm::vec3(0.0f)};
+    const auto ground = groundAt(from);
+    if (!ground) {
+        stop(WalkEnd::OffRooms, from, back);
+        return walk;
+    }
+    int room = ground->room;
+    const float tolerance = length > kPerimeterTolerance ? kPerimeterTolerance / length : 1.0f;
+    float entered = 0.0f;
+    // The height of the floor at the perimeter edge the walk last crossed,
+    // where the faces it walked across give it.
+    std::optional<float> edgeHeight;
+    for (int rooms = 1;; ++rooms) {
+        glm::vec3 entry {from + line * entered};
+        if (edgeHeight) {
+            entry.z = *edgeHeight;
+        }
+        if (maxRooms && rooms > *maxRooms) {
+            stop(WalkEnd::RoomLimit, entry, back);
+            return walk;
+        }
+        const Walkmesh &walkmesh = *_rooms[room].walkmesh;
+        // In a room that lays floors over floors, the walk leaves it where it
+        // leaves the faces it crosses, not where its level line first meets
+        // the perimeter of any.
+        const bool stacked = _rooms[room].stacked;
+        std::optional<Walkmesh::FaceWalk> faceWalk;
+        if (withHeights || stacked) {
+            faceWalk = walkmesh.walkFaces(_checked, _walkable, entry, to, stacked);
+        }
+        walk.stretches.push_back({.room = room, .from = entered, .heights = withHeights && faceWalk ? std::make_optional(faceWalk->band) : std::nullopt});
+        if (length <= kPerimeterTolerance) {
+            return walk;
+        }
+        // A face walk that leaves the faces no further on than where it
+        // entered the room gives way to the level line.
+        std::optional<Walkmesh::PerimeterCrossing> crossing;
+        bool walked = stacked && faceWalk;
+        edgeHeight.reset();
+        if (walked && faceWalk->exit) {
+            crossing = faceWalk->exit;
+            crossing->fraction = entered + (1.0f - entered) * crossing->fraction;
+            if (crossing->fraction > entered + tolerance) {
+                edgeHeight = faceWalk->exitHeight;
+            } else {
+                crossing.reset();
+                walked = false;
+            }
+        }
+        if (!walked) {
+            crossing = walkmesh.findPerimeterCrossing(from, to, entered + tolerance);
+        }
+        if (!crossing || crossing->fraction >= 1.0f - tolerance) {
+            return walk;
+        }
+        if (!hasWalkmesh(crossing->transition)) {
+            glm::vec3 exit {from + line * crossing->fraction};
+            if (edgeHeight) {
+                exit.z = *edgeHeight;
+            }
+            stop(WalkEnd::Edge, exit, glm::vec3(crossing->normal, 0.0f));
+            return walk;
+        }
+        room = crossing->transition;
+        entered = crossing->fraction;
+    }
+}
+
+bool AreaGeometry::hasWallWithin(int room, const glm::vec3 &point, float radius, float minZ, float maxZ) const {
+    return _rooms[room].walkmesh->hasFaceWithin(_checked.without(_walkable), point, point, radius, minZ, maxZ);
+}
+
+std::optional<Walkmesh::Contact> AreaGeometry::findWall(int room, const glm::vec3 &from, const glm::vec3 &to, float radius, float minZ, float maxZ) const {
+    return _rooms[room].walkmesh->sweep(_checked.without(_walkable), from, to, radius, minZ, maxZ);
+}
+
 } // namespace game
 
 } // namespace reone

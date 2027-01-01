@@ -61,6 +61,41 @@ public:
         Any
     };
 
+    /** How a level walk over the rooms ends. */
+    enum class WalkEnd {
+        /** It reaches its end in a room. */
+        Dest,
+        /** It starts where no room lies. */
+        OffRooms,
+        /** It crosses a perimeter edge leading into no room. */
+        Edge,
+        /** It is about to enter one room more than it may. */
+        RoomLimit
+    };
+    /** The part of a walk that lies over one room. */
+    struct Stretch {
+        int room {0};
+        /** How far along the walk it enters the room, from 0 at its start to 1 at its end. */
+        float from {0.0f};
+        /**
+         * The heights the walk spans over the room's floors, from where it
+         * enters the room on toward its end (see
+         * graphics::Walkmesh::walkFaces); empty when no face lies where it
+         * enters or it cannot be followed across the faces, and when the
+         * heights were not asked for.
+         */
+        std::optional<graphics::Walkmesh::HeightBand> heights;
+    };
+    struct Walk {
+        WalkEnd end {WalkEnd::Dest};
+        /** Where it ends short of its own end. */
+        glm::vec3 point {0.0f};
+        /** The level normal there: the crossed edge's for WalkEnd::Edge, otherwise back along the walk. */
+        glm::vec3 normal {0.0f};
+        /** The rooms it passes over, in order; none for WalkEnd::OffRooms. */
+        std::vector<Stretch> stretches;
+    };
+
     /** Without rooms. */
     AreaGeometry() = default;
     /**
@@ -99,6 +134,31 @@ public:
     std::optional<Floor> highestAt(const glm::vec2 &point) const;
     /** Whether two heights belong to one level: no more than graphics::Walkmesh::kFloorHeadroom apart. */
     static bool isSameLevel(float a, float b) { return std::abs(a - b) <= graphics::Walkmesh::kFloorHeadroom; }
+    /**
+     * How a level walk passes over the rooms. It starts in the room under its
+     * start and passes from room to room across the perimeter edges that lead
+     * into another: in a room that lays floors over floors, the edge where the
+     * walk leaves the faces it crosses from where it enters (see
+     * graphics::Walkmesh::walkFaces), when it can be followed across them, at
+     * the height of the floor there; otherwise the first edge the level line
+     * crosses.
+     *
+     * @param maxRooms how many rooms the walk may pass over, when limited
+     * @param withHeights whether each stretch is given the heights the walk spans there
+     */
+    Walk walk(const glm::vec3 &from, const glm::vec3 &to, std::optional<int> maxRooms, bool withHeights) const;
+    /**
+     * Whether a wall of a room with a walkmesh, a checked face that is not
+     * walkable, lies within radius of a point between two heights (see
+     * graphics::Walkmesh::hasFaceWithin).
+     */
+    bool hasWallWithin(int room, const glm::vec3 &point, float radius, float minZ, float maxZ) const;
+    /**
+     * Where a walker of a radius, swept along the level segment between two
+     * points, first meets a wall of a room with a walkmesh between two
+     * heights (see graphics::Walkmesh::sweep).
+     */
+    std::optional<graphics::Walkmesh::Contact> findWall(int room, const glm::vec3 &from, const glm::vec3 &to, float radius, float minZ, float maxZ) const;
 
 private:
     struct Room {

@@ -82,8 +82,6 @@ public:
     MOCK_METHOD(bool, testWalkExcluding, (const glm::vec3 &, const glm::vec3 &, const std::vector<const IUser *> &, Collision &), (const override));
     MOCK_METHOD(bool, testCameraLine, (const glm::vec3 &, const glm::vec3 &, Collision &), (const override));
     MOCK_METHOD(std::optional<glm::vec3>, findDrawnRoomPoint, (const glm::vec3 &, const glm::vec3 &), (const override));
-    MOCK_METHOD(bool, testRoomWalk, (const glm::vec3 &, const glm::vec3 &, float, float, std::optional<int>, std::vector<float> &, Collision &), (const override));
-    MOCK_METHOD(RoomWalkEnd, walkRooms, (const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool, std::vector<RoomStretch> &, Collision &), (const override));
 
     MOCK_METHOD(ModelSceneNode *, pickModelAt, (int, int, IUser *), (const override));
     MOCK_METHOD(std::optional<std::reference_wrapper<ModelSceneNode>>, pickModelRay, (const glm::vec3 &, const glm::vec3 &), (const override));

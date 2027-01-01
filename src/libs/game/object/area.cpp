@@ -2755,24 +2755,27 @@ std::optional<std::reference_wrapper<const Creature>> Area::findBlockingCreature
     return collision.creature;
 }
 
+// In TSL a walk is followed through no more than this many rooms.
+static constexpr int kMaxRoomsOnWalk = 100;
+// The walls of a room are looked for this far below the heights a walk spans
+// there, and this far above those plus the walker's height.
+static constexpr float kRoomWallMargin = 0.1f;
+
+AreaGeometry::Walk Area::walkRooms(const glm::vec3 &from, const glm::vec3 &to, bool withHeights) const {
+    return _geometry.walk(from, to, _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt, withHeights);
+}
+
 Area::DirectLineTest Area::testWalkStep(
     const Creature &mover,
     const glm::vec3 &from,
     const glm::vec3 &to,
     std::optional<std::reference_wrapper<const Creature>> ignored) const {
-    // In TSL a walk is followed through no more than this many rooms.
-    static constexpr int kMaxRoomsOnWalk = 100;
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     DirectLineTest test;
-    std::vector<float> crossings;
-    Collision roomExit;
-    const bool leavesRooms = sceneGraph.testRoomWalk(from, to, mover.personalSpace(), mover.collisionHeight(),
-                                                     _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt,
-                                                     crossings, roomExit);
-    if (leavesRooms && !roomExit.user) {
+    const auto walk = walkRooms(from, to, /*withHeights=*/false);
+    if (walk.end == AreaGeometry::WalkEnd::OffRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = from;
-        test.normal = roomExit.normal;
+        test.normal = walk.normal;
         return test;
     }
     // The walk is settled room by room: what stops it in an earlier room
@@ -2785,13 +2788,23 @@ Area::DirectLineTest Area::testWalkStep(
     };
     const auto roomStart = [&](float fraction) {
         float start = 0.0f;
-        for (float crossing : crossings) {
-            if (crossing < fraction) {
-                start = crossing;
+        for (const auto &stretch : walk.stretches) {
+            if (stretch.from < fraction) {
+                start = stretch.from;
             }
         }
         return start;
     };
+    // Where the ground ends at a wall of the room, the wall is what stops the
+    // walk, if anything does.
+    bool leavesRooms = walk.end != AreaGeometry::WalkEnd::Dest;
+    if (walk.end == AreaGeometry::WalkEnd::Edge) {
+        const auto &last = walk.stretches.back();
+        const float entry = from.z + line.z * last.from;
+        leavesRooms = !_geometry.hasWallWithin(last.room, walk.point, mover.personalSpace(),
+                                               std::min(entry, walk.point.z) - kRoomWallMargin,
+                                               std::max(entry, walk.point.z) + mover.collisionHeight() + kRoomWallMargin);
+    }
     const auto creatureBefore = [&](const glm::vec3 &end) {
         CreatureCollision creatureCollision;
         if (!findCreatureCollision(mover, from, end, creatureCollision, ignored)) {
@@ -2807,7 +2820,7 @@ Area::DirectLineTest Area::testWalkStep(
         const float start = roomStart(fraction);
         return start > 0.0f && creatureBefore(from + line * start);
     };
-    const glm::vec3 reach {leavesRooms ? roomExit.intersection : to};
+    const glm::vec3 reach {leavesRooms ? walk.point : to};
     Collision collision;
     if (findWalkLineWall(mover, from, reach, collision)) {
         if (creatureInEarlierRoom(fractionOf(collision.intersection))) {
@@ -2837,7 +2850,7 @@ Area::DirectLineTest Area::testWalkStep(
             if (object->get().type() == ObjectType::Door) {
                 test.door = static_cast<const Door &>(object->get());
             }
-            test.normal = roomExit.normal;
+            test.normal = walk.normal;
             return test;
         }
     }
@@ -2847,7 +2860,7 @@ Area::DirectLineTest Area::testWalkStep(
     if (leavesRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = reach;
-        test.normal = roomExit.normal;
+        test.normal = walk.normal;
     }
     return test;
 }
@@ -2857,23 +2870,12 @@ Area::DirectLineTest Area::testDirectLine(
     const glm::vec3 &from,
     const glm::vec3 &to,
     std::optional<std::reference_wrapper<const Creature>> ignored) const {
-    // In TSL a walk is followed through no more than this many rooms.
-    static constexpr int kMaxRoomsOnWalk = 100;
-    // Room walls are looked for this far below the heights the walk spans in
-    // a room, and this far above those plus the walker's height; door and
-    // placeable walls across the band staticWallBand gives.
-    static constexpr float kRoomWallMargin = 0.1f;
-
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     DirectLineTest test;
-    std::vector<scene::RoomStretch> stretches;
-    Collision roomEnd;
-    const scene::RoomWalkEnd walkEnd = sceneGraph.walkRooms(from, to, _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt,
-                                                            /*withBands=*/true, stretches, roomEnd);
-    if (walkEnd == scene::RoomWalkEnd::OffRooms) {
+    const auto walk = walkRooms(from, to, /*withHeights=*/true);
+    if (walk.end == AreaGeometry::WalkEnd::OffRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = from;
-        test.normal = roomEnd.normal;
+        test.normal = walk.normal;
         return test;
     }
     const glm::vec3 line {to - from};
@@ -2881,40 +2883,27 @@ Area::DirectLineTest Area::testDirectLine(
     const float length2 = glm::dot(level, level);
     const glm::vec3 back {length2 > 0.0f ? glm::vec3(-level / std::sqrt(length2), 0.0f) : glm::vec3(0.0f)};
     // Where the walk runs out of the rooms, as a fraction of it.
-    const float last = walkEnd == scene::RoomWalkEnd::Dest || length2 == 0.0f
+    const float last = walk.end == AreaGeometry::WalkEnd::Dest || length2 == 0.0f
                            ? 1.0f
-                           : glm::dot(glm::vec2(roomEnd.intersection - from), level) / length2;
-    // A scene graph that records no stretch, as a test's may, has the walk
-    // settled as one stretch with no room walls.
-    if (stretches.empty()) {
-        stretches.push_back(scene::RoomStretch {});
-    }
-    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
+                           : glm::dot(glm::vec2(walk.point - from), level) / length2;
     const float radius = mover.personalSpace();
-    for (size_t i = 0; i < stretches.size(); ++i) {
-        const scene::RoomStretch &stretch = stretches[i];
+    for (size_t i = 0; i < walk.stretches.size(); ++i) {
+        const auto &stretch = walk.stretches[i];
         const glm::vec3 start {from + line * stretch.from};
-        const glm::vec3 end {from + line * (i + 1 < stretches.size() ? stretches[i + 1].from : last)};
+        const glm::vec3 end {from + line * (i + 1 < walk.stretches.size() ? walk.stretches[i + 1].from : last)};
         const float span = glm::length(glm::vec2(end - start));
         const auto pointAt = [&](float distance) {
             return span > 0.0f ? start + (end - start) * (distance / span) : start;
         };
-        float low = std::min(start.z, end.z);
-        float high = std::max(start.z, end.z);
-        std::optional<graphics::Walkmesh::Contact> roomContact;
-        if (stretch.room) {
-            if (!stretch.band) {
-                test.result = DirectLine::Blocked;
-                test.stopPoint = start;
-                test.normal = back;
-                return test;
-            }
-            low = stretch.band->low;
-            high = stretch.band->high;
-            const float minZ = low - kRoomWallMargin;
-            const float maxZ = high + mover.collisionHeight() + kRoomWallMargin;
-            roomContact = sweepWalkmesh(stretch.room, blocking, start, end, radius, minZ, maxZ);
+        if (!stretch.heights) {
+            test.result = DirectLine::Blocked;
+            test.stopPoint = start;
+            test.normal = back;
+            return test;
         }
+        const auto [low, high] = *stretch.heights;
+        const auto roomContact = _geometry.findWall(stretch.room, start, end, radius, low - kRoomWallMargin,
+                                                    high + mover.collisionHeight() + kRoomWallMargin);
         // The nearer of the room's wall and a door's or placeable's stops the
         // walk; on a tie the door or placeable does, so that a door in the
         // way is known.
@@ -2946,10 +2935,10 @@ Area::DirectLineTest Area::testDirectLine(
             return test;
         }
     }
-    if (walkEnd != scene::RoomWalkEnd::Dest) {
+    if (walk.end != AreaGeometry::WalkEnd::Dest) {
         test.result = DirectLine::LeavesRooms;
-        test.stopPoint = roomEnd.intersection;
-        test.normal = roomEnd.normal;
+        test.stopPoint = walk.point;
+        test.normal = walk.normal;
     }
     return test;
 }
