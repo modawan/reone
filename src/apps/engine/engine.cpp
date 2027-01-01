@@ -336,7 +336,7 @@ int Engine::run() {
         // transition under way goes on to its end, as a load asked for at
         // once does, and holds the world meanwhile.
         if (unfocused && !_game->isTransitionPending()) {
-            rumbleGamepads(glm::vec2 {0.0f});
+            rumbleGamepad(glm::vec2 {0.0f});
             std::this_thread::sleep_for(std::chrono::milliseconds {100});
             _ticks = clock.micros();
             continue;
@@ -420,7 +420,7 @@ int Engine::run() {
                 const glm::vec2 position = windowFromScreen(warp->x, warp->y);
                 _window->warpMouse(position.x, position.y);
             }
-            rumbleGamepads(_game->rumbleStrength());
+            rumbleGamepad(_game->rumbleStrength());
             _profiler->update(frameTime);
         });
         _profiler->measure(kMainThreadName, kProfilerRenderGraphicsTimeIndex, [this, &quit]() {
@@ -815,18 +815,29 @@ void Engine::useGamepad(SDL_JoystickID gamepad) {
 static constexpr uint32_t kRumbleMilliseconds = 250;
 static constexpr uint64_t kRumbleResendMilliseconds = 100;
 
-// Every controller's low frequency motor rumbles with the left strength and
-// its high frequency one with the right.
-void Engine::rumbleGamepads(const glm::vec2 &strength) {
+// The low frequency motor of the controller in the player's hands rumbles with
+// the left strength and its high frequency one with the right. One put down for
+// another, for the mouse or for the keyboard stops at once.
+void Engine::rumbleGamepad(const glm::vec2 &strength) {
+    const auto held = _game->isControllerInUse() ? _gamepadInUse : std::nullopt;
+    if (_gamepadRumbling != held) {
+        const auto last = _gamepadRumbling ? _gamepads.find(*_gamepadRumbling) : _gamepads.end();
+        if (last != _gamepads.end()) {
+            SDL_RumbleGamepad(last->second, 0, 0, 0);
+        }
+        _gamepadRumbling = held;
+        _rumbleSent = glm::u16vec2 {0};
+    }
+    if (!held) {
+        return;
+    }
     const glm::u16vec2 motors {glm::round(strength * 65535.0f)};
     const uint64_t now = SDL_GetTicks();
     const bool still = motors == glm::u16vec2 {0};
     if (motors == _rumbleSent && (still || now - _rumbleSentAt < kRumbleResendMilliseconds)) {
         return;
     }
-    for (auto &gamepad : _gamepads) {
-        SDL_RumbleGamepad(gamepad.second, motors.x, motors.y, still ? 0 : kRumbleMilliseconds);
-    }
+    SDL_RumbleGamepad(_gamepads.at(*held), motors.x, motors.y, still ? 0 : kRumbleMilliseconds);
     _rumbleSent = motors;
     _rumbleSentAt = now;
 }

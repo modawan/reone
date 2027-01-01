@@ -119,7 +119,9 @@ private:
     std::optional<SDL_JoystickID> _gamepadInUse;
     /** The pictures of the buttons of the controller in use. */
     std::unique_ptr<ControllerPictures> _controllerPictures;
-    /** The motor strengths last sent to the controllers, low and high frequency. */
+    /** The controller that rumbles, the one in the player's hands. */
+    std::optional<SDL_JoystickID> _gamepadRumbling;
+    /** The motor strengths last sent to it, low and high frequency. */
     glm::u16vec2 _rumbleSent {0};
     /** When the motor strengths were last sent, in milliseconds. */
     uint64_t _rumbleSentAt {0};
@@ -139,7 +141,7 @@ private:
     void showCursor(bool show);
     void updateSystemCursor();
     void setRelativeMouseMode(bool relative);
-    void rumbleGamepads(const glm::vec2 &strength);
+    void rumbleGamepad(const glm::vec2 &strength);
     /** Shows and names the buttons of \p gamepad, one of those attached. */
     void useGamepad(SDL_JoystickID gamepad);
 
