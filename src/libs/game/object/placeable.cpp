@@ -44,6 +44,7 @@
 #include "reone/graphics/di/services.h"
 #include "reone/resource/2da.h"
 #include "reone/resource/di/services.h"
+#include "reone/resource/exception/readfailed.h"
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/gffs.h"
@@ -309,7 +310,17 @@ void Placeable::loadAppearance() {
     _sceneNode = std::move(sceneNode);
     showLight();
 
-    auto walkmesh = _services.resource.walkmeshes.get(modelName, ResType::Pwk);
+    std::shared_ptr<Walkmesh> walkmesh;
+    try {
+        walkmesh = _services.resource.walkmeshes.get(modelName, ResType::Pwk);
+    } catch (const ResourceReadException &e) {
+        // A body bag is made in the middle of play, where a failure would end
+        // the game, and holds what was carried. It does without.
+        if (!_isBodyBag) {
+            throw;
+        }
+        error(e.what(), LogChannel::Resources);
+    }
     if (walkmesh) {
         _walkmesh = sceneGraph.newWalkmesh(walkmesh);
         _walkmesh->setUser(*this);
@@ -676,6 +687,7 @@ bool Placeable::isBodyBagHidden() const {
 }
 
 void Placeable::loadBodyBag(int appearance) {
+    _isBodyBag = true;
     auto &strings = _services.resource.strings;
     const auto placeables = getRequiredTwoDA(_services.resource.twoDas, "placeables");
     _locName = LocString(placeables->getInt(appearance, "strref", 0), "", strings);
@@ -700,7 +712,6 @@ void Placeable::loadBodyBag(int appearance) {
 
 void Placeable::fillBodyBag(Object &source, bool corpse, std::optional<int> nameStrRef) {
     acquireItemsFrom(source);
-    _isBodyBag = true;
     // A creature's bag waits hidden behind its kept corpse until shown.
     if (isa<Creature>(source)) {
         _isBodyBagVisible = false;
