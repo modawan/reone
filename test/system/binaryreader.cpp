@@ -19,6 +19,7 @@
 
 #include "reone/system/binaryreader.h"
 #include "reone/system/exception/endofstream.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/stream/memoryinput.h"
 #include "reone/system/stringbuilder.h"
 
@@ -172,5 +173,5 @@ TEST(BinaryReader, should_read_no_bytes_without_moving_and_fail_on_a_short_read)
     EXPECT_TRUE(noneAtEnd.empty());
     EXPECT_THROW(reader.readBytes(3), EndOfStreamException);
     // No terminator fits in no bytes.
-    EXPECT_THROW(reader.readCString(0), std::runtime_error);
+    EXPECT_THROW(reader.readCString(0), ValidationException);
 }

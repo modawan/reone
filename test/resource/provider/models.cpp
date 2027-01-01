@@ -1116,16 +1116,20 @@ TEST_F(ModelsReadAhead, a_model_a_worker_could_not_make_is_not_read_again_where_
     uint32_t offRoot;
     std::memcpy(&offRoot, &unreadable.files.mdl[52], sizeof(offRoot));
     unreadable.files.mdl[12 + offRoot + 1] = '\x80';
-    mountGlobal({unreadable});
+    auto cut = model("room_b");
+    cut.files.mdl.resize(cut.files.mdl.size() / 2);
+    mountGlobal({unreadable, cut});
 
-    auto reading = readAhead({"room_a"}, view());
+    auto reading = readAhead({"room_a", "room_b"}, view());
     settle();
     EXPECT_EQ(0u, _models->preparationMemory().reserved()) << "nothing is held for a model that was not made";
     _models->adopt(reading);
 
-    EXPECT_FALSE(_models->get("room_a"));
-    EXPECT_EQ(0, readThroughGame("room_a", ResType::Mdl)) << "the files the worker could not read are not read again";
-    EXPECT_EQ(1, reading->stats().taken);
+    for (const char *room : {"room_a", "room_b"}) {
+        EXPECT_FALSE(_models->get(room));
+        EXPECT_EQ(0, readThroughGame(room, ResType::Mdl)) << "the files the worker could not read are not read again";
+    }
+    EXPECT_EQ(2, reading->stats().taken);
 }
 
 namespace {
@@ -1845,8 +1849,8 @@ TEST_F(ModelsReadHereByPolls, a_room_held_outlives_the_failure_and_the_replaceme
 
 // A room's file declares more names than it could hold. The worker gives it
 // up as a file that cannot be read, not as one too large for the budget, and
-// the poll that reads it again fails with nothing held.
-TEST_F(ModelsReadHereByPolls, a_room_whose_file_declares_more_than_it_has_fails_with_nothing_held) {
+// the room has no model, with nothing held and nothing read again.
+TEST_F(ModelsReadHereByPolls, a_room_whose_file_declares_more_than_it_has_is_none_with_nothing_held) {
     auto malformed = model("room_a");
     const uint32_t names = 0xf3400000;
     std::memcpy(&malformed.files.mdl[200], &names, sizeof(names));
@@ -1855,8 +1859,10 @@ TEST_F(ModelsReadHereByPolls, a_room_whose_file_declares_more_than_it_has_fails_
     settle();
     _models->adopt(reading);
 
-    EXPECT_THROW(_models->poll("room_a"), std::exception);
-    EXPECT_EQ(1, reading->stats().failed);
+    auto roomA = _models->poll("room_a");
+    ASSERT_TRUE(roomA);
+    EXPECT_FALSE(*roomA);
+    EXPECT_EQ(0, readThroughGame("room_a", ResType::Mdl));
     EXPECT_EQ(0, reading->stats().oversized);
     EXPECT_EQ(0u, _models->memoryReadHere().reserved());
     EXPECT_EQ(1, step({"room_b"}));
@@ -2114,8 +2120,8 @@ TEST_F(ModelsReadHereByPolls, a_room_waiting_again_after_it_was_replaced_holds_o
     EXPECT_EQ(0u, _models->preparationMemory().reserved());
 }
 
-// The room is replaced by files no model can be read from: the poll fails,
-// and neither holds on to what the room was built on nor fails the next.
+// The room is replaced by files no model can be read from: it has no model,
+// and the poll neither holds on to what it was built on nor fails the next.
 TEST_F(ModelsReadHereByPolls, a_room_that_fails_to_be_read_again_is_let_go_with_what_it_was_built_on) {
     mountGlobal({largeRoom("room_a", "middle"), largeRoom("middle", "last"), model("last", "room_a"), largeRoom("room_b", "NULL")});
     HeldReads held(view(), {"last"});
@@ -2126,9 +2132,11 @@ TEST_F(ModelsReadHereByPolls, a_room_that_fails_to_be_read_again_is_let_go_with_
     _replacements.replaceResource(ResourceId("room_a", ResType::Mdl), ByteBuffer(16, '\0'));
     held.held.at("last").release.open();
     settle();
-    EXPECT_THROW(_models->poll("room_a"), std::exception);
+    auto roomA = _models->poll("room_a");
+    ASSERT_TRUE(roomA);
+    EXPECT_FALSE(*roomA);
     EXPECT_EQ(0u, _models->memoryReadHere().reserved());
-    EXPECT_NO_THROW(EXPECT_EQ(1, step({"room_b"})));
+    EXPECT_EQ(1, step({"room_b"}));
 }
 
 // Another room is built on the one waiting, and its poll makes both: what the
