@@ -640,6 +640,57 @@ TEST(JobService, takes_no_job_that_follows_one_never_submitted_or_itself) {
     EXPECT_EQ(7, job->value());
 }
 
+TEST(JobService, checks_dependencies_on_either_side_of_a_cancelled_job) {
+    HeldService held;
+    auto &jobs = held.jobs;
+    auto cancelled = submitJob(jobs, request("cancelled"), [](const JobContext &) {});
+    jobs.cancel(cancelled);
+    ASSERT_EQ(JobState::Cancelled, cancelled->state());
+
+    auto missing = std::make_shared<JobOf<void>>([](const JobContext &) {});
+    auto job = std::make_shared<JobOf<int>>([](const JobContext &) { return 7; });
+    auto asked = request("job");
+    auto before = jobs.stats();
+    asked.after = {missing, cancelled};
+    EXPECT_THROW(jobs.submit(job, asked), std::logic_error);
+    asked.after = {cancelled, missing};
+    EXPECT_THROW(jobs.submit(job, asked), std::logic_error);
+    EXPECT_EQ(before.pending, jobs.stats().pending);
+    EXPECT_EQ(before.cancelled, jobs.stats().cancelled);
+
+    jobs.submit(job, request("valid"));
+    held.release();
+    jobs.wait(job);
+    EXPECT_EQ(7, job->value());
+}
+
+TEST(JobService, checks_dependencies_even_when_the_queue_is_full) {
+    auto options = HeldService::oneWorker();
+    options.maxPending = {4, 1, 4};
+    HeldService held(options);
+    auto &jobs = held.jobs;
+    auto accepted = submitJob(jobs, request("accepted"), [](const JobContext &) { return 5; });
+    auto before = jobs.stats();
+    auto missing = std::make_shared<JobOf<void>>([](const JobContext &) {});
+    auto job = std::make_shared<JobOf<int>>([](const JobContext &) { return 7; });
+    auto asked = request("job");
+    asked.after = {missing};
+    EXPECT_THROW(jobs.submit(job, asked), std::logic_error);
+    asked.after = {job};
+    EXPECT_THROW(jobs.submit(job, asked), std::logic_error);
+    EXPECT_EQ(before.pending, jobs.stats().pending);
+    EXPECT_EQ(before.refused, jobs.stats().refused);
+    EXPECT_EQ(JobState::Queued, accepted->state());
+
+    held.release();
+    jobs.wait(accepted);
+    EXPECT_EQ(5, accepted->value());
+    asked.after = {nullptr, accepted};
+    jobs.submit(job, asked);
+    jobs.wait(job);
+    EXPECT_EQ(7, job->value());
+}
+
 // One not handed over again never runs, though the jobs it was to follow do,
 // and nothing is kept of it.
 TEST(JobService, keeps_nothing_of_a_job_it_failed_to_take) {
