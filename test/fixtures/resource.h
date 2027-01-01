@@ -447,6 +447,10 @@ public:
         return *_layouts;
     }
 
+    MockVisiblities &visibilities() {
+        return *_visibilities;
+    }
+
     MockResourceDirector &director() {
         return *_director;
     }
