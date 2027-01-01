@@ -54,6 +54,10 @@ using namespace testing;
 
 namespace {
 
+// How far over the floor somebody is put before they land on it. Arbitrary,
+// but less than graphics::Walkmesh::kFloorHeadroom.
+const glm::vec3 kOffTheFloor {0.0f, 0.0f, 0.5f};
+
 class CountingAction : public reone::game::Action {
 public:
     CountingAction(Game &game, ServicesView &services, int &executions) :
@@ -847,17 +851,6 @@ TEST(RuntimeSession, ordinary_transition_repositions_live_party_and_rebinds_its_
     NiceMock<scene::MockSceneGraph> sceneGraph;
     configureRuntimeMocks(engine, sceneGraph);
     Room sourceRoom("source", glm::vec3(0.0f), nullptr, nullptr);
-    Room destinationRoom("destination", glm::vec3(0.0f), nullptr, nullptr);
-    std::shared_ptr<graphics::Walkmesh> destinationRoomNodeWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    auto destinationRoomNode = std::make_shared<scene::WalkmeshSceneNode>(
-        destinationRoomNodeWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-    destinationRoomNode->setUser(destinationRoom);
-    ON_CALL(sceneGraph, findRoomWalkmesh(_))
-        .WillByDefault(Return(destinationRoomNode));
-    ON_CALL(sceneGraph, findRoomFace(_, _, _))
-        .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-            return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-        }));
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
 
@@ -908,8 +901,9 @@ TEST(RuntimeSession, ordinary_transition_repositions_live_party_and_rebinds_its_
     EXPECT_EQ(0, actionExecutions);
 
     auto destinationArea = game.newArea();
+    Room &destinationRoom = TestGameModule::layFloor(*destinationArea);
     glm::vec3 entry(9.085618f, -42.946671f, 0.0f);
-    destinationArea->loadParty(entry, 0.5f, false);
+    destinationArea->loadParty(entry + kOffTheFloor, 0.5f, false);
 
     EXPECT_FALSE(player->isStuntMode());
     EXPECT_EQ(entry, player->position());
@@ -936,24 +930,14 @@ TEST(RuntimeSession, initial_save_restore_preserves_archived_party_placement) {
     engine.init();
     NiceMock<scene::MockSceneGraph> sceneGraph;
     configureRuntimeMocks(engine, sceneGraph);
-    Room savedRoom("saved", glm::vec3(0.0f), nullptr, nullptr);
-    std::shared_ptr<graphics::Walkmesh> savedRoomNodeWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    auto savedRoomNode = std::make_shared<scene::WalkmeshSceneNode>(
-        savedRoomNodeWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-    savedRoomNode->setUser(savedRoom);
-    ON_CALL(sceneGraph, findRoomWalkmesh(_))
-        .WillByDefault(Return(savedRoomNode));
-    ON_CALL(sceneGraph, findRoomFace(_, _, _))
-        .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-            return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-        }));
     StubConsole console;
     Game game(resource::GameID::KotOR, "", engine.options(), engine.services(), console);
 
     auto area = game.newArea();
+    Room &savedRoom = TestGameModule::layFloor(*area);
     auto player = game.newCreature();
     glm::vec3 archivedPosition(11.3286257f, -40.3899155f, 0.0f);
-    player->setPosition(archivedPosition);
+    player->setPosition(archivedPosition + kOffTheFloor);
     player->setFacing(0.75f);
     player->setCurrentHitPoints(23);
     game.party().addMember(kNpcPlayer, player);
@@ -1001,26 +985,15 @@ struct PartyTransferHarness {
     TestEngine engine;
     NiceMock<scene::MockSceneGraph> sceneGraph;
     StubConsole console;
-    Room room {"transfer", glm::vec3(0.0f), nullptr, nullptr};
-    std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    std::shared_ptr<scene::WalkmeshSceneNode> roomNode;
     std::unique_ptr<Game> game;
     std::shared_ptr<Creature> player;
     std::shared_ptr<Creature> companion;
     std::shared_ptr<Area> area;
+    Room *room {nullptr}; /**< of that area */
 
     explicit PartyTransferHarness(resource::GameID gameId) {
         engine.init();
         configureRuntimeMocks(engine, sceneGraph);
-        roomNode = std::make_shared<scene::WalkmeshSceneNode>(
-            roomWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-        roomNode->setUser(room);
-        ON_CALL(sceneGraph, findRoomWalkmesh(_))
-            .WillByDefault(Return(roomNode));
-        ON_CALL(sceneGraph, findRoomFace(_, _, _))
-            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-                return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-            }));
         game = std::make_unique<Game>(
             gameId, "", engine.options(), engine.services(), console);
         game->initLocalServices();
@@ -1047,7 +1020,8 @@ struct PartyTransferHarness {
         }
         auto previous = std::move(area);
         area = game->newArea();
-        area->loadParty(entry, facing, false);
+        room = &TestGameModule::layFloor(*area);
+        area->loadParty(entry + kOffTheFloor, facing, false);
         area->runSpawnScripts();
         return previous;
     }
@@ -1115,8 +1089,8 @@ TEST(PartyTransferSpawn, ordinary_transition_keeps_retained_party_members_spawne
                   std::find(creatures.begin(), creatures.end(), harness.player));
         EXPECT_NE(creatures.end(),
                   std::find(creatures.begin(), creatures.end(), harness.companion));
-        EXPECT_EQ(&harness.room, harness.player->room());
-        EXPECT_EQ(&harness.room, harness.companion->room());
+        EXPECT_EQ(harness.room, harness.player->room());
+        EXPECT_EQ(harness.room, harness.companion->room());
         EXPECT_EQ(glm::vec3(-9.0f, 12.5f, 0.0f), harness.player->position());
         EXPECT_FLOAT_EQ(1.5f, harness.player->getFacing());
     }
@@ -3126,20 +3100,10 @@ TEST(AreaRuntimeRetirement, candidate_cleanup_handles_partial_party_placement_id
     engine.init();
     NiceMock<scene::MockSceneGraph> sceneGraph;
     configureRuntimeMocks(engine, sceneGraph);
-    Room room("partial", glm::vec3(0.0f), nullptr, nullptr);
-    std::shared_ptr<graphics::Walkmesh> roomNodeWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    auto roomNode = std::make_shared<scene::WalkmeshSceneNode>(
-        roomNodeWalkmesh, sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource);
-    roomNode->setUser(room);
-    ON_CALL(sceneGraph, findRoomWalkmesh(_))
-        .WillByDefault(Return(roomNode));
-    ON_CALL(sceneGraph, findRoomFace(_, _, _))
-        .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-            return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-        }));
     StubConsole console;
     Game game(resource::GameID::TSL, "", engine.options(), engine.services(), console);
     auto area = game.newArea();
+    Room &room = TestGameModule::layFloor(*area);
     TestGameModule::setActiveModuleArea(game, area);
 
     auto pc = game.newCreature();
@@ -3235,16 +3199,17 @@ TEST(PartyTransferSpawn, initial_save_restore_places_the_party_without_spawning_
     for (auto gameId : {resource::GameID::KotOR, resource::GameID::TSL}) {
         PartyTransferHarness harness(gameId);
         glm::vec3 archived(11.3286257f, -40.3899155f, 0.0f);
-        harness.player->setPosition(archived);
+        harness.player->setPosition(archived + kOffTheFloor);
         harness.player->setFacing(0.75f);
         harness.companion->setPosition(glm::vec3(9.0f, -41.0f, 0.0f));
 
         harness.area = harness.game->newArea();
+        harness.room = &TestGameModule::layFloor(*harness.area);
         harness.area->loadParty(glm::vec3(-6.8f, -26.7f, 0.0f), 1.5f, true);
 
         EXPECT_EQ(archived, harness.player->position());
         EXPECT_FLOAT_EQ(0.75f, harness.player->getFacing());
-        EXPECT_EQ(&harness.room, harness.player->room());
+        EXPECT_EQ(harness.room, harness.player->room());
         EXPECT_EQ(0, spawnRuns("pc_spawn"));
         EXPECT_EQ(0, spawnRuns("npc_spawn"));
         EXPECT_FALSE(harness.player->spawnScriptFired());

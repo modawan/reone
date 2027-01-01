@@ -137,9 +137,7 @@ class PartyControl : public ::testing::TestWithParam<GameID> {};
 /** A real Area around SwitchPlayerCharacter, with no resource load required. */
 class AreaControlHarness : boost::noncopyable {
 public:
-    explicit AreaControlHarness(GameID gameId) :
-        _room("control", glm::vec3(0.0f), nullptr, nullptr) {
-
+    explicit AreaControlHarness(GameID gameId) {
         _engine.init();
         // A creature update searches for mines with its Awareness rank, which
         // includes the racial Wisdom adjustment.
@@ -163,15 +161,6 @@ public:
         _engine.initCombatTables();
         ON_CALL(_engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(_sceneGraph));
-        _roomNode = std::make_shared<scene::WalkmeshSceneNode>(
-            _roomWalkmesh, _sceneGraph, _engine.services().graphics, _engine.services().audio, _engine.services().resource);
-        _roomNode->setUser(_room);
-        ON_CALL(_sceneGraph, findRoomWalkmesh(_))
-            .WillByDefault(Return(_roomNode));
-        ON_CALL(_sceneGraph, findRoomFace(_, _, _))
-            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-                return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-            }));
 
         _game = std::make_unique<Game>(
             gameId, "", _engine.options(), _engine.services(), _console);
@@ -191,6 +180,7 @@ public:
 
         _player = _game->newCreature();
         _area = _game->newArea();
+        _room = &TestGameModule::layFloor(*_area);
         TestGameModule::configureModuleSnapshot(
             *_game, _area, _player, "control_module", "control_area");
 
@@ -211,20 +201,18 @@ public:
 
     Game &game() { return *_game; }
     Area &area() { return *_area; }
-    Room &room() { return _room; }
+    Room &room() { return *_room; }
     const std::shared_ptr<Creature> &player() const { return _player; }
     const std::shared_ptr<Creature> &companion() const { return _companion; }
 
 private:
     TestEngine _engine;
     NiceMock<scene::MockSceneGraph> _sceneGraph;
-    Room _room;
-    std::shared_ptr<graphics::Walkmesh> _roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    std::shared_ptr<scene::WalkmeshSceneNode> _roomNode;
     StubConsole _console;
     std::unique_ptr<Game> _game;
     std::unique_ptr<Routines> _routines;
     std::shared_ptr<Area> _area;
+    Room *_room {nullptr}; // of the area
     std::shared_ptr<Creature> _player;
     std::shared_ptr<Creature> _companion;
     std::shared_ptr<const SaveWorkingState> _committed {

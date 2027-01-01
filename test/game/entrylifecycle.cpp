@@ -130,9 +130,10 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
         candidateRoomNode = std::make_shared<scene::WalkmeshSceneNode>(
             candidateRoomWalkmesh, sharedSceneGraph(), engine.services().graphics, engine.services().audio, engine.services().resource);
         candidateRoomNode->setUser(candidateRoom);
-        ON_CALL(sharedSceneGraph(), findRoomWalkmesh(_))
+        // Another suite may have had the shared engine serve a graph of its own.
+        ON_CALL(servedSceneGraph(), findRoomWalkmesh(_))
             .WillByDefault(Return(candidateRoomNode));
-        ON_CALL(sharedSceneGraph(), findRoomFace(_, _, _))
+        ON_CALL(servedSceneGraph(), findRoomFace(_, _, _))
             .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
                 return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
             }));
@@ -303,7 +304,14 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
         return graph;
     }
 
+    scene::MockSceneGraph &servedSceneGraph() {
+        return static_cast<scene::MockSceneGraph &>(engine.sceneModule().graphs().get(kSceneMain));
+    }
+
     void TearDown() override {
+        // The room goes with the fixture, the graph stays.
+        ON_CALL(servedSceneGraph(), findRoomWalkmesh(_)).WillByDefault(Return(nullptr));
+        ON_CALL(servedSceneGraph(), findRoomFace(_, _, _)).WillByDefault(Return(std::nullopt));
         engine.options().graphics.sceneRender = sceneRenderWas;
     }
 
@@ -1055,8 +1063,7 @@ TEST_P(EntryLifecycleFixture, failed_destination_retires_attached_session_creatu
         std::shared_ptr<bool> armed;
         ~Disarm() { *armed = false; }
     } disarm {armed};
-    auto &graph = static_cast<scene::MockSceneGraph &>(
-        engine.sceneModule().graphs().get(kSceneMain));
+    auto &graph = servedSceneGraph();
     EXPECT_CALL(graph, testCameraLine(_, _, _))
         .Times(AtLeast(1))
         .WillRepeatedly(Invoke([this, armed, &failedArea, &failedTrigger,
@@ -1136,8 +1143,7 @@ TEST_P(EntryLifecycleFixture, failed_destination_before_party_placement_is_harml
     std::shared_ptr<Area> failedArea;
     // The failure goes to whichever scene graph the shared engine serves;
     // afterwards the graph answers as it did before.
-    auto &graph = static_cast<scene::MockSceneGraph &>(
-        engine.sceneModule().graphs().get(kSceneMain));
+    auto &graph = servedSceneGraph();
     EXPECT_CALL(graph, findRoomWalkmesh(_))
         .WillOnce(Invoke([this, &failedArea](const glm::vec3 &) -> std::shared_ptr<scene::WalkmeshSceneNode> {
             failedArea = game->module()->area();

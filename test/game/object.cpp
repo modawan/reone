@@ -709,22 +709,8 @@ scene::MockSceneGraph &testSceneGraph(TestEngine &engine) {
                                      scene::Collision &collision) {
                 return graph.testWalkExcluding(origin, dest, {excludeUser}, collision);
             }));
-        // The ground is one room's walkable surface, material 0, at height 0.
-        static std::shared_ptr<graphics::Walkmesh> roomWalkmesh {std::make_shared<graphics::Walkmesh>()};
-        static auto room = std::make_shared<scene::WalkmeshSceneNode>(
-            roomWalkmesh,
-            graph,
-            engine.services().graphics,
-            engine.services().audio,
-            engine.services().resource);
-        ON_CALL(graph, findRoomWalkmesh(_))
-            .WillByDefault(Return(room));
-        ON_CALL(graph, findRoomFace(_, _, _))
-            .WillByDefault(Return(std::optional<scene::RoomFace>(scene::RoomFace {0, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)})));
         initialized = true;
     }
-    ON_CALL(static_cast<MockSurfaces &>(engine.services().game.surfaces), isWalkable(0))
-        .WillByDefault(Return(true));
     return graph;
 }
 
@@ -1690,15 +1676,10 @@ struct RampHarness {
         const float rise = std::tan(glm::radians(kSlopeDegrees));
         normal = glm::normalize(glm::vec3(-rise, 0.0f, 1.0f));
         auto ramp = std::make_shared<graphics::Walkmesh>();
-        graphics::addRamp(*ramp, {-10.0f, -10.0f}, {10.0f, 10.0f}, -10.0f * rise, 10.0f * rise, /*material=*/0);
-        auto &services = harness.engine.services();
-        auto &graph = *harness.graph;
-        graph.setWalkcheckSurfaces({0});
-        graph.setWalkableSurfaces({0});
-        graph.setRoomWalkmeshes({std::make_shared<scene::WalkmeshSceneNode>(
-            ramp, graph, services.graphics, services.audio, services.resource)});
+        graphics::addRamp(*ramp, {-10.0f, -10.0f}, {10.0f, 10.0f}, -10.0f * rise, 10.0f * rise, TestGameModule::kFloorSurface);
 
         auto area = harness.newArea("");
+        TestGameModule::layFloor(*area, ramp);
         TestGameModule::setActiveModuleArea(*harness.game, area);
         creature = harness.newCreature();
         area->add(creature);
@@ -4271,6 +4252,7 @@ TEST(TransitionPresentationPortals, should_follow_linked_door_state_without_tele
     auto area = game.newArea();
     auto door = makeTransitionDoor(game, engine);
     auto leader = makeMovingCreature(game, engine);
+    TestGameModule::layFloor(*area);
     game.party().addMember(kNpcPlayer, leader);
     game.party().setPlayer(leader);
     area->add(door);
@@ -4377,6 +4359,7 @@ struct ModuleTransitionActivatorFixture : TestWithParam<GameID> {
             .Times(AnyNumber())
             .WillRepeatedly(Return(std::shared_ptr<TwoDA>(TwoDA::Builder().build())));
         area = game.newArea();
+        TestGameModule::layFloor(*area);
         trigger = game.newTrigger();
         trigger->deserialize(
             *makeTransitionTriggerGff("ebo_m12aa", "K_EBN_RAMP_ENTRANCE"),
@@ -4691,6 +4674,7 @@ TEST(LinkedDoorTransition, should_preserve_reusable_authored_type1_trigger_lifec
     auto trigger = game.newTrigger();
     trigger->deserialize(*gff, SerializedIdentityContext::templateResource());
     auto area = game.newArea();
+    TestGameModule::layFloor(*area);
     // Setting off a transition halts the player, so the module has one.
     area->initCameras(glm::vec3(0.0f), 0.0f);
     // The subject here is the trigger's own enter/exit/re-enter lifecycle, so
@@ -6123,12 +6107,14 @@ struct BlockedDoorFixtureBase {
     Game game;
     std::shared_ptr<Area> area;
 
-    explicit BlockedDoorFixtureBase(GameID gameId = GameID::KotOR) :
+    explicit BlockedDoorFixtureBase(GameID gameId = GameID::KotOR, std::shared_ptr<graphics::Walkmesh> floor = TestGameModule::makeFloor()) :
         engine(testEngine()),
         game(gameId, "", engine.options(), engine.services(), console) {
 
+        testSceneGraph(engine);
         game.initLocalServices();
         area = game.newArea();
+        TestGameModule::layFloor(*area, std::move(floor));
         TestGameModule::setActiveModuleArea(game, area);
     }
 
@@ -6202,7 +6188,9 @@ struct VisibilityFixture {
 struct BlockedDoorFixture : BlockedDoorFixtureBase {
     std::shared_ptr<Door> door;
 
-    explicit BlockedDoorFixture(bool locked = false, std::string onOpen = "") {
+    explicit BlockedDoorFixture(bool locked = false, std::string onOpen = "", std::shared_ptr<graphics::Walkmesh> floor = TestGameModule::makeFloor()) :
+        BlockedDoorFixtureBase(GameID::KotOR, std::move(floor)) {
+
         door = makePlainDoor(game, engine, locked, std::move(onOpen));
         area->add(door);
     }
@@ -6868,27 +6856,14 @@ std::shared_ptr<Door> makeUsePointDoor(Game &game, TestEngine &engine, const glm
     return door;
 }
 
-// While this lives, the ground north of y = 0 is not walkable (material 1);
-// the shared test scene graph gets its walkable ground back after.
-class ScopedUnwalkableNorth {
-public:
-    explicit ScopedUnwalkableNorth(TestEngine &engine) :
-        _graph(testSceneGraph(engine)) {
-        ON_CALL(_graph, findRoomFace(_, _, _))
-            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-                return std::optional<scene::RoomFace>(
-                    scene::RoomFace {position.y > 0.0f ? 1u : 0u, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)});
-            }));
-    }
-
-    ~ScopedUnwalkableNorth() {
-        ON_CALL(_graph, findRoomFace(_, _, _))
-            .WillByDefault(Return(std::optional<scene::RoomFace>(scene::RoomFace {0, 0.0f, glm::vec3(0.0f, 0.0f, 1.0f)})));
-    }
-
-private:
-    scene::MockSceneGraph &_graph;
-};
+// A floor that ends at y = 0, with ground beyond it that nobody can walk on.
+std::shared_ptr<graphics::Walkmesh> makeFloorSouthOf0() {
+    static constexpr float kReach = 50.0f; // arbitrary, past what these tests place
+    graphics::Walkmesh ground;
+    graphics::addFloor(ground, {-kReach, -kReach}, {kReach, 0.0f}, 0.0f, TestGameModule::kFloorSurface);
+    graphics::addFloor(ground, {-kReach, 0.0f}, {kReach, kReach}, 0.0f, TestGameModule::kWallSurface);
+    return graphics::asRoomWalkmesh(ground, /*floors=*/2);
+}
 
 } // namespace
 
@@ -6897,10 +6872,9 @@ private:
 // only when the first was the nearer, so the use point was the world origin
 // (Kashyyyk's Holder of the Laws door, kas_m23aa, clicked from the walkway).
 TEST(DoorUsePoint, the_farther_point_stands_in_for_a_nearer_one_off_the_walkmesh_either_way) {
-    BlockedDoorFixtureBase fixture;
+    BlockedDoorFixtureBase fixture(GameID::KotOR, makeFloorSouthOf0());
     auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
     fixture.area->add(door);
-    ScopedUnwalkableNorth north(fixture.engine);
 
     // From the north the second point (y = 1) is nearer, off the walkmesh.
     const glm::vec3 fromNorth = door->nearestActionPoint(glm::vec3(20.0f, 3.0f, 0.0f), false);
@@ -6915,11 +6889,10 @@ TEST(DoorUsePoint, the_farther_point_stands_in_for_a_nearer_one_off_the_walkmesh
 // The open walks to that point instead of giving up at once: no path reached
 // the world origin, in another room.
 TEST(DoorUsePoint, an_open_door_order_from_the_side_off_the_walkmesh_walks_to_the_other_point) {
-    BlockedDoorFixture fixture;
+    BlockedDoorFixture fixture(/*locked=*/false, /*onOpen=*/"", makeFloorSouthOf0());
     loadTwoRoomWalkmesh(*fixture.area);
     auto door = makeUsePointDoor(fixture.game, fixture.engine, glm::vec3(20.0f, 0.0f, 0.0f));
     fixture.area->add(door);
-    ScopedUnwalkableNorth north(fixture.engine);
     auto npc = fixture.addCreature("k_def_blocked01");
     npc->setPosition(glm::vec3(23.0f, 3.0f, 0.0f));
 
@@ -9568,6 +9541,7 @@ TEST(CloseDoorTarget, should_close_a_door_the_actor_has_reached) {
     auto caller = makeMovingCreature(fixture.game, fixture.engine);
     // Use range is measured only between objects in the same area.
     auto area = fixture.game.newArea();
+    TestGameModule::layFloor(*area);
     area->add(door);
     area->add(caller);
     door->open();
@@ -9593,6 +9567,7 @@ TEST(CloseDoorTarget, should_keep_approaching_a_door_that_is_out_of_reach) {
     auto caller = makeMovingCreature(fixture.game, fixture.engine);
     // Use range is measured only between objects in the same area.
     auto area = fixture.game.newArea();
+    TestGameModule::layFloor(*area);
     area->add(door);
     area->add(caller);
     caller->setMovementRestricted(true);
