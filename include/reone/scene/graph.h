@@ -19,6 +19,7 @@
 
 #include <array>
 
+#include "reone/graphics/surfaceset.h"
 #include "reone/graphics/visualrandom.h"
 #include "reone/scene/render/pipeline.h"
 
@@ -27,7 +28,6 @@
 #include "node/model.h"
 #include "node/sound.h"
 #include "node/trigger.h"
-#include "node/walkmesh.h"
 #include "user.h"
 #include "windproperties.h"
 
@@ -61,6 +61,7 @@ class GrassSceneNode;
 class LightSceneNode;
 class MeshSceneNode;
 class ModelNodeSceneNode;
+class WalkmeshSceneNode;
 
 struct Collision;
 struct GrassProperties;
