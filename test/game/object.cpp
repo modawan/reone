@@ -91,6 +91,7 @@
 #include "reone/gui/gui.h"
 #include "reone/gui/tooltip.h"
 #include "reone/resource/2da.h"
+#include "reone/resource/exception/readfailed.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/layout.h"
 #include "reone/resource/parser/gff/are.h"
@@ -10603,6 +10604,35 @@ TEST_F(ShownOnBody, what_an_area_shows_leaves_the_scene_with_it) {
 
     EXPECT_FALSE(placeOf("fx_point"));
     EXPECT_FALSE(placeOf("fx_spark"));
+}
+
+// A bag is made as something dies, with nothing to give the failure to, and is
+// in the saves made while it lies there.
+TEST_F(ShownOnBody, a_body_bag_does_without_a_walkmesh_that_cannot_be_read_and_another_placeable_does_not) {
+    TwoDA::Builder placeables;
+    placeables.columns({"modelname"});
+    placeables.row({"plc_bag"});
+    serveTable("placeables", placeables);
+    TwoDA::Builder sounds;
+    sounds.columns({"armortype"});
+    sounds.row({""});
+    serveTable("placeableobjsnds", sounds);
+    serveModel(makeBody("plc_bag", {}));
+    ON_CALL(engine.resourceModule().walkmeshes(), get("plc_bag", ResType::Pwk))
+        .WillByDefault(Throw(ResourceReadException(ResourceId("plc_bag", ResType::Pwk), {}, "cut short")));
+
+    auto made = game->newPlaceable();
+    made->loadBodyBag(0);
+    EXPECT_TRUE(made->sceneNode());
+
+    auto record = [](bool bag) {
+        return Gff::Builder().field(Gff::Field::newDword("Appearance", 0)).field(Gff::Field::newByte("IsBodyBag", bag)).build();
+    };
+    auto saved = game->newPlaceable();
+    saved->deserialize(*record(true), SerializedIdentityContext::templateResource());
+    EXPECT_TRUE(saved->sceneNode());
+    EXPECT_THROW(game->newPlaceable()->deserialize(*record(false), SerializedIdentityContext::templateResource()),
+                 ResourceReadException);
 }
 
 TEST_F(ShownOnBody, the_visuals_of_a_cast_hang_from_head_hand_and_root_in_turn) {
