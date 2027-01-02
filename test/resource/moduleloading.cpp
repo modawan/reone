@@ -44,7 +44,6 @@
 #include "reone/graphics/model.h"
 #include "reone/resource/gff.h"
 #include "reone/resource/format/erfwriter.h"
-#include "reone/resource/format/gffwriter.h"
 #include "reone/resource/format/rimwriter.h"
 #include "reone/resource/provider/models.h"
 #include "reone/resource/provider/textures.h"
@@ -53,8 +52,8 @@
 #include "reone/system/stream/fileoutput.h"
 #include "reone/system/stream/memoryoutput.h"
 
-#include "../fixtures/archive.h"
 #include "../fixtures/modelfiles.h"
+#include "../fixtures/moduleload.h"
 #include "../fixtures/resource.h"
 #include "../fixtures/system.h"
 
@@ -66,41 +65,17 @@ using testing::Return;
 
 namespace {
 
+using NamedRes = reone::test::ArchiveRes;
+using reone::test::enterModule;
+using reone::test::gffBlob;
+using reone::test::loadSave;
+using reone::test::structuralModule;
+using reone::test::withArea;
+using reone::test::writeErf;
+using reone::test::writeRim;
+
 ByteBuffer bytes(std::string_view value) {
     return ByteBuffer(value.begin(), value.end());
-}
-
-std::string gffBlob(std::string_view signature, const Gff &gff) {
-    auto encoded = GffWriter(
-                       GffFileFormat::v32(std::string(signature)), gff)
-                       .toBytes();
-    return std::string(encoded.begin(), encoded.end());
-}
-
-struct NamedRes {
-    std::string resRef;
-    ResType type;
-    std::string data;
-};
-
-std::vector<NamedRes> structuralModule(
-    const std::string &area,
-    std::string marker = {}) {
-    auto ifo = Gff::Builder()
-                   .field(Gff::Field::newResRef("Mod_Entry_Area", area))
-                   .build();
-    auto are = Gff::Builder().build();
-    auto git = Gff::Builder().build();
-    std::vector<NamedRes> result {
-        {"module", ResType::Ifo, gffBlob("IFO ", *ifo)},
-        {area, ResType::Are, gffBlob("ARE ", *are)},
-        {area, ResType::Git, gffBlob("GIT ", *git)},
-        {area, ResType::Lyt,
-         "beginlayout\nroomcount 0\ntrackcount 0\nobstaclecount 0\ndonelayout\n"}};
-    if (!marker.empty()) {
-        result.push_back({marker, ResType::Txt, marker});
-    }
-    return result;
 }
 
 ByteBuffer erfBytes(ErfWriter::FileType fileType, const std::vector<NamedRes> &resources) {
@@ -123,23 +98,6 @@ ByteBuffer rimBytes(const std::vector<NamedRes> &resources) {
     MemoryOutputStream stream(buffer);
     writer.save(stream);
     return buffer;
-}
-
-void writeBuffer(const std::filesystem::path &path, const ByteBuffer &buffer) {
-    FileOutputStream stream(path);
-    if (!buffer.empty()) {
-        stream.write(buffer.data(), buffer.size());
-    }
-}
-
-void writeErf(const std::filesystem::path &path,
-              ErfWriter::FileType fileType,
-              const std::vector<NamedRes> &resources) {
-    writeBuffer(path, erfBytes(fileType, resources));
-}
-
-void writeRim(const std::filesystem::path &path, const std::vector<NamedRes> &resources) {
-    writeBuffer(path, rimBytes(resources));
 }
 
 void writeFile(const std::filesystem::path &path, const std::string &data) {
@@ -268,9 +226,9 @@ TEST_F(K2ModuleLoadingTest, resolves_global_and_module_sources_in_raw_lookup_ord
 
     auto modules = game.path / "modules";
     writeRim(modules / "foo.rim",
-             {{"loose", ResType::Txt, "module image"},
-              {"class1", ResType::Txt, "module image"},
-              {"image", ResType::Txt, "module image"}});
+             withArea({{"loose", ResType::Txt, "module image"},
+                       {"class1", ResType::Txt, "module image"},
+                       {"image", ResType::Txt, "module image"}}));
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF,
              {{"image", ResType::Txt, "module class 2"},
               {"class2", ResType::Txt, "module class 2"}});
@@ -280,7 +238,7 @@ TEST_F(K2ModuleLoadingTest, resolves_global_and_module_sources_in_raw_lookup_ord
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("override", find("loose")) << "a loose directory outranks every archive";
     EXPECT_EQ("patch", find("class1")) << "class 1 outranks a module resource image";
@@ -295,8 +253,8 @@ TEST_F(K2ModuleLoadingTest, prefers_the_adx_image_then_the_area_image_over_the_m
 
     auto modules = game.path / "modules";
     writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-             {{"shared", ResType::Txt, "mod"},
-              {"a_vs_mod", ResType::Txt, "mod"}});
+             withArea({{"shared", ResType::Txt, "mod"},
+                       {"a_vs_mod", ResType::Txt, "mod"}}));
     auto rims = game.mkdir("rims");
     writeRim(rims / "foo_a.rim",
              {{"shared", ResType::Txt, "area image"},
@@ -308,7 +266,7 @@ TEST_F(K2ModuleLoadingTest, prefers_the_adx_image_then_the_area_image_over_the_m
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("adx image", find("shared")) << "_adx is mounted after _a inside the image bucket";
     EXPECT_EQ("area image", find("a_vs_mod")) << "an adjunct image outranks the class-2 module archive";
@@ -320,7 +278,7 @@ TEST_F(K2ModuleLoadingTest, suppresses_the_static_and_dialogue_sources_when_a_mo
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, {{"from_mod", ResType::Txt, "mod"}});
+    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, withArea({{"from_mod", ResType::Txt, "mod"}}));
     writeRim(modules / "foo_s.rim", {{"from_static", ResType::Txt, "static"}});
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF, {{"from_dlg", ResType::Txt, "dialogue"}});
 
@@ -329,7 +287,7 @@ TEST_F(K2ModuleLoadingTest, suppresses_the_static_and_dialogue_sources_when_a_mo
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("mod", find("from_mod"));
     EXPECT_FALSE(has("from_static")) << "the MOD branch suppresses _s";
@@ -342,7 +300,7 @@ TEST_F(K2ModuleLoadingTest, mounts_the_static_and_dialogue_sources_in_the_split_
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"from_rim", ResType::Txt, "rim"}});
+    writeRim(modules / "foo.rim", withArea({{"from_rim", ResType::Txt, "rim"}}));
     writeRim(modules / "foo_s.rim",
              {{"from_static", ResType::Txt, "static"},
               {"shared", ResType::Txt, "static"}});
@@ -355,7 +313,7 @@ TEST_F(K2ModuleLoadingTest, mounts_the_static_and_dialogue_sources_in_the_split_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("rim", find("from_rim"));
     EXPECT_EQ("static", find("from_static"));
@@ -369,7 +327,7 @@ TEST_F(K2ModuleLoadingTest, mounts_localization_from_the_module_and_lips_locatio
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"anything", ResType::Txt, "rim"}});
+    writeRim(modules / "foo.rim", withArea({{"anything", ResType::Txt, "rim"}}));
     writeErf(modules / "foo_loc.mod", ErfWriter::FileType::MOD,
              {{"from_module_loc", ResType::Txt, "module loc"},
               {"shared_loc", ResType::Txt, "module loc"}});
@@ -383,7 +341,7 @@ TEST_F(K2ModuleLoadingTest, mounts_localization_from_the_module_and_lips_locatio
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("module loc", find("from_module_loc"));
     EXPECT_EQ("lips loc", find("from_lips_loc"));
@@ -398,20 +356,20 @@ TEST_F(K2ModuleLoadingTest, prefers_the_staged_image_over_the_staged_archive) {
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(modules / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
-             {{"foo", ResType::Rsv, blob(rimBytes({{"state", ResType::Txt, "staged image"}}))},
-              {"foo", ResType::Sav, blob(erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}}))}});
+             {{"foo", ResType::Rsv, blob(rimBytes(withArea({{"state", ResType::Txt, "staged image"}})))},
+              {"foo", ResType::Sav, blob(erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}})))}});
 
     auto director = makeDirector(game.path);
     {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     // The image wins selection, so the active table takes its image form. The
     // archive existing alongside it must not turn the active table into class 2.
@@ -424,9 +382,9 @@ TEST_F(K2ModuleLoadingTest, mounts_the_staged_archive_when_no_staged_image_exist
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, {{"state", ResType::Txt, "disk mod"}});
+    writeErf(modules / "foo.mod", ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "disk mod"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -436,8 +394,8 @@ TEST_F(K2ModuleLoadingTest, mounts_the_staged_archive_when_no_staged_image_exist
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("staged archive", find("state"))
         << "the active table is mounted last, so it wins its bucket against the disk archive";
@@ -459,7 +417,7 @@ TEST_F(K2ModuleLoadingTest, keeps_loose_metadata_separate_from_outer_working_sta
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
+    loadSave(*director, game.path, "000001");
 
     // The two save surfaces are explicit, so a shared id is not rank-resolved.
     EXPECT_EQ("save folder", dataOf(director->findSaveMetadata(ResourceId("loose", ResType::Txt))));
@@ -474,9 +432,9 @@ TEST_F(K2ModuleLoadingTest, ignores_staged_state_for_a_module_the_save_table_exc
     TmpDir cwd("reone_test_k2_excluded_cwd");
     makeInstallation(game, cwd);
 
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -488,8 +446,8 @@ TEST_F(K2ModuleLoadingTest, ignores_staged_state_for_a_module_the_save_table_exc
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("disk rim", find("state")) << "an excluded module may not be entered from saved state";
 }
@@ -499,9 +457,9 @@ TEST_F(K2ModuleLoadingTest, includes_a_module_the_save_table_does_not_mention) {
     TmpDir cwd("reone_test_k2_absent_row_cwd");
     makeInstallation(game, cwd);
 
-    writeRim(game.path / "modules" / "foo.rim", {{"state", ResType::Txt, "disk rim"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"state", ResType::Txt, "disk rim"}}));
 
-    auto nested = erfBytes(ErfWriter::FileType::MOD, {{"state", ResType::Txt, "staged archive"}});
+    auto nested = erfBytes(ErfWriter::FileType::MOD, withArea({{"state", ResType::Txt, "staged archive"}}));
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF,
              {{"foo", ResType::Sav, blob(nested)}});
@@ -514,8 +472,8 @@ TEST_F(K2ModuleLoadingTest, includes_a_module_the_save_table_does_not_mention) {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onGameLoad("000001");
-    director->onModuleLoad("foo");
+    loadSave(*director, game.path, "000001");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("staged archive", find("state"));
 }
@@ -611,8 +569,8 @@ TEST_F(K2ModuleLoadingTest, drops_the_previous_module_sources_on_a_transition) {
     makeInstallation(game, cwd);
 
     auto modules = game.path / "modules";
-    writeRim(modules / "foo.rim", {{"shared", ResType::Txt, "foo"}, {"foo_only", ResType::Txt, "foo"}});
-    writeRim(modules / "bar.rim", {{"shared", ResType::Txt, "bar"}});
+    writeRim(modules / "foo.rim", withArea({{"shared", ResType::Txt, "foo"}, {"foo_only", ResType::Txt, "foo"}}));
+    writeRim(modules / "bar.rim", withArea({{"shared", ResType::Txt, "bar"}}));
 
     auto director = makeDirector(game.path);
     {
@@ -620,15 +578,15 @@ TEST_F(K2ModuleLoadingTest, drops_the_previous_module_sources_on_a_transition) {
         director->init();
     }
 
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("foo", find("shared"));
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     EXPECT_EQ("bar", find("shared"));
     EXPECT_FALSE(has("foo_only")) << "sources of the previous module must not survive a transition";
 
     // A module already visited must load identically the second time.
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("foo", find("shared"));
     EXPECT_TRUE(has("foo_only"));
 }
@@ -672,7 +630,7 @@ TEST_F(K2ModuleLoadingTest, mounts_every_odyssey_source_into_one_placed_order) {
     game.mkdir("streammusic");
     auto lips = game.mkdir("lips");
     writeErf(lips / "global.mod", ErfWriter::FileType::MOD, {{"g", ResType::Txt, "global lips"}});
-    writeRim(game.path / "modules" / "foo.rim", {{"m", ResType::Txt, "module"}});
+    writeRim(game.path / "modules" / "foo.rim", withArea({{"m", ResType::Txt, "module"}}));
 
     auto slot = game.mkdir("saves/000001");
     writeErf(slot / "savegame.sav", ErfWriter::FileType::ERF, {{"s", ResType::Txt, "save"}});
@@ -682,8 +640,8 @@ TEST_F(K2ModuleLoadingTest, mounts_every_odyssey_source_into_one_placed_order) {
         CwdGuard guard(cwd.path);
         EXPECT_NO_THROW(director->init());
     }
-    EXPECT_NO_THROW(director->onGameLoad("000001"));
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_NO_THROW(loadSave(*director, game.path, "000001"));
+    EXPECT_NO_THROW(enterModule(*director, "foo"));
 
     EXPECT_EQ("patch", find("p"));
     EXPECT_EQ("global lips", find("g"));
@@ -814,9 +772,9 @@ TEST_F(K2ModuleLoadingTest, live_primary_selection_uses_package_order_not_global
     makeInstallation(game, cwd);
 
     writeErf(live1.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live1"}});
+             withArea({{"primary", ResType::Txt, "live1"}}));
     writeErf(live2.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live2"}});
+             withArea({{"primary", ResType::Txt, "live2"}}));
 
     OdysseyResourceRoots roots;
     roots.livePackages[0] = live1.path;
@@ -826,7 +784,7 @@ TEST_F(K2ModuleLoadingTest, live_primary_selection_uses_package_order_not_global
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("live1", find("primary"));
 }
@@ -843,9 +801,9 @@ TEST_F(K2ModuleLoadingTest, preserves_the_game_specific_modules_versus_live_prim
                                             : "reone_test_k2_live_root");
         makeInstallation(game, cwd);
         writeErf(game.path / "modules" / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "ordinary"}});
+                 withArea({{"primary", ResType::Txt, "ordinary"}}));
         writeErf(live.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "live"}});
+                 withArea({{"primary", ResType::Txt, "live"}}));
 
         OdysseyResourceRoots roots;
         roots.livePackages[0] = live.path;
@@ -854,7 +812,7 @@ TEST_F(K2ModuleLoadingTest, preserves_the_game_specific_modules_versus_live_prim
             CwdGuard guard(cwd.path);
             director->init();
         }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
 
         EXPECT_EQ(gameId == GameID::KotOR ? "ordinary" : "live", find("primary"));
     }
@@ -868,10 +826,10 @@ TEST_F(K2ModuleLoadingTest, activates_the_default_nwm_root_directly_for_both_gam
         TmpDir cwd(gameId == GameID::KotOR ? "reone_test_k1_nwm_cwd" : "reone_test_k2_nwm_cwd");
         makeInstallation(game, cwd);
         writeErf(game.mkdir("nwm") / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"nwm_only", ResType::Txt, "nwm"}});
+                 withArea({{"nwm_only", ResType::Txt, "nwm"}}));
         auto director = makeDirector(game.path, {}, gameId);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("nwm_only"));
         _resources->clearOwner(ResourceOwner::ActiveModuleState);
         EXPECT_FALSE(has("nwm_only")) << "NWM must use the active-state owner";
@@ -888,16 +846,16 @@ TEST_F(K2ModuleLoadingTest, nwm_precedes_every_unsaved_disk_primary) {
         TmpDir live(gameId == GameID::KotOR ? "reone_test_k1_nwm_live" : "reone_test_k2_nwm_live");
         makeInstallation(game, cwd);
         writeErf(game.mkdir("nwm") / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "nwm"}});
+                 withArea({{"primary", ResType::Txt, "nwm"}}));
         writeErf(game.path / "modules" / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "ordinary"}});
+                 withArea({{"primary", ResType::Txt, "ordinary"}}));
         writeErf(live.mkdir("MODULES") / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "live"}});
+                 withArea({{"primary", ResType::Txt, "live"}}));
         OdysseyResourceRoots roots;
         roots.livePackages[0] = live.path;
         auto director = makeDirector(game.path, roots, gameId);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("primary"));
     }
 }
@@ -912,7 +870,7 @@ TEST_F(K2ModuleLoadingTest, nwm_sidecars_without_a_nwm_primary_do_not_activate) 
     writeRim(nwm / "foo_s.rim", {{"static_sidecar", ResType::Txt, "static"}});
     auto director = makeDirector(game.path);
     { CwdGuard guard(cwd.path); director->init(); }
-    EXPECT_NO_THROW(director->onModuleLoad("foo"));
+    EXPECT_THROW(enterModule(*director, "foo"), ResourceNotFoundException);
     EXPECT_FALSE(has("sidecar"));
     EXPECT_FALSE(has("static_sidecar"));
 }
@@ -924,12 +882,12 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         makeInstallation(game, cwd);
         auto modules = game.path / "modules";
         writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "modules"}});
+                 withArea({{"primary", ResType::Txt, "modules"}}));
         writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "modules"}});
         writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "modules"}});
         auto director = makeDirector(game.path);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("modules", find("primary"));
         EXPECT_FALSE(has("stray_area"));
         EXPECT_FALSE(has("stray_adx"));
@@ -943,12 +901,12 @@ TEST_F(K2ModuleLoadingTest, module_and_nwm_roots_cannot_supply_rims_adjuncts) {
         makeInstallation(game, cwd);
         auto nwm = game.mkdir("nwm");
         writeErf(nwm / "foo.nwm", ErfWriter::FileType::MOD,
-                 {{"primary", ResType::Txt, "nwm"}});
+                 withArea({{"primary", ResType::Txt, "nwm"}}));
         writeRim(nwm / "foo_a.rim", {{"stray_area", ResType::Txt, "nwm"}});
         writeRim(nwm / "foo_adx.rim", {{"stray_adx", ResType::Txt, "nwm"}});
         auto director = makeDirector(game.path);
         { CwdGuard guard(cwd.path); director->init(); }
-        director->onModuleLoad("foo");
+        enterModule(*director, "foo");
         EXPECT_EQ("nwm", find("primary"));
         EXPECT_FALSE(has("stray_area"));
         EXPECT_FALSE(has("stray_adx"));
@@ -962,14 +920,14 @@ TEST_F(K2ModuleLoadingTest, live_module_roots_cannot_supply_rims_adjuncts) {
     makeInstallation(game, cwd);
     auto modules = live.mkdir("MODULES");
     writeErf(modules / "foo.mod", ErfWriter::FileType::MOD,
-             {{"primary", ResType::Txt, "live"}});
+             withArea({{"primary", ResType::Txt, "live"}}));
     writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "live"}});
     writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "live"}});
     OdysseyResourceRoots roots;
     roots.livePackages[0] = live.path;
     auto director = makeDirector(game.path, roots);
     { CwdGuard guard(cwd.path); director->init(); }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("live", find("primary"));
     EXPECT_FALSE(has("stray_area"));
     EXPECT_FALSE(has("stray_adx"));
@@ -981,7 +939,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_roots_cannot_supply_rims_adjuncts)
     TmpDir configured("reone_test_adjunct_configured_root");
     makeInstallation(game, cwd);
     writeRim(game.path / "modules" / "foo.rim",
-             {{"primary", ResType::Txt, "base"}});
+             withArea({{"primary", ResType::Txt, "base"}}));
     auto modules = configured.mkdir("modules");
     writeRim(modules / "foo_a.rim", {{"stray_area", ResType::Txt, "configured"}});
     writeRim(modules / "foo_adx.rim", {{"stray_adx", ResType::Txt, "configured"}});
@@ -989,7 +947,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_roots_cannot_supply_rims_adjuncts)
     roots.k2OverrideRoots = {configured.path};
     auto director = makeDirector(game.path, roots);
     { CwdGuard guard(cwd.path); director->init(); }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
     EXPECT_EQ("base", find("primary"));
     EXPECT_FALSE(has("stray_area"));
     EXPECT_FALSE(has("stray_adx"));
@@ -1005,7 +963,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
     auto base = game.path / "modules";
     auto first = localized.mkdir("modules");
     auto second = subscribed.mkdir("modules");
-    writeRim(base / "foo.rim", {{"primary", ResType::Txt, "base rim"}});
+    writeRim(base / "foo.rim", withArea({{"primary", ResType::Txt, "base rim"}}));
     writeRim(first / "foo_s.rim", {{"static", ResType::Txt, "localized static"}});
     writeRim(second / "foo_s.rim", {{"static", ResType::Txt, "subscribed static"}});
     writeErf(base / "foo_dlg.erf", ErfWriter::FileType::ERF,
@@ -1015,14 +973,14 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
     writeErf(second / "foo_dlg.erf", ErfWriter::FileType::ERF,
              {{"dialogue", ResType::Txt, "subscribed dialogue"}});
     writeErf(base / "bar.mod", ErfWriter::FileType::MOD,
-             {{"base_mod", ResType::Txt, "base"},
-              {"mod_collision", ResType::Txt, "base"}});
+             withArea({{"base_mod", ResType::Txt, "base"},
+                       {"mod_collision", ResType::Txt, "base"}}));
     writeErf(first / "bar.mod", ErfWriter::FileType::MOD,
-             {{"localized_mod", ResType::Txt, "localized"},
-              {"mod_collision", ResType::Txt, "localized"}});
+             withArea({{"localized_mod", ResType::Txt, "localized"},
+                       {"mod_collision", ResType::Txt, "localized"}}));
     writeErf(second / "bar.mod", ErfWriter::FileType::MOD,
-             {{"subscribed_mod", ResType::Txt, "subscribed"},
-              {"mod_collision", ResType::Txt, "subscribed"}});
+             withArea({{"subscribed_mod", ResType::Txt, "subscribed"},
+                       {"mod_collision", ResType::Txt, "subscribed"}}));
     auto baseLips = game.mkdir("lips");
     auto firstLips = localized.mkdir("lips");
     auto secondLips = subscribed.mkdir("lips");
@@ -1032,7 +990,7 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
              {{"localized_lips", ResType::Txt, "localized"}});
     writeErf(secondLips / "baz_loc.mod", ErfWriter::FileType::MOD,
              {{"subscribed_lips", ResType::Txt, "subscribed"}});
-    writeRim(base / "baz.rim", {{"baz_primary", ResType::Txt, "base"}});
+    writeRim(base / "baz.rim", withArea({{"baz_primary", ResType::Txt, "base"}}));
 
     OdysseyResourceRoots roots;
     roots.k2OverrideRoots = {localized.path, subscribed.path};
@@ -1041,18 +999,18 @@ TEST_F(K2ModuleLoadingTest, configured_module_families_follow_the_established_tr
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("foo");
+    enterModule(*director, "foo");
 
     EXPECT_EQ("localized static", find("static"));
     EXPECT_EQ("subscribed dialogue", find("dialogue"));
 
-    director->onModuleLoad("bar");
+    enterModule(*director, "bar");
     EXPECT_EQ("base", find("base_mod"));
     EXPECT_EQ("localized", find("localized_mod"));
     EXPECT_EQ("subscribed", find("subscribed_mod"));
     EXPECT_EQ("subscribed", find("mod_collision"));
 
-    director->onModuleLoad("baz");
+    enterModule(*director, "baz");
     EXPECT_EQ("base", find("base_lips"));
     EXPECT_EQ("localized", find("localized_lips"));
     EXPECT_EQ("subscribed", find("subscribed_lips"));
@@ -1163,7 +1121,7 @@ TEST_F(K2ModuleLoadingTest, prepared_module_is_private_until_exact_plan_commit) 
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     ASSERT_EQ("old_marker", find("old_marker"));
     ASSERT_FALSE(has("next_marker"));
 
@@ -1197,14 +1155,14 @@ TEST_F(K2ModuleLoadingTest, module_is_prepared_from_what_was_captured_whatever_t
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     auto input = director->captureModulePreparation("next", nullptr);
 
     // The game moves on to another module, and then everything the capture
     // was taken from goes: the director, and every source the game had
     // mounted.
-    director->onModuleLoad("other");
+    enterModule(*director, "other");
     ASSERT_EQ("other_marker", find("other_marker"));
     director.reset();
     _resources->clear();
@@ -1238,7 +1196,7 @@ TEST_F(K2ModuleLoadingTest, commit_refuses_a_module_prepared_before_the_sources_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     auto prepared = director->prepareModuleLoad("next", nullptr);
     EXPECT_FALSE(director->isPreparationStale(*prepared, nullptr));
@@ -1301,7 +1259,7 @@ TEST_F(K2ModuleLoadingTest, leaving_the_outgoing_modules_sources_does_not_make_a
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     auto prepared = director->prepareModuleLoad("next", nullptr);
 
     // The destination was prepared as though the module being left were
@@ -1365,17 +1323,17 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     options.workers = 1;
     JobService jobs(options);
     OpensOnLeaving releaseOnLeaving {release};
-    auto held = submitJob(jobs, {}, [&](const JobContext &) {
-        started.open();
-        release.wait();
-    });
-    started.wait();
     auto director = makeDirector(game.path, {}, GameID::TSL, &jobs);
     {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
+    auto held = submitJob(jobs, {}, [&](const JobContext &) {
+        started.open();
+        release.wait();
+    });
+    started.wait();
 
     // The module is asked for, then another, then the module again: each
     // request lets go of the one before it.
@@ -1394,7 +1352,7 @@ TEST_F(K2ModuleLoadingTest, module_begun_is_not_waited_for_and_one_let_go_is_nev
     ASSERT_TRUE(prepared);
     EXPECT_FALSE(last->poll());
     EXPECT_EQ(2u, jobs.stats().cancelled);
-    EXPECT_EQ(2u, jobs.stats().done);
+    EXPECT_EQ(3u, jobs.stats().done) << "the first module, the held job and the last request";
     director->commitModuleLoad(std::move(prepared));
     EXPECT_EQ("next_marker", find("next_marker"));
     EXPECT_FALSE(has("third_marker"));
@@ -1455,7 +1413,7 @@ TEST_F(K2ModuleLoadingTest, preparation_let_go_while_it_runs_ends_last_and_publi
     source->add(instances, bytes(gffBlob("GIT ", *Gff::Builder().build())));
     auto *read = source.get();
     OpensOnLeaving releaseOnLeaving {read->release};
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
     static_cast<Resources &>(*_resources).add(std::move(source), ResourceOwner::Global, ResourceSourceBucket::KeyBif);
 
     auto first = director->beginModulePreparation("next", nullptr);
@@ -1494,9 +1452,7 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
     TmpDir cwd("reone_test_refused_cwd");
     makeInstallation(game, cwd);
 
-    auto modules = game.path / "modules";
-    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
-    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
 
     test::Gate started;
     test::Gate release;
@@ -1518,7 +1474,6 @@ TEST_F(K2ModuleLoadingTest, preparation_the_workers_refuse_waits_for_room_and_fa
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
 
     _clock.now = 1000000;
     auto refused = director->beginModulePreparation("next", nullptr);
@@ -1590,9 +1545,7 @@ TEST_F(K2ModuleLoadingTest, preparation_that_loses_the_room_it_saw_is_timed_from
     TmpDir cwd("reone_test_room_taken_cwd");
     makeInstallation(game, cwd);
 
-    auto modules = game.path / "modules";
-    writeRim(modules / "old.rim", structuralModule("oldarea", "old_marker"));
-    writeRim(modules / "next.rim", structuralModule("nextarea", "next_marker"));
+    writeRim(game.path / "modules" / "next.rim", structuralModule("nextarea", "next_marker"));
 
     JobServiceOptions options;
     options.workers = 1;
@@ -1603,7 +1556,6 @@ TEST_F(K2ModuleLoadingTest, preparation_that_loses_the_room_it_saw_is_timed_from
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
 
     _clock.now = 1000000;
     auto refused = director->beginModulePreparation("next", nullptr);
@@ -1638,12 +1590,13 @@ TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
+    const auto doneBefore = jobs.stats().done;
 
     auto prepared = director->prepareModuleLoad("next", nullptr);
 
     ASSERT_TRUE(prepared);
-    EXPECT_EQ(1u, jobs.stats().done);
+    EXPECT_EQ(doneBefore + 1, jobs.stats().done);
     EXPECT_TRUE(prepared->structurallyValidated());
     EXPECT_EQ("nextarea", prepared->moduleIfo()->getString("Mod_Entry_Area"));
     EXPECT_EQ("old_marker", find("old_marker"));
@@ -1658,7 +1611,7 @@ TEST_F(K2ModuleLoadingTest, module_prepared_on_a_worker_is_entered_through_what_
     EXPECT_EQ("next_marker", find("next_marker"));
 }
 
-TEST_F(K2ModuleLoadingTest, prepared_module_sources_rank_as_a_fresh_mount_ranks_them) {
+TEST_F(K2ModuleLoadingTest, module_sources_are_looked_up_in_the_order_they_were_prepared_in) {
     TmpDir game("reone_test_prepared_rank");
     TmpDir cwd("reone_test_prepared_rank_cwd");
     makeInstallation(game, cwd);
@@ -1672,28 +1625,19 @@ TEST_F(K2ModuleLoadingTest, prepared_module_sources_rank_as_a_fresh_mount_ranks_
     writeRim(modules / "foo.rim", image);
     writeRim(modules / "foo_s.rim", {{"shared", ResType::Txt, "static"}});
     writeErf(modules / "foo_dlg.erf", ErfWriter::FileType::ERF, {{"shared", ResType::Txt, "dialogue"}});
-    writeRim(modules / "other.rim", structuralModule("otherarea"));
 
     auto director = makeDirector(game.path);
     {
         CwdGuard guard(cwd.path);
         director->init();
     }
-    auto holders = [this]() {
-        std::vector<std::filesystem::path> paths;
-        for (const auto &source : _resources->explain(ResourceId("shared", ResType::Txt))) {
-            paths.push_back(source.path);
-        }
-        return paths;
-    };
+    enterModule(*director, "foo");
 
-    director->onModuleLoad("foo");
-    const auto mountedFresh = holders();
-    director->onModuleLoad("other");
-    director->commitModuleLoad(director->prepareModuleLoad("foo", nullptr));
-
-    ASSERT_EQ(3u, mountedFresh.size());
-    EXPECT_EQ(mountedFresh, holders());
+    std::vector<std::filesystem::path> holders;
+    for (const auto &source : _resources->explain(ResourceId("shared", ResType::Txt))) {
+        holders.push_back(source.path.filename());
+    }
+    EXPECT_THAT(holders, testing::ElementsAre("foo.rim", "foo_s.rim", "foo_dlg.erf"));
 }
 
 TEST_F(K2ModuleLoadingTest, module_is_prepared_on_the_calling_thread_when_the_workers_refuse_it) {
@@ -1740,7 +1684,7 @@ TEST_F(K2ModuleLoadingTest, what_preparing_on_a_worker_threw_reaches_the_caller_
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     EXPECT_THROW(
         (void)director->prepareModuleLoad("broken", nullptr),
@@ -1772,7 +1716,7 @@ TEST_F(K2ModuleLoadingTest, rejected_module_structure_leaves_active_mounts_untou
         CwdGuard guard(cwd.path);
         director->init();
     }
-    director->onModuleLoad("old");
+    enterModule(*director, "old");
 
     EXPECT_THROW(
         (void)director->prepareModuleLoad("broken", nullptr),
@@ -1820,7 +1764,7 @@ TEST_F(K2ModuleLoadingTest, room_models_of_a_module_being_prepared_are_read_ahea
         CwdGuard guard(cwd.path);
         director.init();
     }
-    director.onModuleLoad("old");
+    enterModule(director, "old");
 
     auto prepared = director.beginModulePreparation("next", nullptr)->wait();
     ASSERT_TRUE(prepared);

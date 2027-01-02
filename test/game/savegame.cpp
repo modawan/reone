@@ -2648,7 +2648,7 @@ TEST_P(LoadTransactionFixture, aPreCommitFailureLeavesTheRunningSessionAuthorita
     // nothing may be committed or retired on the way out
     EXPECT_CALL(director, commitGameLoad(_)).Times(0);
     EXPECT_CALL(director, onNewGame()).Times(0);
-    EXPECT_CALL(director, onModuleLoad(_)).Times(0);
+    EXPECT_CALL(director, commitModuleLoad(_)).Times(0);
 
     auto generation = TestGameModule::runtimeSessionGeneration(*game);
     auto *modulePtr = game->module().get();
@@ -2826,7 +2826,6 @@ TEST_P(LoadTransactionFixture, preparationConsumesTheDiscoveredDescriptorVerbati
             throw ResourceNotFoundException("stop after capturing identity");
             return std::unique_ptr<SaveSessionState>();
         }));
-    EXPECT_CALL(director, onGameLoad(An<std::string_view>())).Times(0);
 
     // when
     EXPECT_THROW(game->loadGame(slot), ResourceNotFoundException);
