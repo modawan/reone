@@ -31,6 +31,9 @@ class TwoDAs;
 
 namespace game {
 
+/** The Trigger row of surfacemat.2da. */
+constexpr uint32_t kTriggerSurface = 30;
+
 class ISurfaces {
 public:
     virtual ~ISurfaces() = default;

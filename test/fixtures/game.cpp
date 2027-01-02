@@ -19,11 +19,9 @@
 
 #include "reone/game/object/area.h"
 #include "reone/game/room.h"
-#include "reone/scene/collision.h"
 #include "reone/scene/graphs.h"
 #include "reone/scene/node/walkmesh.h"
 
-#include "scene.h"
 #include "walkmesh.h"
 
 namespace reone {
@@ -98,44 +96,13 @@ Room &TestGameModule::layFloor(Area &area, std::shared_ptr<graphics::Walkmesh> w
     }
     auto &services = area._services;
     serveFloorSurfaces(dynamic_cast<MockSurfaces &>(services.game.surfaces));
-    auto &scene = services.scene.graphs.get(area._sceneName);
-    auto node = std::make_shared<scene::WalkmeshSceneNode>(std::move(walkmesh), scene, services.graphics, services.audio, services.resource);
+    area._geometry = AreaGeometry({walkmesh}, {kFloorSurface}, {kFloorSurface, kWallSurface});
+    auto node = std::make_shared<scene::WalkmeshSceneNode>(
+        std::move(walkmesh), services.scene.graphs.get(area._sceneName), services.graphics, services.audio, services.resource);
     auto room = std::make_shared<Room>("floor", glm::vec3(0.0f), nullptr, node);
     node->setUser(*room);
     area._rooms[room->name()] = room;
-    area._roomOrder = {room.get()};
-    area._layoutWalkmeshes = {node};
-
-    const auto takeRoom = [&node](scene::ISceneGraph &graph) {
-        graph.setWalkableSurfaces({kFloorSurface});
-        graph.setWalkcheckSurfaces({kFloorSurface, kWallSurface});
-        graph.setRoomWalkmeshes({node});
-    };
-    auto *mock = dynamic_cast<scene::MockSceneGraph *>(&scene);
-    if (!mock) {
-        takeRoom(scene);
-        return *room;
-    }
-    // The mock takes its answers about the ground from a scene that has the
-    // room. Tests can share a mock, so it forgets the room when the area does.
-    auto ground = std::make_shared<scene::TestScene>();
-    takeRoom(*ground->scene);
-    const auto real = [ground, room = std::weak_ptr<Room>(room)]() -> const scene::SceneGraph * {
-        return room.expired() ? nullptr : ground->scene.get();
-    };
-    ON_CALL(*mock, findRoomWalkmesh).WillByDefault([real](const glm::vec3 &position) {
-        return real() ? real()->findRoomWalkmesh(position) : nullptr;
-    });
-    ON_CALL(*mock, findRoomFace).WillByDefault([real](const scene::WalkmeshSceneNode &each, const glm::vec3 &position, scene::RoomFaceProbe probe) {
-        return real() ? real()->findRoomFace(each, position, probe) : std::nullopt;
-    });
-    ON_CALL(*mock, hasStackedFloors).WillByDefault([real]() { return real() && real()->hasStackedFloors(); });
-    ON_CALL(*mock, walkRooms).WillByDefault([real](const glm::vec3 &from, const glm::vec3 &to, std::optional<int> maxRooms, bool withBands, std::vector<scene::RoomStretch> &stretches, scene::Collision &end) {
-        return real() ? real()->walkRooms(from, to, maxRooms, withBands, stretches, end) : scene::RoomWalkEnd::OffRooms;
-    });
-    ON_CALL(*mock, testRoomWalk).WillByDefault([real](const glm::vec3 &from, const glm::vec3 &to, float radius, float height, std::optional<int> maxRooms, std::vector<float> &crossings, scene::Collision &end) {
-        return !real() || real()->testRoomWalk(from, to, radius, height, maxRooms, crossings, end);
-    });
+    area._layoutRooms = {room.get()};
     return *room;
 }
 

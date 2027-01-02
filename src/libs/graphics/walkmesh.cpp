@@ -521,10 +521,8 @@ std::optional<Walkmesh::Contact> Walkmesh::sweep(SurfaceSet materials,
     return Contact {ContactKind::Edge, clamped(meeting - back), glm::vec3(-unit.y, unit.x, 0.0f)};
 }
 
-// The height of a face's plane over a point; the face is not upright.
-static float planeHeight(const Walkmesh::Face &face, const glm::vec2 &point) {
-    const float distance = -glm::dot(face.normal, face.vertices[0]);
-    return -(face.normal.x * point.x + face.normal.y * point.y + distance) / face.normal.z;
+float Walkmesh::planeHeight(const Face &face, const glm::vec2 &point) {
+    return (glm::dot(face.normal, face.vertices[0]) - (face.normal.x * point.x + face.normal.y * point.y)) / face.normal.z;
 }
 
 // The height of a face's plane at a point over it, edges included.
@@ -537,7 +535,7 @@ static std::optional<float> heightOver(const Walkmesh::Face &face, const glm::ve
     if (!over || face.normal.z == 0.0f) {
         return std::nullopt;
     }
-    return planeHeight(face, point);
+    return Walkmesh::planeHeight(face, point);
 }
 
 // A face's unit normal worked out from its corners, whatever the walkmesh
@@ -712,15 +710,10 @@ Walkmesh::FloorNormals Walkmesh::floorNormals(SurfaceSet floors) const {
 }
 
 bool Walkmesh::hasFloorOverFloor(const FloorNormals &ownNormals) const {
-    return findFloorOver(ownNormals, *this, ownNormals, std::nullopt);
+    return hasFloorOver(ownNormals, *this, ownNormals);
 }
 
-bool Walkmesh::hasFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals, const glm::mat4 &toThis) const {
-    return findFloorOver(ownNormals, other, otherNormals, toThis);
-}
-
-bool Walkmesh::findFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals,
-                             const std::optional<glm::mat4> &toThis) const {
+bool Walkmesh::hasFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals) const {
     // Floors steeper than this, about 84 degrees, are walls in all but their
     // material, and over them a height is no more than a guess.
     static constexpr float kSteepestCosine = 0.1f;
@@ -731,7 +724,7 @@ bool Walkmesh::findFloorOver(const FloorNormals &ownNormals, const Walkmesh &oth
     static constexpr float kOverlapThickness = 0.01f;
 
     assert(ownNormals.size() == faces.size() && otherNormals.size() == other.faces.size());
-    const bool itself = !toThis;
+    const bool itself = &other == this;
     // Whether two floors, their normals taken from their corners, lie over
     // the same ground more than kFloorHeadroom apart somewhere. Their planes'
     // heights differ most at a corner of the overlap.
@@ -769,12 +762,6 @@ bool Walkmesh::findFloorOver(const FloorNormals &ownNormals, const Walkmesh &oth
         }
         Face face = other.getFace(index);
         face.normal = *otherNormals[index];
-        if (!itself) {
-            for (glm::vec3 &corner : face.vertices) {
-                corner = glm::vec3(*toThis * glm::vec4(corner, 1.0f));
-            }
-            face.normal = glm::normalize(glm::vec3(*toThis * glm::vec4(face.normal, 0.0f)));
-        }
         if (steep(face.normal)) {
             continue;
         }

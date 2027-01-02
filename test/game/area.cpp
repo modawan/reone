@@ -37,6 +37,7 @@
 #include "reone/graphics/model.h"
 #include "reone/graphics/texture.h"
 #include "reone/graphics/walkmesh.h"
+#include "reone/resource/layout.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/model.h"
 #include "reone/scene/node/walkmesh.h"
@@ -118,6 +119,28 @@ struct WallsFixture : AreaFixture {
         TestGameModule::setDoorClosedWalkmesh(*door, doorNode);
         area->add(door);
         walker = game->newCreature();
+    }
+};
+
+/** An area that loads a layout of rooms that are all floor, at the origin. */
+struct LayoutFixture : AreaFixture {
+    /** The rooms' walkmeshes as the scene has them. */
+    std::vector<std::shared_ptr<scene::WalkmeshSceneNode>> nodes;
+
+    void loadRooms(const std::vector<std::pair<std::string, const graphics::Walkmesh &>> &rooms) {
+        TestGameModule::serveFloorSurfaces(dynamic_cast<MockSurfaces &>(engine.services().game.surfaces));
+        ON_CALL(sceneGraph, newWalkmesh(_)).WillByDefault([this](std::shared_ptr<graphics::Walkmesh> walkmesh) {
+            return nodes.emplace_back(std::make_shared<scene::WalkmeshSceneNode>(
+                std::move(walkmesh), sceneGraph, engine.services().graphics, engine.services().audio, engine.services().resource));
+        });
+        auto layout = std::make_shared<resource::Layout>();
+        for (const auto &[name, walkmesh] : rooms) {
+            layout->rooms.push_back({.name = name});
+            ON_CALL(engine.resourceModule().walkmeshes(), get(name, resource::ResType::Wok))
+                .WillByDefault(Return(graphics::asRoomWalkmesh(walkmesh, static_cast<uint32_t>(walkmesh.faces.size()))));
+        }
+        ON_CALL(engine.resourceModule().layouts(), get(_)).WillByDefault(Return(layout));
+        TestGameModule::loadAreaLayout(*area);
     }
 };
 
@@ -286,6 +309,34 @@ TEST(Area, loads_without_the_grass_texture_it_names) {
     EXPECT_NO_THROW(fixture.load(are));
 
     EXPECT_FALSE(fixture.area->grass().texture);
+}
+
+TEST(Area, tells_its_scene_whether_it_lays_floors_over_floors) {
+    for (float over : {0.5f, 3.0f}) {
+        LayoutFixture fixture;
+        graphics::Walkmesh ground;
+        graphics::addFloor(ground, {0.0f, 0.0f}, {4.0f, 4.0f}, 0.0f, TestGameModule::kFloorSurface);
+        graphics::Walkmesh loft;
+        graphics::addFloor(loft, {0.0f, 0.0f}, {4.0f, 4.0f}, over, TestGameModule::kFloorSurface);
+
+        EXPECT_CALL(fixture.sceneGraph, setStackedFloors(over > 1.0f));
+        fixture.loadRooms({{"ground", ground}, {"loft", loft}});
+    }
+}
+
+TEST(Area, of_two_rooms_with_one_name_the_first_has_the_walkmeshes_of_both) {
+    LayoutFixture fixture;
+    graphics::Walkmesh room;
+    graphics::addFloor(room, {0.0f, 0.0f}, {4.0f, 4.0f}, 0.0f, TestGameModule::kFloorSurface);
+
+    fixture.loadRooms({{"twin", room}, {"twin", room}});
+
+    const Room *first = fixture.area->roomUnder({1.0f, 2.0f, 0.0f});
+    ASSERT_TRUE(first);
+    ASSERT_EQ(2u, fixture.nodes.size());
+    for (const auto &node : fixture.nodes) {
+        EXPECT_EQ(first, node->user());
+    }
 }
 
 TEST(Area, an_object_the_scene_fails_to_take_is_in_neither_the_area_nor_a_room) {

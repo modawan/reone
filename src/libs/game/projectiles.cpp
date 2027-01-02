@@ -43,7 +43,6 @@
 #include "reone/resource/provider/2das.h"
 #include "reone/resource/provider/audioclips.h"
 #include "reone/resource/provider/models.h"
-#include "reone/scene/collision.h"
 #include "reone/scene/di/services.h"
 #include "reone/scene/hook.h"
 #include "reone/scene/node/model.h"
@@ -599,17 +598,16 @@ void Projectiles::releaseSpell(uint64_t id, float duration, Game &game, Services
         // material. Once a point of this throw has found a floor, a later point
         // with none beneath it takes the height and material of the last floor
         // found.
-        std::optional<scene::Collision> lastGround;
+        std::optional<AreaGeometry::Floor> lastGround;
         auto ground = [&](glm::vec3 &point) -> std::optional<int> {
-            scene::Collision collision;
-            if (area.testRoomSurface(glm::vec2(point), collision)) {
-                lastGround = collision;
+            if (const auto floor = area.highestFloor(glm::vec2(point))) {
+                lastGround = floor;
             }
             if (!lastGround) {
                 return std::nullopt;
             }
-            point.z = lastGround->intersection.z;
-            return lastGround->material;
+            point.z = lastGround->height;
+            return static_cast<int>(lastGround->material);
         };
         switch (static_cast<ProjectilePathType>(s.path)) {
         case ProjectilePathType::HighBallistic: {

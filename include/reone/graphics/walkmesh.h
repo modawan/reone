@@ -259,13 +259,13 @@ public:
     /**
      * Whether a walkable face of another walkmesh and one of this one lie
      * over the same ground more than kFloorHeadroom apart somewhere, as for
-     * hasFloorOverFloor, the other's vertices taken into this one's
-     * coordinates by \p toThis.
+     * hasFloorOverFloor. Both have the same coordinates, as the rooms of an
+     * area do.
      *
      * @param ownNormals this walkmesh's floor normals
-     * @param otherNormals the other's, in its own coordinates
+     * @param otherNormals the other's
      */
-    bool hasFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals, const glm::mat4 &toThis) const;
+    bool hasFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals) const;
 
     /**
      * Whether a face's material is one of a set of surface materials, the
@@ -290,6 +290,9 @@ public:
             normals[index],
         };
     }
+
+    /** The height of a face's plane over a point, for a face that is not upright. */
+    static float planeHeight(const Face &face, const glm::vec2 &point);
 
     /** The box of its faces. */
     graphics::AABB bounds() const;
@@ -339,10 +342,6 @@ private:
         const glm::vec3 &dir,
         float maxDistance,
         bool ignoreBackface) const;
-
-    /** See hasFloorOver; with no transform, the other walkmesh is this one. */
-    bool findFloorOver(const FloorNormals &ownNormals, const Walkmesh &other, const FloorNormals &otherNormals,
-                       const std::optional<glm::mat4> &toThis) const;
 
     Raycast raycastFace(
         SurfaceSet surfaces,

@@ -36,6 +36,7 @@
 #include "reone/resource/layout.h"
 #include "reone/scene/collision.h"
 #include "reone/scene/node/camera.h"
+#include "reone/scene/node/walkmesh.h"
 #include "reone/script/executioncontext.h"
 #include "reone/script/executionstate.h"
 #include "reone/script/program.h"
@@ -127,16 +128,6 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
         // than re-initializing mocks other suites already depend on.
         ON_CALL(engine.sceneModule().graphs(), get(_))
             .WillByDefault(ReturnRef(sharedSceneGraph()));
-        candidateRoomNode = std::make_shared<scene::WalkmeshSceneNode>(
-            candidateRoomWalkmesh, sharedSceneGraph(), engine.services().graphics, engine.services().audio, engine.services().resource);
-        candidateRoomNode->setUser(candidateRoom);
-        // Another suite may have had the shared engine serve a graph of its own.
-        ON_CALL(servedSceneGraph(), findRoomWalkmesh(_))
-            .WillByDefault(Return(candidateRoomNode));
-        ON_CALL(servedSceneGraph(), findRoomFace(_, _, _))
-            .WillByDefault(Invoke([](const scene::WalkmeshSceneNode &, const glm::vec3 &position, scene::RoomFaceProbe) {
-                return std::optional<scene::RoomFace>(scene::RoomFace {0, position.z, glm::vec3(0.0f, 0.0f, 1.0f)});
-            }));
         EXPECT_CALL(engine.resourceModule().strings(), getText(_))
             .Times(AnyNumber())
             .WillRepeatedly(Return(std::string {}));
@@ -201,12 +192,22 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
                 return node;
             }));
 
-        // The area needs a layout to load at all. An empty one is enough:
-        // these tests are about scripts, not rooms.
+        // The area needs a layout to load at all, and the party a floor to be
+        // placed on.
+        auto layout = std::make_shared<Layout>();
+        layout->rooms = {{.name = "floor"}};
         EXPECT_CALL(engine.resourceModule().layouts(), get(_))
             .Times(AnyNumber())
-            .WillRepeatedly(Invoke([this](const std::string &)
-                                       -> std::shared_ptr<Layout> { return emptyLayout; }));
+            .WillRepeatedly(Return(layout));
+        EXPECT_CALL(engine.resourceModule().walkmeshes(), get("floor", ResType::Wok))
+            .Times(AnyNumber())
+            .WillRepeatedly(Return(TestGameModule::makeFloor()));
+        ON_CALL(sharedSceneGraph(), newWalkmesh(_))
+            .WillByDefault(Invoke([this](std::shared_ptr<graphics::Walkmesh> walkmesh) {
+                return std::make_shared<scene::WalkmeshSceneNode>(
+                    std::move(walkmesh), sharedSceneGraph(), engine.services().graphics, engine.services().audio, engine.services().resource);
+            }));
+        TestGameModule::serveFloorSurfaces(dynamic_cast<MockSurfaces &>(engine.services().game.surfaces));
 
         // Every script the load reaches is recorded with the answer routine 251
         // would have given at that moment. Returning nothing keeps the run a
@@ -309,9 +310,6 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
     }
 
     void TearDown() override {
-        // The room goes with the fixture, the graph stays.
-        ON_CALL(servedSceneGraph(), findRoomWalkmesh(_)).WillByDefault(Return(nullptr));
-        ON_CALL(servedSceneGraph(), findRoomFace(_, _, _)).WillByDefault(Return(std::nullopt));
         engine.options().graphics.sceneRender = sceneRenderWas;
     }
 
@@ -321,11 +319,7 @@ struct EntryLifecycleFixture : TestWithParam<GameID> {
     std::unique_ptr<Game> game;
     std::unique_ptr<Routines> routines;
     std::shared_ptr<Creature> player;
-    Room candidateRoom {"candidate", glm::vec3(0.0f), nullptr, nullptr};
-    std::shared_ptr<graphics::Walkmesh> candidateRoomWalkmesh {std::make_shared<graphics::Walkmesh>()};
-    std::shared_ptr<scene::WalkmeshSceneNode> candidateRoomNode;
     std::vector<std::shared_ptr<scene::CameraSceneNode>> cameraNodes;
-    std::shared_ptr<Layout> emptyLayout {std::make_shared<Layout>()};
     std::shared_ptr<Gff> moduleIfo;
     std::shared_ptr<Gff> areaAre;
     std::shared_ptr<Gff> areaGit;
@@ -1084,6 +1078,7 @@ TEST_P(EntryLifecycleFixture, failed_destination_retires_attached_session_creatu
                 return false;
             }
             *armed = false;
+            EXPECT_TRUE(leader->room());
             failedArea = module->area();
             TestGameModule::setAreaRuntimePath(
                 *leader, failedArea->pathfinder());
@@ -1103,7 +1098,9 @@ TEST_P(EntryLifecycleFixture, failed_destination_retires_attached_session_creatu
     ASSERT_TRUE(failedTrigger);
     EXPECT_FALSE(game->module());
     EXPECT_EQ(nullptr, expectedLeader->room());
-    EXPECT_FALSE(candidateRoom.tenants().count(expectedLeader.get()));
+    const Room *room = failedArea->roomUnder(glm::vec3(0.0f));
+    ASSERT_TRUE(room);
+    EXPECT_FALSE(room->tenants().count(expectedLeader.get()));
     EXPECT_FALSE(TestGameModule::hasAreaRuntimePath(*expectedLeader));
     EXPECT_FALSE(failedTrigger->isTenant(expectedLeader));
     const auto &creatures = failedArea->getObjectsByType(ObjectType::Creature);
@@ -1120,7 +1117,7 @@ TEST_P(EntryLifecycleFixture, failed_destination_retires_attached_session_creatu
     }
     if (puppet) {
         EXPECT_EQ(nullptr, puppet->room());
-        EXPECT_FALSE(candidateRoom.tenants().count(puppet.get()));
+        EXPECT_FALSE(room->tenants().count(puppet.get()));
         EXPECT_FALSE(TestGameModule::hasAreaRuntimePath(*puppet));
         EXPECT_FALSE(failedTrigger->isTenant(puppet));
         EXPECT_FALSE(game->party().rosterCreature({RosterKind::Puppet, 0}));
@@ -1137,15 +1134,15 @@ TEST_P(EntryLifecycleFixture, failed_destination_before_party_placement_is_harml
     serveModule(/*savedModuleSnapshot=*/false);
 
     // The module's load script is a queued event and no longer runs inside
-    // the load. Fail the load where the leader is first landed in the
+    // the load. Fail the load where a place is looked for the leader in the
     // destination area, before any party member is attached to it: with an
-    // empty instance list that is the load's first room lookup.
+    // empty instance list that is the load's first look for walls.
     std::shared_ptr<Area> failedArea;
-    // The failure goes to whichever scene graph the shared engine serves;
-    // afterwards the graph answers as it did before.
-    auto &graph = servedSceneGraph();
-    EXPECT_CALL(graph, findRoomWalkmesh(_))
-        .WillOnce(Invoke([this, &failedArea](const glm::vec3 &) -> std::shared_ptr<scene::WalkmeshSceneNode> {
+    // The failure goes to the shared engine's surfaces; afterwards they answer
+    // as they did before.
+    auto &surfaces = dynamic_cast<MockSurfaces &>(engine.services().game.surfaces);
+    EXPECT_CALL(surfaces, getBlockingSurfaces())
+        .WillOnce(Invoke([this, &failedArea]() -> graphics::SurfaceSet {
             failedArea = game->module()->area();
             throw std::runtime_error("injected pre-placement failure");
         }))
@@ -1155,7 +1152,9 @@ TEST_P(EntryLifecycleFixture, failed_destination_before_party_placement_is_harml
     ASSERT_TRUE(failedArea);
     EXPECT_FALSE(game->module());
     EXPECT_EQ(nullptr, player->room());
-    EXPECT_FALSE(candidateRoom.tenants().count(player.get()));
+    const Room *room = failedArea->roomUnder(glm::vec3(0.0f));
+    ASSERT_TRUE(room);
+    EXPECT_FALSE(room->tenants().count(player.get()));
     EXPECT_TRUE(failedArea->getObjectsByType(ObjectType::Creature).empty());
     EXPECT_EQ(Game::Screen::MainMenu, game->currentScreen());
     EXPECT_FALSE(game->party().player());

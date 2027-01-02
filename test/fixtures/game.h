@@ -537,11 +537,10 @@ public:
     static std::shared_ptr<graphics::Walkmesh> makeFloor();
     /**
      * Gives an area that has no room yet one to stand in, as loading its
-     * layout would, and has the surfaces and the scene answer for it. The area
-     * owns the room, which has no model. Where areas share a mocked scene, the
-     * last floor laid answers for all of them. A wall given with the floor
-     * stops a straight walk there (Area::testDirectLine), but neither a step
-     * nor sight, which the mock answers for itself.
+     * layout would, and has the surfaces answer for it. The area owns the
+     * room, which has no model. A wall given with the floor stops a straight
+     * walk (Area::testDirectLine). Steps and sight meet it only in a real
+     * scene that is given the walkmesh, as the scene looks for walls itself.
      */
     static Room &layFloor(Area &area, std::shared_ptr<graphics::Walkmesh> walkmesh = makeFloor());
     static bool isSafeLocationPoint(const Area &area, const glm::vec3 &point, const Creature &creature);

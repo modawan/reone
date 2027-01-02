@@ -19,6 +19,7 @@
 
 #include <array>
 
+#include "reone/graphics/surfaceset.h"
 #include "reone/graphics/visualrandom.h"
 #include "reone/scene/render/pipeline.h"
 
@@ -27,7 +28,6 @@
 #include "node/model.h"
 #include "node/sound.h"
 #include "node/trigger.h"
-#include "node/walkmesh.h"
 #include "user.h"
 #include "windproperties.h"
 
@@ -61,34 +61,10 @@ class GrassSceneNode;
 class LightSceneNode;
 class MeshSceneNode;
 class ModelNodeSceneNode;
+class WalkmeshSceneNode;
 
 struct Collision;
 struct GrassProperties;
-
-/**
- * Which faces of a room walkmesh a vertical probe through a point meets. Each
- * probe gives the face the point stands on (see
- * graphics::Walkmesh::standingFace): the first it meets going down, unless
- * the room lays floors over floors and that is a floor over the floor at the
- * point's level.
- */
-enum class RoomFaceProbe {
-    /**
-     * Walk-check faces, from a thousand units above the point to a thousand
-     * below it: the faces by which the room under a point is found.
-     */
-    Locating,
-    /**
-     * Walk-check faces, from a thousand units above the walkmesh's origin to
-     * a thousand below it, whatever the point's height.
-     */
-    WalkCheck,
-    /**
-     * Faces of every material, from a thousand units above the walkmesh's
-     * origin to a thousand below it, whatever the point's height.
-     */
-    Any
-};
 
 class ModelSceneNode;
 
@@ -98,43 +74,6 @@ struct RoomTest {
     std::function<bool(const ModelSceneNode &)> model;
     /** Whether a point, where an object's light stands, is in a shown room. */
     std::function<bool(const glm::vec3 &)> point;
-};
-
-/** The face of a room walkmesh that a vertical probe meets first going down. */
-struct RoomFace {
-    /** The face's surface material. */
-    uint32_t material {0};
-    /** The height of the face's plane on the vertical, 0 for an upright face. */
-    float height {0.0f};
-    /** The face's normal. */
-    glm::vec3 normal {0.0f};
-};
-
-/** How a level walk through the rooms ends (see ISceneGraph::walkRooms). */
-enum class RoomWalkEnd {
-    /** It reaches its end in a room. */
-    Dest,
-    /** It starts where no room lies. */
-    OffRooms,
-    /** It crosses a perimeter edge leading into no room. */
-    Edge,
-    /** It is about to enter one room more than it may. */
-    RoomLimit
-};
-
-/** The stretch of a level walk over one room (see ISceneGraph::walkRooms). */
-struct RoomStretch {
-    std::shared_ptr<WalkmeshSceneNode> room;
-    /** How far along the walk it enters the room, from 0 at its start to 1 at its end. */
-    float from {0.0f};
-    /**
-     * The heights it spans over the room's walkable faces, from where it
-     * enters the room on toward the walk's end (see
-     * graphics::Walkmesh::walkFaces); empty when no face lies where it enters,
-     * or the walk cannot be followed across the faces, and when the heights
-     * were not asked for.
-     */
-    std::optional<graphics::Walkmesh::HeightBand> band;
 };
 
 class IAnimationEventListener;
@@ -227,72 +166,6 @@ public:
      * and other see-through meshes included; none when it meets none.
      */
     virtual std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const = 0;
-    /**
-     * The first room walkmesh, in layout order, with a walk-check face on the
-     * vertical through a point, within a thousand units above and below it.
-     * Where the area lays floors over floors (see
-     * hasStackedFloors), the first whose walk-check face that the point
-     * stands on (see graphics::Walkmesh::standingFace) lies within
-     * graphics::Walkmesh::kFloorHeadroom of its height comes before it. A
-     * vertical that misses a room is tried on it once more, shifted 0.001
-     * along the diagonal of x and y. Empty when no room lies there.
-     */
-    virtual std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const = 0;
-    /**
-     * The face of a room walkmesh a point stands on, going down the vertical
-     * through it (see RoomFaceProbe); a vertical that meets none is tried once
-     * more, shifted 0.001 along the diagonal of x and y. Empty when it meets
-     * no face.
-     *
-     * @param probe which faces are met, and over which heights
-     */
-    virtual std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const = 0;
-    /**
-     * Whether a level walk from origin to dest runs out of the rooms. It starts
-     * in the room found under origin and passes from room to room across the
-     * perimeter edges that lead into another. It runs out at origin when no
-     * room lies there; past maxRooms rooms, where it enters the next; and
-     * where it crosses a perimeter edge leading into no room, unless a
-     * blocking face lies within radius of that point, between the heights the
-     * walk spans in the room less a tenth and those plus height and a tenth.
-     * The collision names the room the walk leaves, none when it starts off
-     * the rooms, the point it leaves them at, and the level normal there,
-     * facing back along the walk. The crossings are the fractions of the walk,
-     * from 0 at origin to 1 at dest, at which it passes from one room into the
-     * next, in order.
-     */
-    virtual bool testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, float radius, float height,
-                              std::optional<int> maxRooms, std::vector<float> &outCrossings, Collision &outCollision) const = 0;
-    /**
-     * Whether the area lays one walkable floor over another more than
-     * graphics::Walkmesh::kFloorHeadroom apart, within a room or between two
-     * (see graphics::Walkmesh::hasFloorOverFloor and
-     * graphics::Walkmesh::hasFloorOver). Worked out from the room
-     * walkmeshes and walkable surfaces when first asked, and again after
-     * either is set.
-     */
-    virtual bool hasStackedFloors() const = 0;
-    /**
-     * How a level walk from origin to dest passes through the rooms. It
-     * starts in the room found under origin and passes from room to room
-     * across the perimeter edges that lead into another: in a room that lays
-     * floors over floors, the edge where the walk leaves the faces it crosses
-     * from where it enters (see graphics::Walkmesh::walkFaces), when the walk
-     * can be followed across them, and the height of the floor there;
-     * otherwise the first edge the level line crosses. The stretches are the
-     * rooms it passes over, in order, each with the heights the walk spans
-     * there when they are asked for. The collision, when the walk does not
-     * reach dest, names the room it ends in, none when it starts off the
-     * rooms, the point it ends at, and the level normal there: the crossed
-     * edge's for an edge leading into no room, otherwise back along the walk.
-     *
-     * @param maxRooms how many rooms the walk may pass over, when limited
-     * @param withBands whether each stretch is given the heights the walk
-     *        spans there
-     */
-    virtual RoomWalkEnd walkRooms(const glm::vec3 &origin, const glm::vec3 &dest, std::optional<int> maxRooms, bool withBands,
-                                  std::vector<RoomStretch> &outStretches, Collision &outCollision) const = 0;
-
     virtual ModelSceneNode *pickModelAt(int x, int y, IUser *except = nullptr) const = 0;
     virtual std::optional<std::reference_wrapper<ModelSceneNode>> pickModelRay(const glm::vec3 &origin, const glm::vec3 &dir) const = 0;
 
@@ -317,10 +190,10 @@ public:
     /** The surfaces whose faces of a room model's AABB mesh stop a camera (see testCameraLine). */
     virtual void setCameraSurfaces(graphics::SurfaceSet surfaces) = 0;
     /**
-     * The walkmeshes of the area's rooms, by their place in the layout; empty
-     * for a room loaded without one. Walks through the rooms follow them.
+     * Whether the area lays floors over floors: a light then shines only while
+     * no floor lies between it and the camera. Not until set, nor after clear.
      */
-    virtual void setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) = 0;
+    virtual void setStackedFloors(bool stacked) = 0;
     /**
      * The test a top-level model other than a room's must pass to be drawn
      * and picked: whether it stands in a shown room. A light of such a model
@@ -526,24 +399,17 @@ public:
     bool testCameraLine(const glm::vec3 &origin, const glm::vec3 &dest, Collision &outCollision) const override;
     std::optional<glm::vec3> findDrawnRoomPoint(const glm::vec3 &origin, const glm::vec3 &dest) const override;
     void setCameraSurfaces(graphics::SurfaceSet surfaces) override { _cameraSurfaces = surfaces; }
-    std::shared_ptr<WalkmeshSceneNode> findRoomWalkmesh(const glm::vec3 &position) const override;
-    std::optional<RoomFace> findRoomFace(const WalkmeshSceneNode &room, const glm::vec3 &position, RoomFaceProbe probe) const override;
-    bool testRoomWalk(const glm::vec3 &origin, const glm::vec3 &dest, float radius, float height,
-                      std::optional<int> maxRooms, std::vector<float> &outCrossings, Collision &outCollision) const override;
-    bool hasStackedFloors() const override { return floorStacking().area; }
-    RoomWalkEnd walkRooms(const glm::vec3 &origin, const glm::vec3 &dest, std::optional<int> maxRooms, bool withBands,
-                          std::vector<RoomStretch> &outStretches, Collision &outCollision) const override;
 
     ModelSceneNode *pickModelAt(int x, int y, IUser *except = nullptr) const override;
     std::optional<std::reference_wrapper<ModelSceneNode>> pickModelRay(const glm::vec3 &origin, const glm::vec3 &dir) const override;
 
-    void setWalkableSurfaces(graphics::SurfaceSet surfaces) override;
-    void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) override;
+    void setWalkableSurfaces(graphics::SurfaceSet surfaces) override { _walkableSurfaces = surfaces; }
+    void setWalkcheckSurfaces(graphics::SurfaceSet surfaces) override { _walkcheckSurfaces = surfaces; }
     void setLineOfSightSurfaces(graphics::SurfaceSet surfaces) override {
         _lineOfSightSurfaces = surfaces;
         ++_walkmeshRevision;
     }
-    void setRoomWalkmeshes(std::vector<std::shared_ptr<WalkmeshSceneNode>> rooms) override;
+    void setStackedFloors(bool stacked) override { _stackedFloors = stacked; }
     void setRoomTest(std::weak_ptr<const RoomTest> test) override { _roomTest = std::move(test); }
 
     // END Collision detection and object picking
@@ -605,20 +471,10 @@ private:
     std::list<std::shared_ptr<TriggerSceneNode>> _triggerRoots;
     std::list<std::shared_ptr<GrassSceneNode>> _grassRoots;
     std::list<std::shared_ptr<SoundSceneNode>> _soundRoots;
-    /** The rooms' walkmeshes by their place in the layout; empty for a room without one. */
-    std::vector<std::shared_ptr<WalkmeshSceneNode>> _roomWalkmeshes;
     /** See setRoomTest. */
     std::weak_ptr<const RoomTest> _roomTest;
-
-    /** Which floors lie over others (see hasStackedFloors). */
-    struct FloorStacking {
-        /** Whether any do, within a room or between two. */
-        bool area {false};
-        /** The room walkmeshes that lay floors over their own. */
-        std::set<const WalkmeshSceneNode *> rooms;
-    };
-    /** Worked out when first asked for; reset when the rooms or walkable surfaces are set. */
-    mutable std::optional<FloorStacking> _floorStacking;
+    /** See setStackedFloors. */
+    bool _stackedFloors {false};
 
     // END Roots
 
@@ -734,9 +590,6 @@ private:
      * unobstructed.
      */
     std::optional<float> nearestRoomHit(const glm::vec3 &origin, const glm::vec3 &dir, float maxDistance, ModelSceneNode::SegmentMeshes meshes) const;
-    const FloorStacking &floorStacking() const;
-    /** Whether a room walkmesh lays floors over its own. */
-    bool isStacked(const WalkmeshSceneNode &room) const { return floorStacking().rooms.count(&room) > 0; }
 
     void refresh();
     /**

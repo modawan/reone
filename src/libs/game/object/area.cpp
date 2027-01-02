@@ -319,7 +319,7 @@ void Area::activate() {
         // Enable room walkmeshes for initial party landing; loadParty recalculates visibility after placement.
         pair.second->setVisible(true);
     }
-    _services.scene.graphs.get(_sceneName).setRoomWalkmeshes(_layoutWalkmeshes);
+    _services.scene.graphs.get(_sceneName).setStackedFloors(hasStackedFloors());
     for (auto &object : _objects) {
         attachObjectToSceneGraph(object);
     }
@@ -1004,14 +1004,16 @@ void Area::loadLYT() {
     }
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     auto walkableSurfaces = _services.game.surfaces.getWalkableSurfaces();
+    std::vector<std::shared_ptr<const Walkmesh>> walkmeshes;
     for (auto &lytRoom : layout->rooms) {
-        _layoutWalkmeshes.emplace_back();
+        _layoutRooms.push_back(nullptr);
         glm::vec3 position(lytRoom.position.x, lytRoom.position.y, lytRoom.position.z);
         // A room is walked on by its walkmesh, whether or not its model is
         // there to be drawn.
         auto model = _services.resource.models.get(lytRoom.name);
         std::shared_ptr<WalkmeshSceneNode> walkmeshSceneNode;
         auto walkmesh = _services.resource.walkmeshes.get(lytRoom.name, ResType::Wok);
+        walkmeshes.push_back(walkmesh);
         if (walkmesh) {
             walkmeshSceneNode = sceneGraph.newWalkmesh(walkmesh);
             sceneGraph.addRoot(walkmeshSceneNode);
@@ -1037,13 +1039,14 @@ void Area::loadLYT() {
         }
 
         auto room = std::make_unique<Room>(lytRoom.name, position, std::move(modelSceneNode), walkmeshSceneNode);
-        if (walkmeshSceneNode) {
-            walkmeshSceneNode->setUser(*room);
-        }
-        _layoutWalkmeshes.back() = walkmeshSceneNode;
         std::string roomName = room->name();
+        // Of two rooms of one name the first stays, and has the walkmeshes of
+        // both.
         auto entry = _rooms.emplace(roomName, std::move(room)).first;
-        _roomOrder.push_back(entry->second.get());
+        if (walkmeshSceneNode) {
+            walkmeshSceneNode->setUser(*entry->second);
+        }
+        _layoutRooms.back() = entry->second.get();
         _game.loadYield();
     }
 
@@ -1054,7 +1057,11 @@ void Area::loadLYT() {
     // Rooms are found under points from the moment they are loaded, and the
     // models in the scene are drawn by the rooms they stand in while the area
     // lasts.
-    sceneGraph.setRoomWalkmeshes(_layoutWalkmeshes);
+    _geometry = AreaGeometry(std::move(walkmeshes), SurfaceSet(walkableSurfaces), SurfaceSet(_services.game.surfaces.getWalkcheckSurfaces()));
+    if (hasStackedFloors()) {
+        debug(LogChannel::Game, "Area '%s' lays floors over floors", _name);
+    }
+    sceneGraph.setStackedFloors(hasStackedFloors());
     sceneGraph.setRoomTest(_roomTest);
     if (_game.options().graphics.grass) {
         buildGrass();
@@ -1067,8 +1074,8 @@ void Area::buildGrass() {
         return;
     }
     auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    for (auto *room : _roomOrder) {
-        auto aabbNode = room->model() ? room->model()->model().getAABBNode() : nullptr;
+    for (auto *room : _layoutRooms) {
+        auto aabbNode = room && room->model() ? room->model()->model().getAABBNode() : nullptr;
         if (!aabbNode) {
             continue;
         }
@@ -1086,7 +1093,8 @@ void Area::loadVIS() {
     _visibility = fixVisibility(*visibility);
     // With its visibility the area is first shown from its first room.
     _visibilityGraph = true;
-    _shownRoom = _roomOrder.empty() ? nullptr : _roomOrder.front();
+    const auto first = std::ranges::find_if(_layoutRooms, [](const Room *room) { return room != nullptr; });
+    _shownRoom = first != _layoutRooms.end() ? *first : nullptr;
 }
 
 Visibility Area::fixVisibility(const Visibility &visibility) {
@@ -1551,45 +1559,11 @@ void Area::attachObjectToSceneGraph(const std::shared_ptr<Object> &object) {
 }
 
 void Area::determineObjectRoom(Object &object) {
-    auto walkmesh = _services.scene.graphs.get(_sceneName).findRoomWalkmesh(object.position());
-    object.setRoom(walkmesh ? dynamic_cast<Room *>(walkmesh->user()) : nullptr);
+    object.setRoom(roomUnder(object.position()));
 }
 
-// Room surfaces are looked for from this high above a point down to as far
-// below it.
-static constexpr float kRoomSurfaceReach = 1000.0f;
-// The Trigger surface material.
-static constexpr uint32_t kTriggerSurfaceMaterial = 30;
-
-// Casts down through a room's walkmesh from a point to twice kRoomSurfaceReach
-// below it, meeting only faces of the given materials seen from above.
-static graphics::Raycast raycastRoomDown(const Room &room, SurfaceSet materials, const glm::vec3 &top) {
-    auto mesh = room.walkmesh();
-    auto localOrigin = glm::vec3(mesh->absoluteTransformInverse() * glm::vec4(top, 1.0f));
-    return mesh->walkmesh().raycast(
-        materials, localOrigin, glm::vec3(0.0f, 0.0f, -1.0f), 2.0f * kRoomSurfaceReach, /*ignoreBackface=*/true);
-}
-
-bool Area::testRoomSurface(const glm::vec2 &point, Collision &outCollision) const {
-    // Every surface material but Trigger counts here, walkable or not.
-    static constexpr SurfaceSet surfaces {SurfaceSet::all().without({kTriggerSurfaceMaterial})};
-    std::optional<float> nearest;
-    for (const Room *room : _roomOrder) {
-        auto mesh = room->walkmesh();
-        if (!mesh) {
-            continue;
-        }
-        auto raycast = raycastRoomDown(*room, surfaces, glm::vec3 {point, kRoomSurfaceReach});
-        if (raycast.fail != graphics::RAYCAST_OK || (nearest && raycast.distance >= *nearest)) {
-            continue;
-        }
-        nearest = raycast.distance;
-        outCollision.user = mesh->user();
-        outCollision.intersection = glm::vec3 {point, kRoomSurfaceReach - raycast.distance};
-        outCollision.normal = mesh->absoluteTransform() * glm::vec4(mesh->walkmesh().normals[raycast.face], 0.0f);
-        outCollision.material = static_cast<int>(mesh->walkmesh().materials[raycast.face]);
-    }
-    return nearest.has_value();
+std::optional<AreaGeometry::Floor> Area::highestFloor(const glm::vec2 &point) const {
+    return _geometry.highestAt(point);
 }
 
 int Area::getRoomForceRating(const glm::vec3 &position) const {
@@ -1598,12 +1572,11 @@ int Area::getRoomForceRating(const glm::vec3 &position) const {
     }
     // A position over no room, or over a room without an ARE entry, has no
     // rating.
-    auto walkmesh = _services.scene.graphs.get(_sceneName).findRoomWalkmesh(position);
-    if (!walkmesh) {
+    const Room *room = roomUnder(position);
+    if (!room) {
         return 0;
     }
-    const auto &room = static_cast<const Room &>(*walkmesh->user());
-    auto found = _roomForceRatings.find(boost::to_lower_copy(room.name()));
+    auto found = _roomForceRatings.find(boost::to_lower_copy(room->name()));
     return found != _roomForceRatings.end() ? found->second : 0;
 }
 
@@ -1618,9 +1591,9 @@ void Area::playRoomAnimation(const std::string &roomName, int animation) {
     room->second->model()->playAnimation(name, nullptr, AnimationProperties::fromFlags(flags));
 }
 
-const Room *Area::roomUnder(const glm::vec3 &position) const {
-    auto walkmesh = _services.scene.graphs.get(_sceneName).findRoomWalkmesh(position);
-    return walkmesh ? dynamic_cast<const Room *>(walkmesh->user()) : nullptr;
+Room *Area::roomUnder(const glm::vec3 &position) const {
+    const auto ground = _geometry.groundAt(position);
+    return ground ? _layoutRooms[ground->room] : nullptr;
 }
 
 float Area::soundObstruction(const glm::vec3 &source, const glm::vec3 &listener) const {
@@ -1679,13 +1652,9 @@ Area::RoomAudio Area::roomAudio(const Room &room) const {
 }
 
 int Area::getSurfaceMaterial(const glm::vec3 &position) const {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    auto room = sceneGraph.findRoomWalkmesh(position);
-    if (!room) {
-        return 0;
-    }
-    const auto face = sceneGraph.findRoomFace(*room, position, scene::RoomFaceProbe::Any);
-    return face ? static_cast<int>(face->material) : 0;
+    const auto ground = _geometry.groundAt(position);
+    const auto floor = ground ? _geometry.floorOf(ground->room, position, AreaGeometry::FloorProbe::Any) : std::nullopt;
+    return floor ? static_cast<int>(floor->material) : 0;
 }
 
 void Area::doDestroyObjects() {
@@ -2252,42 +2221,25 @@ void Area::landObject(Object &object) {
 }
 
 void Area::groundCreature(Creature &creature) {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     const glm::vec3 position {creature.position()};
-    std::shared_ptr<scene::WalkmeshSceneNode> walkmesh;
-    const int hint = creature.groundRoomHint();
     // In TSL the room the creature was last found in is kept while the
     // vertical through the creature meets it; where floors lie over others,
     // not while the creature stands at the level of another room's floor and
     // not of that room's.
-    const auto atLevel = [&](const scene::WalkmeshSceneNode &room) {
-        const auto face = sceneGraph.findRoomFace(room, position, scene::RoomFaceProbe::Locating);
-        return face && std::abs(face->height - position.z) <= graphics::Walkmesh::kFloorHeadroom;
-    };
-    std::shared_ptr<scene::WalkmeshSceneNode> hinted;
-    if (_game.isTSL() && hint >= 0 && hint < static_cast<int>(_layoutWalkmeshes.size()) && _layoutWalkmeshes[hint] &&
-        sceneGraph.findRoomFace(*_layoutWalkmeshes[hint], position, scene::RoomFaceProbe::Locating)) {
-        hinted = _layoutWalkmeshes[hint];
+    std::optional<AreaGeometry::Floor> floor;
+    if (_game.isTSL()) {
+        floor = _geometry.floorOf(creature.groundRoomHint(), position, AreaGeometry::FloorProbe::Locating);
     }
-    if (hinted && sceneGraph.hasStackedFloors() && !atLevel(*hinted)) {
-        const auto found = sceneGraph.findRoomWalkmesh(position);
-        if (found && found != hinted && atLevel(*found)) {
-            hinted = nullptr;
-        }
-    }
-    if (hinted) {
-        walkmesh = hinted;
-    } else {
-        walkmesh = sceneGraph.findRoomWalkmesh(position);
-        const auto found = std::find(_layoutWalkmeshes.begin(), _layoutWalkmeshes.end(), walkmesh);
-        if (walkmesh && found != _layoutWalkmeshes.end()) {
-            creature.setGroundRoomHint(static_cast<int>(found - _layoutWalkmeshes.begin()));
+    if (!floor || (hasStackedFloors() && !AreaGeometry::isSameLevel(floor->height, position.z))) {
+        const auto ground = _geometry.groundAt(position);
+        if (ground && (!floor || AreaGeometry::isSameLevel(ground->floor.height, position.z))) {
+            floor = ground->floor;
+            creature.setGroundRoomHint(ground->room);
         }
     }
     glm::vec3 grounded {position.x, position.y, 0.0f};
-    if (walkmesh) {
-        const auto face = sceneGraph.findRoomFace(*walkmesh, position, scene::RoomFaceProbe::Locating);
-        grounded.z = face ? face->height : kNoRoomFaceHeight;
+    if (floor) {
+        grounded.z = floor->height;
     } else {
         // A follower off the rooms goes back to its follow point.
         const auto &party = _game.party();
@@ -2325,60 +2277,46 @@ glm::vec3 Area::partySpawnPosition(const glm::vec3 &location, const Creature &cr
 }
 
 bool Area::isPositionWalkable(const glm::vec3 &position) const {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    auto room = sceneGraph.findRoomWalkmesh(position);
-    if (!room) {
+    const auto ground = _geometry.groundAt(position);
+    if (!ground) {
         return false;
     }
-    const auto face = sceneGraph.findRoomFace(*room, position, scene::RoomFaceProbe::WalkCheck);
-    return _services.game.surfaces.isWalkable(face ? static_cast<int>(face->material) : 0);
+    const auto floor = _geometry.floorOf(ground->room, position, AreaGeometry::FloorProbe::WalkCheck);
+    return _services.game.surfaces.isWalkable(floor ? static_cast<int>(floor->material) : 0);
 }
 
 float Area::groundHeight(const glm::vec3 &position, GroundFace face) const {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    auto room = sceneGraph.findRoomWalkmesh(position);
-    if (!room) {
+    const auto ground = _geometry.groundAt(position);
+    if (!ground) {
         return 0.0f;
     }
-    const auto probe = face == GroundFace::Locating ? scene::RoomFaceProbe::Locating : scene::RoomFaceProbe::Any;
-    const auto found = sceneGraph.findRoomFace(*room, position, probe);
-    return found ? found->height : kNoRoomFaceHeight;
+    if (face == GroundFace::Locating) {
+        return ground->floor.height;
+    }
+    const auto top = _geometry.floorOf(ground->room, position, AreaGeometry::FloorProbe::Any);
+    return top ? top->height : kNoRoomFaceHeight;
 }
 
 glm::vec3 Area::groundNormal(const glm::vec3 &position) const {
     static constexpr glm::vec3 kUp {0.0f, 0.0f, 1.0f};
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    auto room = sceneGraph.findRoomWalkmesh(position);
-    if (!room) {
-        return kUp;
-    }
-    const auto found = sceneGraph.findRoomFace(*room, position, scene::RoomFaceProbe::Locating);
-    return found ? found->normal : kUp;
+    const auto ground = _geometry.groundAt(position);
+    return ground ? ground->floor.normal : kUp;
 }
 
 bool Area::hasRoomAt(const glm::vec3 &position) const {
-    return _services.scene.graphs.get(_sceneName).findRoomWalkmesh(position) != nullptr;
+    return _geometry.groundAt(position).has_value();
 }
 
 bool Area::hasStackedFloors() const {
-    return _services.scene.graphs.get(_sceneName).hasStackedFloors();
+    return _geometry.hasStackedFloors();
 }
 
 bool Area::isAtLevelOf(const glm::vec3 &point, float height) const {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    if (!sceneGraph.hasStackedFloors()) {
+    if (!hasStackedFloors()) {
         return true;
     }
-    const glm::vec3 probe {point.x, point.y, height};
-    float floor = height;
-    if (const auto room = sceneGraph.findRoomWalkmesh(probe)) {
-        const auto face = sceneGraph.findRoomFace(*room, probe, scene::RoomFaceProbe::Locating);
-        if (!face) {
-            return false;
-        }
-        floor = face->height;
-    }
-    return std::abs(floor - point.z) <= graphics::Walkmesh::kFloorHeadroom;
+    const auto ground = _geometry.groundAt({point.x, point.y, height});
+    return AreaGeometry::isSameLevel(ground ? ground->floor.height : height, point.z);
 }
 
 float Area::roomLookupHeight(float height) const {
@@ -2818,24 +2756,27 @@ std::optional<std::reference_wrapper<const Creature>> Area::findBlockingCreature
     return collision.creature;
 }
 
+// In TSL a walk is followed through no more than this many rooms.
+static constexpr int kMaxRoomsOnWalk = 100;
+// The walls of a room are looked for this far below the heights a walk spans
+// there, and this far above those plus the walker's height.
+static constexpr float kRoomWallMargin = 0.1f;
+
+AreaGeometry::Walk Area::walkRooms(const glm::vec3 &from, const glm::vec3 &to, bool withHeights) const {
+    return _geometry.walk(from, to, _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt, withHeights);
+}
+
 Area::DirectLineTest Area::testWalkStep(
     const Creature &mover,
     const glm::vec3 &from,
     const glm::vec3 &to,
     std::optional<std::reference_wrapper<const Creature>> ignored) const {
-    // In TSL a walk is followed through no more than this many rooms.
-    static constexpr int kMaxRoomsOnWalk = 100;
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     DirectLineTest test;
-    std::vector<float> crossings;
-    Collision roomExit;
-    const bool leavesRooms = sceneGraph.testRoomWalk(from, to, mover.personalSpace(), mover.collisionHeight(),
-                                                     _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt,
-                                                     crossings, roomExit);
-    if (leavesRooms && !roomExit.user) {
+    const auto walk = walkRooms(from, to, /*withHeights=*/false);
+    if (walk.end == AreaGeometry::WalkEnd::OffRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = from;
-        test.normal = roomExit.normal;
+        test.normal = walk.normal;
         return test;
     }
     // The walk is settled room by room: what stops it in an earlier room
@@ -2848,13 +2789,23 @@ Area::DirectLineTest Area::testWalkStep(
     };
     const auto roomStart = [&](float fraction) {
         float start = 0.0f;
-        for (float crossing : crossings) {
-            if (crossing < fraction) {
-                start = crossing;
+        for (const auto &stretch : walk.stretches) {
+            if (stretch.from < fraction) {
+                start = stretch.from;
             }
         }
         return start;
     };
+    // Where the ground ends at a wall of the room, the wall is what stops the
+    // walk, if anything does.
+    bool leavesRooms = walk.end != AreaGeometry::WalkEnd::Dest;
+    if (walk.end == AreaGeometry::WalkEnd::Edge) {
+        const auto &last = walk.stretches.back();
+        const float entry = from.z + line.z * last.from;
+        leavesRooms = !_geometry.hasWallWithin(last.room, walk.point, mover.personalSpace(),
+                                               std::min(entry, walk.point.z) - kRoomWallMargin,
+                                               std::max(entry, walk.point.z) + mover.collisionHeight() + kRoomWallMargin);
+    }
     const auto creatureBefore = [&](const glm::vec3 &end) {
         CreatureCollision creatureCollision;
         if (!findCreatureCollision(mover, from, end, creatureCollision, ignored)) {
@@ -2870,7 +2821,7 @@ Area::DirectLineTest Area::testWalkStep(
         const float start = roomStart(fraction);
         return start > 0.0f && creatureBefore(from + line * start);
     };
-    const glm::vec3 reach {leavesRooms ? roomExit.intersection : to};
+    const glm::vec3 reach {leavesRooms ? walk.point : to};
     Collision collision;
     if (findWalkLineWall(mover, from, reach, collision)) {
         if (creatureInEarlierRoom(fractionOf(collision.intersection))) {
@@ -2900,7 +2851,7 @@ Area::DirectLineTest Area::testWalkStep(
             if (object->get().type() == ObjectType::Door) {
                 test.door = static_cast<const Door &>(object->get());
             }
-            test.normal = roomExit.normal;
+            test.normal = walk.normal;
             return test;
         }
     }
@@ -2910,7 +2861,7 @@ Area::DirectLineTest Area::testWalkStep(
     if (leavesRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = reach;
-        test.normal = roomExit.normal;
+        test.normal = walk.normal;
     }
     return test;
 }
@@ -2920,23 +2871,12 @@ Area::DirectLineTest Area::testDirectLine(
     const glm::vec3 &from,
     const glm::vec3 &to,
     std::optional<std::reference_wrapper<const Creature>> ignored) const {
-    // In TSL a walk is followed through no more than this many rooms.
-    static constexpr int kMaxRoomsOnWalk = 100;
-    // Room walls are looked for this far below the heights the walk spans in
-    // a room, and this far above those plus the walker's height; door and
-    // placeable walls across the band staticWallBand gives.
-    static constexpr float kRoomWallMargin = 0.1f;
-
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
     DirectLineTest test;
-    std::vector<scene::RoomStretch> stretches;
-    Collision roomEnd;
-    const scene::RoomWalkEnd walkEnd = sceneGraph.walkRooms(from, to, _game.isTSL() ? std::make_optional(kMaxRoomsOnWalk) : std::nullopt,
-                                                            /*withBands=*/true, stretches, roomEnd);
-    if (walkEnd == scene::RoomWalkEnd::OffRooms) {
+    const auto walk = walkRooms(from, to, /*withHeights=*/true);
+    if (walk.end == AreaGeometry::WalkEnd::OffRooms) {
         test.result = DirectLine::LeavesRooms;
         test.stopPoint = from;
-        test.normal = roomEnd.normal;
+        test.normal = walk.normal;
         return test;
     }
     const glm::vec3 line {to - from};
@@ -2944,40 +2884,27 @@ Area::DirectLineTest Area::testDirectLine(
     const float length2 = glm::dot(level, level);
     const glm::vec3 back {length2 > 0.0f ? glm::vec3(-level / std::sqrt(length2), 0.0f) : glm::vec3(0.0f)};
     // Where the walk runs out of the rooms, as a fraction of it.
-    const float last = walkEnd == scene::RoomWalkEnd::Dest || length2 == 0.0f
+    const float last = walk.end == AreaGeometry::WalkEnd::Dest || length2 == 0.0f
                            ? 1.0f
-                           : glm::dot(glm::vec2(roomEnd.intersection - from), level) / length2;
-    // A scene graph that records no stretch, as a test's may, has the walk
-    // settled as one stretch with no room walls.
-    if (stretches.empty()) {
-        stretches.push_back(scene::RoomStretch {});
-    }
-    const auto blocking = _services.game.surfaces.getBlockingSurfaces();
+                           : glm::dot(glm::vec2(walk.point - from), level) / length2;
     const float radius = mover.personalSpace();
-    for (size_t i = 0; i < stretches.size(); ++i) {
-        const scene::RoomStretch &stretch = stretches[i];
+    for (size_t i = 0; i < walk.stretches.size(); ++i) {
+        const auto &stretch = walk.stretches[i];
         const glm::vec3 start {from + line * stretch.from};
-        const glm::vec3 end {from + line * (i + 1 < stretches.size() ? stretches[i + 1].from : last)};
+        const glm::vec3 end {from + line * (i + 1 < walk.stretches.size() ? walk.stretches[i + 1].from : last)};
         const float span = glm::length(glm::vec2(end - start));
         const auto pointAt = [&](float distance) {
             return span > 0.0f ? start + (end - start) * (distance / span) : start;
         };
-        float low = std::min(start.z, end.z);
-        float high = std::max(start.z, end.z);
-        std::optional<graphics::Walkmesh::Contact> roomContact;
-        if (stretch.room) {
-            if (!stretch.band) {
-                test.result = DirectLine::Blocked;
-                test.stopPoint = start;
-                test.normal = back;
-                return test;
-            }
-            low = stretch.band->low;
-            high = stretch.band->high;
-            const float minZ = low - kRoomWallMargin;
-            const float maxZ = high + mover.collisionHeight() + kRoomWallMargin;
-            roomContact = sweepWalkmesh(stretch.room, blocking, start, end, radius, minZ, maxZ);
+        if (!stretch.heights) {
+            test.result = DirectLine::Blocked;
+            test.stopPoint = start;
+            test.normal = back;
+            return test;
         }
+        const auto [low, high] = *stretch.heights;
+        const auto roomContact = _geometry.findWall(stretch.room, start, end, radius, low - kRoomWallMargin,
+                                                    high + mover.collisionHeight() + kRoomWallMargin);
         // The nearer of the room's wall and a door's or placeable's stops the
         // walk; on a tie the door or placeable does, so that a door in the
         // way is known.
@@ -3009,10 +2936,10 @@ Area::DirectLineTest Area::testDirectLine(
             return test;
         }
     }
-    if (walkEnd != scene::RoomWalkEnd::Dest) {
+    if (walk.end != AreaGeometry::WalkEnd::Dest) {
         test.result = DirectLine::LeavesRooms;
-        test.stopPoint = roomEnd.intersection;
-        test.normal = roomEnd.normal;
+        test.stopPoint = walk.point;
+        test.normal = walk.normal;
     }
     return test;
 }
@@ -3592,23 +3519,18 @@ bool Area::moveCreatureByDistance(const std::shared_ptr<Creature> &creature,
 }
 
 bool Area::stepCreatureTo(const std::shared_ptr<Creature> &creature, const glm::vec3 &point, MoveFacing facing) {
-    auto &sceneGraph = _services.scene.graphs.get(_sceneName);
-    const auto walkmesh = sceneGraph.findRoomWalkmesh(point);
-    if (!walkmesh) {
-        return false;
-    }
-    const auto face = sceneGraph.findRoomFace(*walkmesh, point, scene::RoomFaceProbe::Locating);
+    const auto ground = _geometry.groundAt(point);
     // A creature never steps onto ground it cannot walk on.
-    if (!_services.game.surfaces.isWalkable(face ? static_cast<int>(face->material) : 0)) {
+    if (!ground || !_services.game.surfaces.isWalkable(static_cast<int>(ground->floor.material))) {
         return false;
     }
 
     const glm::vec3 origin {creature->position()};
-    const glm::vec3 dest {point.x, point.y, face ? face->height : kNoRoomFaceHeight};
-    auto userRoom = dynamic_cast<Room *>(walkmesh->user());
+    const glm::vec3 dest {point.x, point.y, ground->floor.height};
+    Room *room = _layoutRooms[ground->room];
     auto prevRoom = creature->room();
 
-    creature->setRoom(userRoom);
+    creature->setRoom(room);
     creature->setPosition(dest);
     // A step turns the creature along the way it actually went, unless
     // asked to keep its facing.
@@ -3619,7 +3541,7 @@ bool Area::stepCreatureTo(const std::shared_ptr<Creature> &creature, const glm::
 
     if (creature == _game.party().getLeader()) {
         _game.party().recordLeaderStep(*this, creature->position(), creature->getFacing());
-        onPartyLeaderMoved(userRoom != prevRoom);
+        onPartyLeaderMoved(room != prevRoom);
     }
 
     checkTriggersIntersection(creature, true, origin);
@@ -3811,8 +3733,7 @@ void Area::updateRoomVisibility() {
     R_PROFILE_ZONE("Area::updateRoomVisibility");
     if (_visibilityGraph) {
         if (auto position = roomViewPosition()) {
-            auto walkmesh = _services.scene.graphs.get(_sceneName).findRoomWalkmesh(*position);
-            if (auto room = walkmesh ? dynamic_cast<Room *>(walkmesh->user()) : nullptr) {
+            if (Room *room = roomUnder(*position)) {
                 _shownRoom = room;
             }
         }

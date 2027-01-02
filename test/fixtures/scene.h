@@ -82,11 +82,6 @@ public:
     MOCK_METHOD(bool, testWalkExcluding, (const glm::vec3 &, const glm::vec3 &, const std::vector<const IUser *> &, Collision &), (const override));
     MOCK_METHOD(bool, testCameraLine, (const glm::vec3 &, const glm::vec3 &, Collision &), (const override));
     MOCK_METHOD(std::optional<glm::vec3>, findDrawnRoomPoint, (const glm::vec3 &, const glm::vec3 &), (const override));
-    MOCK_METHOD(std::shared_ptr<WalkmeshSceneNode>, findRoomWalkmesh, (const glm::vec3 &), (const override));
-    MOCK_METHOD(std::optional<RoomFace>, findRoomFace, (const WalkmeshSceneNode &, const glm::vec3 &, RoomFaceProbe), (const override));
-    MOCK_METHOD(bool, testRoomWalk, (const glm::vec3 &, const glm::vec3 &, float, float, std::optional<int>, std::vector<float> &, Collision &), (const override));
-    MOCK_METHOD(bool, hasStackedFloors, (), (const override));
-    MOCK_METHOD(RoomWalkEnd, walkRooms, (const glm::vec3 &, const glm::vec3 &, std::optional<int>, bool, std::vector<RoomStretch> &, Collision &), (const override));
 
     MOCK_METHOD(ModelSceneNode *, pickModelAt, (int, int, IUser *), (const override));
     MOCK_METHOD(std::optional<std::reference_wrapper<ModelSceneNode>>, pickModelRay, (const glm::vec3 &, const glm::vec3 &), (const override));
@@ -102,7 +97,7 @@ public:
 
     MOCK_METHOD(void, setWalkableSurfaces, (graphics::SurfaceSet), (override));
     MOCK_METHOD(void, setWalkcheckSurfaces, (graphics::SurfaceSet), (override));
-    MOCK_METHOD(void, setRoomWalkmeshes, (std::vector<std::shared_ptr<WalkmeshSceneNode>>), (override));
+    MOCK_METHOD(void, setStackedFloors, (bool), (override));
     MOCK_METHOD(void, setRoomTest, (std::weak_ptr<const RoomTest>), (override));
     MOCK_METHOD(void, setLineOfSightSurfaces, (graphics::SurfaceSet), (override));
     MOCK_METHOD(void, setCameraSurfaces, (graphics::SurfaceSet), (override));
